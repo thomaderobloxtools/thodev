@@ -65,7 +65,7 @@ const LUA_KEYWORDS = new Set([
 const LUA_OPERATORS = [
   '...','//=','..=','+=','-=','*=','/=','%=','^=','//','..','==','~=','<=','>=',
   '<<','>>','::','->','+','-','*','/','%','^','#','<','>','=','(',')','{','}',
-  '[',']',';',':',',','.','&','|','~'
+  '[',']',';',':',',','.','&','|','~','?','!'
 ];
 
 function decodeQuotedLuaString(raw, token) {
@@ -269,26 +269,101 @@ class LuaParser {
     if (this.current().type !== 'IDENTIFIER') raiseTokenError(this.current(), 'Mong đợi tên.');
     return this.advance();
   }
-  skipType() {
-    let depth = 0;
-    const terms = [',',')','=',';','do','then','end','else','elseif','until','local','function','if','while','for','repeat','return','break','continue'];
-    const open = ['(','[','{','<'], close = [')',']','}','>'];
-    let n = 0;
-    while (n < 10000) {
-      n += 1;
-      const tok = this.current();
-      if (tok.type === 'EOF') return;
-      const v = tok.value;
-      if (depth === 0) {
-        if (terms.includes(v)) return;
-        if (tok.type === 'KEYWORD' && !['nil','true','false','typeof'].includes(v)) return;
+  skipBalanced(opening, closing) {
+    this.expect(opening);
+    const stack = [closing];
+    let count = 0;
+    const pairs = { '(': ')', '[': ']', '{': '}', '<': '>' };
+
+    while (stack.length && this.current().type !== 'EOF' && count < 100000) {
+      count++;
+      const value = this.current().value;
+
+      if (pairs[value]) {
+        stack.push(pairs[value]);
+        this.advance();
+        continue;
       }
-      if (open.includes(v)) { depth += 1; this.advance(); continue; }
-      if (close.includes(v)) { if (depth === 0) return; depth -= 1; this.advance(); continue; }
+
+      if (value === '>>') {
+        if (stack[stack.length - 1] === '>') stack.pop();
+        if (stack[stack.length - 1] === '>') stack.pop();
+        this.advance();
+        continue;
+      }
+
+      if (value === stack[stack.length - 1]) {
+        stack.pop();
+        this.advance();
+        continue;
+      }
+
       this.advance();
     }
+
+    if (stack.length) {
+      raiseTokenError(this.current(), 'Kiểu dữ liệu hoặc dấu ngoặc chưa đóng.');
+    }
   }
-  skipGenericsIfAny() { if (this.check('<')) this.skipType(); }
+
+  skipType() {
+    const start = this.index;
+    this.skipTypeUnion();
+    if (this.index === start) {
+      raiseTokenError(this.current(), 'Thiếu kiểu dữ liệu sau dấu hai chấm.');
+    }
+  }
+
+  skipTypeUnion() {
+    this.skipTypeIntersection();
+    while (this.match('|')) this.skipTypeIntersection();
+  }
+
+  skipTypeIntersection() {
+    this.skipTypePrimary();
+    while (this.match('&')) this.skipTypePrimary();
+  }
+
+  skipTypePrimary() {
+    if (this.match('?') || this.match('~')) {
+      this.skipTypePrimary();
+      return;
+    }
+
+    if (this.check('(')) {
+      this.skipBalanced('(', ')');
+      if (this.match('->')) this.skipTypeUnion();
+      return;
+    }
+
+    if (this.check('{')) {
+      this.skipBalanced('{', '}');
+      return;
+    }
+
+    const token = this.current();
+    if (
+      token.type !== 'IDENTIFIER' &&
+      token.type !== 'KEYWORD' &&
+      token.type !== 'STRING' &&
+      token.type !== 'NUMBER'
+    ) {
+      raiseTokenError(token, 'Kiểu dữ liệu không hợp lệ.');
+    }
+
+    const isTypeof = token.value === 'typeof';
+    this.advance();
+
+    while (this.match('.')) this.expectIdentifier();
+
+    if (this.check('<')) this.skipBalanced('<', '>');
+    if (isTypeof && this.check('(')) this.skipBalanced('(', ')');
+    if (this.match('?')) return;
+  }
+
+  skipGenericsIfAny() {
+    if (this.check('<')) this.skipBalanced('<', '>');
+  }
   parse() { const body = this.parseBlock(new Set(['<eof>'])); this.expect('<eof>'); return { type: 'Chunk', body }; }
   parseBlock(stops) {
     const s = [];
@@ -309,10 +384,10 @@ class LuaParser {
         return { type: 'LocalFunction', name: n.value, functionNode: f, token };
       }
       const names = [this.expectIdentifier().value];
-      if (this.check(':')) this.skipType();
+      if (this.match(':')) this.skipType();
       while (this.match(',')) {
         names.push(this.expectIdentifier().value);
-        if (this.check(':')) this.skipType();
+        if (this.match(':')) this.skipType();
       }
       const values = this.match('=') ? this.parseExpressionList() : [];
       return { type: 'Local', names, values, token };
@@ -359,7 +434,7 @@ class LuaParser {
     }
     if (this.match('for')) {
       const fn = this.expectIdentifier().value;
-      if (this.check(':')) this.skipType();
+      if (this.match(':')) this.skipType();
       if (this.match('=')) {
         const init = this.parseExpression();
         this.expect(',');
@@ -373,7 +448,7 @@ class LuaParser {
       const names = [fn];
       while (this.match(',')) {
         names.push(this.expectIdentifier().value);
-        if (this.check(':')) this.skipType();
+        if (this.match(':')) this.skipType();
       }
       if (!this.match('in')) raiseTokenError(this.current(), 'Cần "in".');
       const iters = this.parseExpressionList();
@@ -431,12 +506,15 @@ class LuaParser {
     const cops = ['+=','-=','*=','/=','%=','^=','..=','//='];
     if (cops.includes(this.current().value)) {
       const opRaw = this.advance().value;
-      const bin = opRaw.slice(0, -1);
-      if (!['Identifier','Member','Index'].includes(first.type)) raiseTokenError(first.token || token, 'Lvalue không hợp lệ.');
-      const val = this.parseExpression();
+      const operator = opRaw.slice(0, -1);
+      if (!['Identifier','Member','Index'].includes(first.type)) {
+        raiseTokenError(first.token || token, 'Lvalue không hợp lệ.');
+      }
       return {
-        type: 'Assignment', targets: [first],
-        values: [{ type: 'Binary', operator: bin, left: first, right: val, token }],
+        type: 'CompoundAssignment',
+        target: first,
+        operator,
+        value: this.parseExpression(),
         token
       };
     }
@@ -464,14 +542,19 @@ class LuaParser {
     let isVararg = false;
     if (!this.check(')')) {
       while (true) {
-        if (this.check('...')) { this.advance(); isVararg = true; break; }
+        if (this.check('...')) {
+          this.advance();
+          isVararg = true;
+          if (this.match(':')) this.skipType();
+          break;
+        }
         params.push(this.expectIdentifier().value);
-        if (this.check(':')) this.skipType();
+        if (this.match(':')) this.skipType();
         if (!this.match(',')) break;
       }
     }
     this.expect(')');
-    if (this.check(':')) this.skipType();
+    if (this.match(':')) this.skipType();
     const body = this.parseBlock(new Set(['end']));
     this.expect('end');
     return { type: 'Function', parameters: params, isVararg, body };
@@ -493,7 +576,13 @@ class LuaParser {
   parseUnaryExpression() {
     if (['not','-','#','~'].includes(this.current().value)) {
       const t = this.advance();
-      return { type: 'Unary', operator: t.value, value: this.parseExpression(11), token: t };
+      const precedence = t.value === 'not' ? 3 : 11;
+      return {
+        type: 'Unary',
+        operator: t.value,
+        value: this.parseExpression(precedence),
+        token: t
+      };
     }
     return this.parseSimpleExpression();
   }
@@ -504,37 +593,103 @@ class LuaParser {
     if (this.match('false')) return { type: 'Boolean', value: false, token };
     if (token.type === 'NUMBER') { this.advance(); return { type: 'Number', value: token.value, raw: token.raw, token }; }
     if (token.type === 'STRING') { this.advance(); return { type: 'String', value: token.value, token }; }
-    if (this.match('function')) return this.parseFunctionBody(false);
+    if (this.match('function')) {
+      this.skipGenericsIfAny();
+      return this.parseFunctionBody(false);
+    }
     if (this.check('{')) return this.parseTableConstructor();
     if (this.check('...')) { this.advance(); return { type: 'Vararg', token }; }
     return this.parsePrefixExpression();
   }
   parsePrefixExpression() {
-    let e;
+    let expression;
+
     if (this.current().type === 'IDENTIFIER') {
-      const t = this.advance();
-      e = { type: 'Identifier', name: t.value, token: t };
+      const token = this.advance();
+      expression = {
+        type: 'Identifier',
+        name: token.value,
+        token
+      };
     } else if (this.match('(')) {
-      e = this.parseExpression();
+      const token = this.tokens[this.index - 1];
+      const value = this.parseExpression();
       this.expect(')');
-    } else raiseTokenError(this.current(), 'Mong đợi identifier hoặc (expr).');
+      expression = {
+        type: 'Paren',
+        value,
+        token
+      };
+    } else {
+      raiseTokenError(this.current(), 'Mong đợi identifier hoặc (expr).');
+    }
+
     while (true) {
       if (this.match('.')) {
-        const f = this.expectIdentifier();
-        e = { type: 'Member', object: e, key: f.value, token: f };
+        const key = this.expectIdentifier();
+        expression = {
+          type: 'Member',
+          object: expression,
+          key: key.value,
+          token: key
+        };
       } else if (this.match('[')) {
-        const k = this.parseExpression();
+        const key = this.parseExpression();
         this.expect(']');
-        e = { type: 'Index', object: e, key: k, token: this.current() };
+        expression = {
+          type: 'Index',
+          object: expression,
+          key,
+          token: this.current()
+        };
       } else if (this.match(':')) {
-        const m = this.expectIdentifier();
-        const a = this.parseArguments();
-        e = { type: 'MethodCall', object: e, method: m.value, argumentsList: a, token: m };
-      } else if (this.check('(')) {
-        e = { type: 'Call', callee: e, argumentsList: this.parseArguments(), token: this.current() };
-      } else break;
+        const method = this.expectIdentifier();
+        const args = this.parseCallArguments();
+        expression = {
+          type: 'MethodCall',
+          object: expression,
+          method: method.value,
+          argumentsList: args,
+          token: method
+        };
+      } else if (
+        this.check('(') ||
+        this.check('{') ||
+        this.current().type === 'STRING'
+      ) {
+        const token = this.current();
+        const args = this.parseCallArguments();
+        expression = {
+          type: 'Call',
+          callee: expression,
+          argumentsList: args,
+          token
+        };
+      } else {
+        break;
+      }
     }
-    return e;
+
+    return expression;
+  }
+
+  parseCallArguments() {
+    if (this.check('(')) return this.parseArguments();
+    if (this.check('{')) return [this.parseTableConstructor()];
+
+    if (this.current().type === 'STRING') {
+      const token = this.advance();
+      return [{
+        type: 'String',
+        value: token.value,
+        token
+      }];
+    }
+
+    raiseTokenError(
+      this.current(),
+      'Không tìm thấy đối số hợp lệ cho lời gọi hàm.'
+    );
   }
   parseArguments() {
     this.expect('(');
@@ -627,7 +782,7 @@ const VM_OPCODE_NAMES = [
   'CONCAT','LEN','NOT','EQ','NEQ','LT','LE','GT','GE','JMP','TEST','TESTSET','CALL','CALLVAR',
   'RETURN','RETURNVAR','RETURNMULTI','GETGLOBAL','SETGLOBAL','GETTABLE','SETTABLE','NEWTABLE','SELF','CLOSURE',
   'VARARG','VARARGTABLE','FORPREP','FORLOOP','TFORLOOP','TFORPREP','NOP','HALT','GETUPVAL',
-  'SETUPVAL','JMPIF','JMPIFNOT','BAND','BOR','BXOR','SHL','SHR','BNOT'
+  'SETUPVAL','JMPIF','JMPIFNOT','BAND','BOR','BXOR','SHL','SHR','BNOT','SETLIST'
 ];
 
 const OP_FIELD_MAP = {
@@ -641,7 +796,7 @@ const OP_FIELD_MAP = {
   GETGLOBAL:['a'], SETGLOBAL:['a'], GETTABLE:['a','b','c'], SETTABLE:['a','b','c'],
   NEWTABLE:['a'], SELF:['a','b','c'], CLOSURE:['a'], VARARG:['a'], VARARGTABLE:['a'],
   FORPREP:['a','b','c'], FORLOOP:['a','b','c'], TFORLOOP:['a'],
-  GETUPVAL:['a'], SETUPVAL:['a']
+  GETUPVAL:['a'], SETUPVAL:['a'], SETLIST:['a','c']
 };
 
 class LuaBytecodeCompiler {
@@ -707,6 +862,7 @@ class LuaBytecodeCompiler {
   }
   compileExpr(orig) {
     const node = foldConstant(orig);
+    if (node.type === 'Paren') return this.compileExpr(node.value);
     if (['Number','String','Boolean'].includes(node.type)) {
       const r = this.alloc();
       this.emit('LOADK', r, this.addConstant(node.type, node.value));
@@ -752,21 +908,50 @@ class LuaBytecodeCompiler {
       return r;
     }
     if (node.type === 'Table') {
-      const t = this.alloc();
-      this.emit('NEWTABLE', t);
-      let ai = 1;
-      for (const f of node.fields) {
-        let k;
-        if (f.key) k = this.compileExpr(f.key);
-        else {
-          k = this.alloc();
-          this.emit('LOADK', k, this.addConstant('Number', ai));
-          ai += 1;
+      const tableRegister = this.alloc();
+      this.emit('NEWTABLE', tableRegister);
+      let arrayIndex = 1;
+
+      for (let i = 0; i < node.fields.length; i++) {
+        const field = node.fields[i];
+        const isLast = i === node.fields.length - 1;
+        const expands =
+          isLast &&
+          !field.key &&
+          (field.value.type === 'Call' ||
+           field.value.type === 'MethodCall' ||
+           field.value.type === 'Vararg');
+
+        if (expands) {
+          let valuesRegister;
+          if (field.value.type === 'Vararg') {
+            valuesRegister = this.alloc();
+            this.emit('VARARGTABLE', valuesRegister);
+          } else {
+            valuesRegister = this.compileCall(field.value, 65535);
+          }
+          this.emit('SETLIST', tableRegister, arrayIndex, valuesRegister);
+          continue;
         }
-        const v = this.compileExpr(f.value);
-        this.emit('SETTABLE', t, k, v);
+
+        let keyRegister;
+        if (field.key) {
+          keyRegister = this.compileExpr(field.key);
+        } else {
+          keyRegister = this.alloc();
+          this.emit(
+            'LOADK',
+            keyRegister,
+            this.addConstant('Number', arrayIndex)
+          );
+          arrayIndex++;
+        }
+
+        const valueRegister = this.compileExpr(field.value);
+        this.emit('SETTABLE', tableRegister, keyRegister, valueRegister);
       }
-      return t;
+
+      return tableRegister;
     }
     if (node.type === 'Vararg') {
       const r = this.alloc();
@@ -797,11 +982,16 @@ class LuaBytecodeCompiler {
   }
   compileExpressionList(expressions, wantedCount) {
     const results = [];
+
     for (let i = 0; i < expressions.length; i++) {
       const expression = expressions[i];
       const isLast = i === expressions.length - 1;
       const remaining = Math.max(0, wantedCount - results.length);
-      if (isLast && (expression.type === 'Call' || expression.type === 'MethodCall')) {
+
+      if (
+        isLast &&
+        (expression.type === 'Call' || expression.type === 'MethodCall')
+      ) {
         const base = this.compileCall(expression, remaining);
         for (let j = 0; j < remaining; j++) results.push(base + j);
       } else if (isLast && expression.type === 'Vararg' && remaining > 1) {
@@ -813,38 +1003,73 @@ class LuaBytecodeCompiler {
         if (results.length < wantedCount) results.push(register);
       }
     }
+
     return results;
   }
+
   compileCall(node, wants) {
-    const hasVararg = node.argumentsList.length > 0 && node.argumentsList[node.argumentsList.length - 1].type === 'Vararg';
-    let first, argOff, total;
+    const lastIndex = node.argumentsList.length - 1;
+    const lastArgument = node.argumentsList[lastIndex];
+    const expandsTail = !!lastArgument && (
+      lastArgument.type === 'Vararg' ||
+      lastArgument.type === 'Call' ||
+      lastArgument.type === 'MethodCall'
+    );
+
+    let first;
+    let argumentOffset;
+    let totalArguments;
+
     if (node.type === 'MethodCall') {
-      const o = this.compileExpr(node.object);
-      const mk = this.alloc();
-      this.emit('LOADK', mk, this.addConstant('String', node.method));
-      total = node.argumentsList.length + 1;
-      first = this.allocBlock(total + 1);
-      this.emit('SELF', first, o, mk);
-      argOff = 2;
+      const objectRegister = this.compileExpr(node.object);
+      const methodRegister = this.alloc();
+      this.emit(
+        'LOADK',
+        methodRegister,
+        this.addConstant('String', node.method)
+      );
+
+      totalArguments = node.argumentsList.length + 1;
+      first = this.allocBlock(totalArguments + 1);
+      this.emit('SELF', first, objectRegister, methodRegister);
+      argumentOffset = 2;
     } else {
-      const c = this.compileExpr(node.callee);
-      total = node.argumentsList.length;
-      first = this.allocBlock(total + 1);
-      this.emit('MOVE', first, c);
-      argOff = 1;
+      const functionRegister = this.compileExpr(node.callee);
+      totalArguments = node.argumentsList.length;
+      first = this.allocBlock(totalArguments + 1);
+      this.emit('MOVE', first, functionRegister);
+      argumentOffset = 1;
     }
+
     for (let i = 0; i < node.argumentsList.length; i++) {
-      const arg = node.argumentsList[i];
-      let ar;
-      if (hasVararg && i === node.argumentsList.length - 1) {
-        ar = this.alloc();
-        this.emit('VARARGTABLE', ar);
+      const argument = node.argumentsList[i];
+      let argumentRegister;
+
+      if (expandsTail && i === lastIndex) {
+        if (argument.type === 'Vararg') {
+          argumentRegister = this.alloc();
+          this.emit('VARARGTABLE', argumentRegister);
+        } else {
+          argumentRegister = this.compileCall(argument, 65535);
+        }
       } else {
-        ar = this.compileExpr(arg);
+        argumentRegister = this.compileExpr(argument);
       }
-      this.emit('MOVE', first + argOff + i, ar);
+
+      this.emit(
+        'MOVE',
+        first + argumentOffset + i,
+        argumentRegister
+      );
     }
-    this.emit(hasVararg ? 'CALLVAR' : 'CALL', first, total + 1, Number(wants) || 0);
+
+    this.emit(
+      expandsTail ? 'CALLVAR' : 'CALL',
+      first,
+      totalArguments + 1,
+      Number(wants) || 0
+    );
+
     return first;
   }
   compileLValue(target) {
@@ -861,6 +1086,34 @@ class LuaBytecodeCompiler {
       return { kind: 'table', objectRegister: o, keyRegister: k };
     }
     raiseTokenError(target.token || { line: 1, col: 1 }, 'Lvalue không hợp lệ.');
+  }
+  readLValue(target) {
+    if (target.kind === 'table') {
+      const register = this.alloc();
+      this.emit(
+        'GETTABLE',
+        register,
+        target.objectRegister,
+        target.keyRegister
+      );
+      return register;
+    }
+
+    if (target.storage.type === 'local') {
+      return target.storage.register;
+    }
+
+    const register = this.alloc();
+    if (target.storage.type === 'upvalue') {
+      this.emit('GETUPVAL', register, target.storage.index);
+    } else {
+      this.emit(
+        'GETGLOBAL',
+        register,
+        this.addConstant('String', target.storage.name)
+      );
+    }
+    return register;
   }
   assignLValue(t, v) {
     if (t.kind === 'table') { this.emit('SETTABLE', t.objectRegister, t.keyRegister, v); return; }
@@ -905,6 +1158,29 @@ class LuaBytecodeCompiler {
           this.assignLValue(ts[i], nr);
         }
       }
+      return;
+    }
+    if (s.type === 'CompoundAssignment') {
+      const target = this.compileLValue(s.target);
+      const leftRegister = this.readLValue(target);
+      const rightRegister = this.compileExpr(s.value);
+      const resultRegister = this.alloc();
+      const operationMap = {
+        '+': 'ADD',
+        '-': 'SUB',
+        '*': 'MUL',
+        '/': 'DIV',
+        '//': 'IDIV',
+        '%': 'MOD',
+        '^': 'POW',
+        '..': 'CONCAT'
+      };
+      const opcode = operationMap[s.operator];
+      if (!opcode) {
+        raiseTokenError(s.token, 'Toán tử gán chưa được hỗ trợ.');
+      }
+      this.emit(opcode, resultRegister, leftRegister, rightRegister);
+      this.assignLValue(target, resultRegister);
       return;
     }
     if (s.type === 'CallStatement') { this.compileCall(s.expression, false); return; }
@@ -964,19 +1240,27 @@ class LuaBytecodeCompiler {
       return;
     }
     if (s.type === 'Repeat') {
-      const ls = this.code.length + 1;
-      const ctx = { breaks: [], continues: [] };
-      this.loopStack.push(ctx);
-      this.compileBlock(s.body);
-      const ct = this.code.length + 1;
-      const c = this.compileExpr(s.condition);
-      const tj = this.emit('JMPIF', c, 0);
-      this.emit('JMP', ls);
-      const et = this.code.length + 1;
-      this.patch(tj, 'b', et);
-      ctx.breaks.forEach(i => this.patch(i, 'a', et));
-      ctx.continues.forEach(i => this.patch(i, 'a', ct));
+      const loopStart = this.code.length + 1;
+      const context = { breaks: [], continues: [] };
+      this.loopStack.push(context);
+      this.beginScope();
+
+      for (const statement of s.body) {
+        this.compileStmt(statement);
+      }
+
+      const conditionStart = this.code.length + 1;
+      const conditionRegister = this.compileExpr(s.condition);
+      const jumpIfTrue = this.emit('JMPIF', conditionRegister, 0);
+      this.emit('JMP', loopStart);
+
+      const loopEnd = this.code.length + 1;
+      this.patch(jumpIfTrue, 'b', loopEnd);
+      context.breaks.forEach(index => this.patch(index, 'a', loopEnd));
+      context.continues.forEach(index => this.patch(index, 'a', conditionStart));
+
       this.loopStack.pop();
+      this.endScope();
       return;
     }
     if (s.type === 'NumericFor') {
@@ -1271,23 +1555,24 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   add('GE', '__set(__r,__a,__get(__r,__b)>=__get(__r,__c))');
   add('BAND', '__set(__r,__a,__band(__get(__r,__b),__get(__r,__c)))');
   add('BOR', '__set(__r,__a,__bor(__get(__r,__b),__get(__r,__c)))');
-  add('BXOR', '__set(__r,__a,__bxor(__get(__r,__b),__get(__r,__c)))');
-  add('SHL', '__set(__r,__a,__get(__r,__b)*2^__get(__r,__c))');
-  add('SHR', '__set(__r,__a,math.floor(__get(__r,__b)/2^__get(__r,__c)))');
+  add('BXOR', '__set(__r,__a,__bitxor(__get(__r,__b),__get(__r,__c)))');
+  add('SHL', '__set(__r,__a,__shl(__get(__r,__b),__get(__r,__c)))');
+  add('SHR', '__set(__r,__a,__shr(__get(__r,__b),__get(__r,__c)))');
   add('JMP', '__pc=__a');
   add('JMPIF', 'if __get(__r,__a) then __pc=__b end');
   add('JMPIFNOT', 'if not __get(__r,__a) then __pc=__b end');
   add('TEST', 'if (not not __get(__r,__a))~=(__b~=0) then __pc=__pc+1 end');
   add('TESTSET', 'if (not not __get(__r,__b))==(__c~=0) then __set(__r,__a,__get(__r,__b)) else __pc=__pc+1 end');
-  add('CALL', 'local __fn=__get(__r,__a);local __args={["n"]=0};for __i=1,__b-1 do __args.n=__args.n+1;__args[__args.n]=__get(__r,__a+__i) end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,__res) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end');
-  add('CALLVAR', 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)=="table" and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,__res) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end');
+  add('CALL', 'local __fn=__get(__r,__a);local __args={["n"]=0};for __i=1,__b-1 do __args.n=__args.n+1;__args[__args.n]=__get(__r,__a+__i) end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end');
+  add('CALLVAR', 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)=="table" and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end');
   add('RETURN', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;return __unpack(__vs,1,__b)');
   add('RETURNVAR', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;for __i=1,__varargCount do __vs[__b+__i]=__varargs[__i] end;return __unpack(__vs,1,__b+__varargCount)');
-  add('RETURNMULTI', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;local __tail=__get(__r,__c);local __count=__tail and (__tail.n or #__tail) or 0;for __i=1,__count do __vs[__b+__i]=__tail[__i] end;return __unpack(__vs,1,__b+__count)');
+  add('RETURNMULTI', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;local __tail=__get(__r,__c);if __tail and __tail[__VARARG_TAG] then __tail=__tail.values end;local __count=__tail and (__tail.n or #__tail) or 0;for __i=1,__count do __vs[__b+__i]=__tail[__i] end;return __unpack(__vs,1,__b+__count)');
   add('GETGLOBAL', '__set(__r,__a,__env[__read(__p,__b)])');
   add('SETGLOBAL', '__env[__read(__p,__b)]=__get(__r,__a)');
   add('GETTABLE', '__set(__r,__a,__get(__r,__b)[__get(__r,__c)])');
   add('SETTABLE', '__get(__r,__a)[__get(__r,__b)]=__get(__r,__c)');
+  add('SETLIST', 'local __v=__get(__r,__c);local __t=__get(__r,__a);if __v and __v[__VARARG_TAG] then local __values=__v.values;for __i=1,__values.n do __t[__b+__i-1]=__values[__i] end else __t[__b]=__v end');
   add('NEWTABLE', '__set(__r,__a,{})');
   add('SELF', 'local __o=__get(__r,__b);__set(__r,__a,__o[__get(__r,__c)]);__set(__r,__a+1,__o)');
   add('CLOSURE', 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then __cap[__i]=__r[__d[2]] else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end)');
@@ -1335,10 +1620,13 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'local __PAYLOAD_A=' + createEncodedByteExpression(keys.payloadFirstKey),
     'local __PAYLOAD_B=' + createEncodedByteExpression(keys.payloadSecondKey),
     'local __bxor=function(a,b)local r,p=0,1;while a>0 or b>0 do local x=a%2;local y=b%2;if x~=y then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2;if p>9007199254740992 then break end end;return r end',
-    'local __bitxor=function(a,b)local r=0;local p=1;while a>0 or b>0 do local x=a%2;local y=b%2;if x~=y then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2;if p>9007199254740992 then break end end;return r end',
-    'local __band=function(a,b)local r=0;local p=1;while a>0 and b>0 do local x=a%2;local y=b%2;if x==1 and y==1 then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2;if p>9007199254740992 then break end end;return r end',
-    'local __bor=function(a,b)local r=0;local p=1;while a>0 or b>0 do local x=a%2;local y=b%2;if x==1 or y==1 then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2;if p>9007199254740992 then break end end;return r end',
-    'local __bitnot=function(a)local r=0;local p=1;for i=1,32 do local x=a%2;if x==0 then r=r+p end;a=math.floor(a/2);p=p*2 end;return r end',
+    'local __u32=function(v)return math.floor(tonumber(v) or 0)%4294967296 end',
+    'local __bitxor=function(a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;if x~=y then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2 end;return r end',
+    'local __band=function(a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;if x==1 and y==1 then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2 end;return r end',
+    'local __bor=function(a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;if x==1 or y==1 then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2 end;return r end',
+    'local __bitnot=function(a)return 4294967295-__u32(a) end',
+    'local __shl=function(a,b)local n=math.floor(tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;if n>=32 then return 0 end;for i=1,n do v=math.floor(v/2) end;return v end;if n>=32 then return 0 end;for i=1,n do v=(v*2)%4294967296 end;return v end',
+    'local __shr=function(a,b)local n=math.floor(tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;if n>=32 then return 0 end;for i=1,n do v=(v*2)%4294967296 end;return v end;if n>=32 then return 0 end;for i=1,n do v=math.floor(v/2) end;return v end',
     'local __unpack=(table and table.unpack) or unpack',
     'local __pack=function(...)return {["n"]=select(\'#\',...),...} end',
     'local __VARARG_TAG={}',
