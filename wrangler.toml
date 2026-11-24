@@ -1,4 +1,11 @@
-# wrangler.toml
-name = "tdev-obfuscator"
-compatibility_date = "2024-11-01"
-pages_build_output_dir = "."
+{
+  "name": "tdev-obfuscator-v2",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Tdev Obfuscator V2 - VM-based Lua/Luau protection on Cloudflare Pages",
+  "scripts": {
+    "dev": "npx --yes wrangler pages dev .",
+    "start": "npx --yes wrangler pages dev .",
+    "deploy": "npx --yes wrangler pages deploy ."
+  }
+}
