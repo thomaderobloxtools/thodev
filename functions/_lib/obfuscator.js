@@ -259,7 +259,14 @@ class LuaParser {
   current() { return this.tokens[this.index] || this.tokens[this.tokens.length - 1]; }
   peek(o = 1) { return this.tokens[this.index + o] || this.tokens[this.tokens.length - 1]; }
   advance() { const t = this.current(); if (t.type !== 'EOF') this.index += 1; return t; }
-  check(v) { return this.current().value === v; }
+  check(v) {
+    const token = this.current();
+    if (token.value !== v) return false;
+    if (v === '<eof>') return token.type === 'EOF';
+    if (LUA_KEYWORDS.has(v)) return token.type === 'KEYWORD';
+    if (LUA_OPERATORS.includes(v)) return token.type === 'OP';
+    return true;
+  }
   match(v) { if (this.check(v)) { this.advance(); return true; } return false; }
   expect(v, msg) {
     if (!this.check(v)) raiseTokenError(this.current(), msg || ('Mong đợi ' + v + ', nhận ' + this.current().value + '.'));
@@ -277,22 +284,23 @@ class LuaParser {
 
     while (stack.length && this.current().type !== 'EOF' && count < 100000) {
       count++;
-      const value = this.current().value;
+      const current = this.current();
+      const value = current.value;
 
-      if (pairs[value]) {
+      if (current.type === 'OP' && pairs[value]) {
         stack.push(pairs[value]);
         this.advance();
         continue;
       }
 
-      if (value === '>>') {
+      if (current.type === 'OP' && value === '>>') {
         if (stack[stack.length - 1] === '>') stack.pop();
         if (stack[stack.length - 1] === '>') stack.pop();
         this.advance();
         continue;
       }
 
-      if (value === stack[stack.length - 1]) {
+      if (current.type === 'OP' && value === stack[stack.length - 1]) {
         stack.pop();
         this.advance();
         continue;
@@ -308,7 +316,43 @@ class LuaParser {
 
   skipType() {
     const start = this.index;
-    this.skipTypeUnion();
+    let depth = 0;
+    let count = 0;
+    const open = ['(', '[', '{', '<'];
+    const close = [')', ']', '}', '>'];
+
+    while (this.current().type !== 'EOF' && count < 10000) {
+      const token = this.current();
+      const value = token.value;
+      count++;
+
+      if (depth === 0) {
+        if (token.type === 'OP' && [',', ')', '=', ';'].includes(value)) break;
+        if (token.type === 'KEYWORD' && !['nil', 'true', 'false'].includes(value)) break;
+      }
+
+      if (token.type === 'OP' && open.includes(value)) {
+        depth++;
+        this.advance();
+        continue;
+      }
+
+      if (token.type === 'OP' && value === '>>' && depth >= 2) {
+        depth -= 2;
+        this.advance();
+        continue;
+      }
+
+      if (token.type === 'OP' && close.includes(value)) {
+        if (depth === 0) break;
+        depth--;
+        this.advance();
+        continue;
+      }
+
+      this.advance();
+    }
+
     if (this.index === start) {
       raiseTokenError(this.current(), 'Thiếu kiểu dữ liệu sau dấu hai chấm.');
     }
@@ -367,7 +411,7 @@ class LuaParser {
   parse() { const body = this.parseBlock(new Set(['<eof>'])); this.expect('<eof>'); return { type: 'Chunk', body }; }
   parseBlock(stops) {
     const s = [];
-    while (!stops.has(this.current().value) && this.current().type !== 'EOF') {
+    while (this.current().type !== 'EOF' && !(stops.has(this.current().value) && this.current().type === 'KEYWORD')) {
       if (this.match(';')) continue;
       s.push(this.parseStatement());
       this.match(';');
@@ -464,7 +508,7 @@ class LuaParser {
     }
     if (this.match('return')) {
       const nx = this.current();
-      const end = nx.type === 'EOF' || ['end','else','elseif','until',';'].includes(nx.value);
+      const end = nx.type === 'EOF' || (nx.type === 'KEYWORD' && ['end','else','elseif','until'].includes(nx.value)) || (nx.type === 'OP' && nx.value === ';');
       return { type: 'Return', values: end ? [] : this.parseExpressionList(), token };
     }
     if (this.match('break')) return { type: 'Break', token };
@@ -486,7 +530,7 @@ class LuaParser {
       }
       return { type: 'Nop', token };
     }
-    if (this.check('export') && this.peek().value === 'type') {
+    if (this.check('export') && this.peek().type === 'IDENTIFIER' && this.peek().value === 'type') {
       this.advance(); this.advance();
       if (this.current().type === 'IDENTIFIER') this.advance();
       this.skipGenericsIfAny();
@@ -562,8 +606,9 @@ class LuaParser {
   parseExpression(minPrec = 1) {
     let left = this.parseUnaryExpression();
     while (true) {
-      const op = this.current().value;
-      const p = BINARY_PRECEDENCE.get(op);
+      const current = this.current();
+      const op = current.value;
+      const p = (current.type === 'OP' || current.type === 'KEYWORD') ? BINARY_PRECEDENCE.get(op) : undefined;
       if (p === undefined || p < minPrec) break;
       const ot = this.advance();
       const ra = op === '^' || op === '..';
@@ -574,7 +619,9 @@ class LuaParser {
     return left;
   }
   parseUnaryExpression() {
-    if (['not','-','#','~'].includes(this.current().value)) {
+    const current = this.current();
+    const isUnary = (current.type === 'KEYWORD' && current.value === 'not') || (current.type === 'OP' && ['-','#','~'].includes(current.value));
+    if (isUnary) {
       const t = this.advance();
       const precedence = t.value === 'not' ? 3 : 11;
       return {
@@ -588,6 +635,7 @@ class LuaParser {
   }
   parseSimpleExpression() {
     const token = this.current();
+    if (token.type === 'KEYWORD' && token.value === 'if') return this.parseIfExpression();
     if (this.match('nil')) return { type: 'Nil', token };
     if (this.match('true')) return { type: 'Boolean', value: true, token };
     if (this.match('false')) return { type: 'Boolean', value: false, token };
@@ -600,6 +648,23 @@ class LuaParser {
     if (this.check('{')) return this.parseTableConstructor();
     if (this.check('...')) { this.advance(); return { type: 'Vararg', token }; }
     return this.parsePrefixExpression();
+  }
+  parseIfExpression() {
+    const token = this.expect('if');
+    const branches = [];
+    let condition = this.parseExpression();
+    this.expect('then');
+    let value = this.parseExpression();
+    branches.push({ condition, value });
+    while (this.match('elseif')) {
+      condition = this.parseExpression();
+      this.expect('then');
+      value = this.parseExpression();
+      branches.push({ condition, value });
+    }
+    this.expect('else');
+    const otherwise = this.parseExpression();
+    return { type: 'IfExpression', branches, otherwise, token };
   }
   parsePrefixExpression() {
     let expression;
@@ -900,6 +965,23 @@ class LuaBytecodeCompiler {
       return r;
     }
     if (node.type === 'Binary') return this.compileBinary(node);
+    if (node.type === 'IfExpression') {
+      const result = this.alloc();
+      const endJumps = [];
+      for (const branch of node.branches) {
+        const condition = this.compileExpr(branch.condition);
+        const skip = this.emit('JMPIFNOT', condition, 0);
+        const value = this.compileExpr(branch.value);
+        this.emit('MOVE', result, value);
+        endJumps.push(this.emit('JMP', 0));
+        this.patch(skip, 'b', this.code.length + 1);
+      }
+      const fallback = this.compileExpr(node.otherwise);
+      this.emit('MOVE', result, fallback);
+      const end = this.code.length + 1;
+      endJumps.forEach(index => this.patch(index, 'a', end));
+      return result;
+    }
     if (node.type === 'Call' || node.type === 'MethodCall') return this.compileCall(node, 1);
     if (node.type === 'Function') {
       const fi = this.compileChild(node);
@@ -1662,6 +1744,8 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'local function __hash(p,h)local function add(v)h=(h*33+((v%2147483647)+2147483647)%2147483647)%2147483647 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pi=1,#it[2] do local pt=it[2][pi];for bi=1,#pt do add(string.byte(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
     'if __hash(__PROGRAM,5381)~=' + encodeNumberExpression(integrityHash) + ' then error(string.char(66,121,116,101,99,111,100,101,32,105,110,116,101,103,114,105,116,121,32,102,97,105,108,101,100),0) end',
     'local __ph=' + encodeNumberExpression((keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % 2147483647) + ';for __i=1,#__raw do __ph=(__ph*65599+string.byte(__raw,__i)+__KEY_A+((__i%251)*__KEY_B))%2147483647 end;if __ph~=' + encodeNumberExpression(payloadChecksum) + ' then error(string.char(80,97,121,108,111,97,100,32,99,104,101,99,107,115,117,109,32,102,97,105,108,101,100),0) end',
+    'local function __selfGuard(p)if type(p)~="table" or type(p[5])~="table" or type(p[6])~="table" or type(p[7])~="table" or type(p[8])~="table" or type(p[9])~="table" or type(p[10])~="table" or type(p[11])~="table" or type(p[12])~="table" then error(string.char(82,117,110,116,105,109,101,32,115,116,114,117,99,116,117,114,101,32,99,104,101,99,107,32,102,97,105,108,101,100),0) end;local n=#p[6];if #p[7]~=n or #p[8]~=n or #p[9]~=n or #p[10]~=n then error(string.char(82,117,110,116,105,109,101,32,97,114,114,97,121,32,99,104,101,99,107,32,102,97,105,108,101,100),0) end;for i=1,#p[12] do __selfGuard(p[12][i]) end end',
+    '__selfGuard(__PROGRAM)',
     'return __VM(__PROGRAM,{}, {}, ...)'
   ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.5 [thodev.site] ', '-- Obfuscator by tdev v1.5 [thodev.site]\n');
 
