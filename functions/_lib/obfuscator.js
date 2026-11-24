@@ -625,7 +625,7 @@ function foldConstant(node) {
 const VM_OPCODE_NAMES = [
   'LOADK','MOVE','LOADNIL','LOADBOOL','ADD','SUB','MUL','DIV','IDIV','MOD','POW','UNM',
   'CONCAT','LEN','NOT','EQ','NEQ','LT','LE','GT','GE','JMP','TEST','TESTSET','CALL','CALLVAR',
-  'RETURN','RETURNVAR','GETGLOBAL','SETGLOBAL','GETTABLE','SETTABLE','NEWTABLE','SELF','CLOSURE',
+  'RETURN','RETURNVAR','RETURNMULTI','GETGLOBAL','SETGLOBAL','GETTABLE','SETTABLE','NEWTABLE','SELF','CLOSURE',
   'VARARG','VARARGTABLE','FORPREP','FORLOOP','TFORLOOP','TFORPREP','NOP','HALT','GETUPVAL',
   'SETUPVAL','JMPIF','JMPIFNOT','BAND','BOR','BXOR','SHL','SHR','BNOT'
 ];
@@ -637,7 +637,7 @@ const OP_FIELD_MAP = {
   EQ:['a','b','c'], NEQ:['a','b','c'], LT:['a','b','c'], LE:['a','b','c'], GT:['a','b','c'], GE:['a','b','c'],
   BAND:['a','b','c'], BOR:['a','b','c'], BXOR:['a','b','c'], SHL:['a','b','c'], SHR:['a','b','c'],
   JMPIF:['a'], JMPIFNOT:['a'], TEST:['a'], TESTSET:['a','b'],
-  CALL:['a'], CALLVAR:['a'], RETURN:['a'], RETURNVAR:['a'],
+  CALL:['a'], CALLVAR:['a'], RETURN:['a'], RETURNVAR:['a'], RETURNMULTI:['a','c'],
   GETGLOBAL:['a'], SETGLOBAL:['a'], GETTABLE:['a','b','c'], SETTABLE:['a','b','c'],
   NEWTABLE:['a'], SELF:['a','b','c'], CLOSURE:['a'], VARARG:['a'], VARARGTABLE:['a'],
   FORPREP:['a','b','c'], FORLOOP:['a','b','c'], TFORLOOP:['a'],
@@ -744,7 +744,7 @@ class LuaBytecodeCompiler {
       return r;
     }
     if (node.type === 'Binary') return this.compileBinary(node);
-    if (node.type === 'Call' || node.type === 'MethodCall') return this.compileCall(node, true);
+    if (node.type === 'Call' || node.type === 'MethodCall') return this.compileCall(node, 1);
     if (node.type === 'Function') {
       const fi = this.compileChild(node);
       const r = this.alloc();
@@ -770,7 +770,7 @@ class LuaBytecodeCompiler {
     }
     if (node.type === 'Vararg') {
       const r = this.alloc();
-      this.emit('VARARGTABLE', r);
+      this.emit('VARARG', r, 1);
       return r;
     }
     throw new LuaToolError('Expression chưa hỗ trợ: ' + node.type, node.token?.line, node.token?.col);
@@ -795,8 +795,28 @@ class LuaBytecodeCompiler {
     this.emit(m[node.operator], res, l, r);
     return res;
   }
+  compileExpressionList(expressions, wantedCount) {
+    const results = [];
+    for (let i = 0; i < expressions.length; i++) {
+      const expression = expressions[i];
+      const isLast = i === expressions.length - 1;
+      const remaining = Math.max(0, wantedCount - results.length);
+      if (isLast && (expression.type === 'Call' || expression.type === 'MethodCall')) {
+        const base = this.compileCall(expression, remaining);
+        for (let j = 0; j < remaining; j++) results.push(base + j);
+      } else if (isLast && expression.type === 'Vararg' && remaining > 1) {
+        const base = this.allocBlock(remaining);
+        this.emit('VARARG', base, remaining);
+        for (let j = 0; j < remaining; j++) results.push(base + j);
+      } else {
+        const register = this.compileExpr(expression);
+        if (results.length < wantedCount) results.push(register);
+      }
+    }
+    return results;
+  }
   compileCall(node, wants) {
-    const hasVararg = node.argumentsList.some(a => a.type === 'Vararg');
+    const hasVararg = node.argumentsList.length > 0 && node.argumentsList[node.argumentsList.length - 1].type === 'Vararg';
     let first, argOff, total;
     if (node.type === 'MethodCall') {
       const o = this.compileExpr(node.object);
@@ -814,10 +834,17 @@ class LuaBytecodeCompiler {
       argOff = 1;
     }
     for (let i = 0; i < node.argumentsList.length; i++) {
-      const ar = this.compileExpr(node.argumentsList[i]);
+      const arg = node.argumentsList[i];
+      let ar;
+      if (hasVararg && i === node.argumentsList.length - 1) {
+        ar = this.alloc();
+        this.emit('VARARGTABLE', ar);
+      } else {
+        ar = this.compileExpr(arg);
+      }
       this.emit('MOVE', first + argOff + i, ar);
     }
-    this.emit(hasVararg ? 'CALLVAR' : 'CALL', first, total + 1, wants ? 1 : 0);
+    this.emit(hasVararg ? 'CALLVAR' : 'CALL', first, total + 1, Number(wants) || 0);
     return first;
   }
   compileLValue(target) {
@@ -844,7 +871,7 @@ class LuaBytecodeCompiler {
   compileStmt(s) {
     if (s.type === 'Nop') return;
     if (s.type === 'Local') {
-      const vrs = s.values.map(v => this.compileExpr(v));
+      const vrs = this.compileExpressionList(s.values, s.names.length);
       const lrs = s.names.map(n => this.declareLocal(n));
       for (let i = 0; i < lrs.length; i++) {
         if (i < vrs.length) this.emit('MOVE', lrs[i], vrs[i]);
@@ -869,7 +896,7 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'Assignment') {
       const ts = s.targets.map(t => this.compileLValue(t));
-      const vs = s.values.map(v => this.compileExpr(v));
+      const vs = this.compileExpressionList(s.values, ts.length);
       for (let i = 0; i < ts.length; i++) {
         if (i < vs.length) this.assignLValue(ts[i], vs[i]);
         else {
@@ -882,12 +909,28 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'CallStatement') { this.compileCall(s.expression, false); return; }
     if (s.type === 'Return') {
-      const vs = s.values.map(v => this.compileExpr(v));
-      if (!vs.length) this.emit('RETURN', 0, 0);
-      else {
-        const f = this.allocBlock(vs.length);
-        vs.forEach((r, i) => this.emit('MOVE', f + i, r));
-        this.emit('RETURN', f, vs.length);
+      const last = s.values[s.values.length - 1];
+      const expandsVararg = !!last && last.type === 'Vararg';
+      const expandsCall = !!last && (last.type === 'Call' || last.type === 'MethodCall');
+      if (expandsVararg) {
+        const fixed = s.values.slice(0, -1).map(v => this.compileExpr(v));
+        const base = this.allocBlock(Math.max(1, fixed.length));
+        fixed.forEach((r, i) => this.emit('MOVE', base + i, r));
+        this.emit('RETURNVAR', base, fixed.length);
+      } else if (expandsCall) {
+        const fixed = s.values.slice(0, -1).map(v => this.compileExpr(v));
+        const base = this.allocBlock(Math.max(1, fixed.length));
+        fixed.forEach((r, i) => this.emit('MOVE', base + i, r));
+        const tail = this.compileCall(last, 65535);
+        this.emit('RETURNMULTI', base, fixed.length, tail);
+      } else {
+        const vs = s.values.map(v => this.compileExpr(v));
+        if (!vs.length) this.emit('RETURN', 0, 0);
+        else {
+          const f = this.allocBlock(vs.length);
+          vs.forEach((r, i) => this.emit('MOVE', f + i, r));
+          this.emit('RETURN', f, vs.length);
+        }
       }
       return;
     }
@@ -962,7 +1005,7 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'GenericFor') {
       const base = this.allocBlock(3 + s.names.length + 1);
-      const irs = s.iterators.map(e => this.compileExpr(e));
+      const irs = this.compileExpressionList(s.iterators, 3);
       for (let i = 0; i < 3; i++) {
         if (i < irs.length) this.emit('MOVE', base + i, irs[i]);
         else this.emit('LOADNIL', base + i);
@@ -1065,12 +1108,7 @@ function createPayloadAlphabet() {
     const j = randomInteger(0, i);
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
-  const alpha = ['@','#','^', ...chars.slice(0, 14)];
-  for (let i = alpha.length - 1; i > 0; i--) {
-    const j = randomInteger(0, i);
-    [alpha[i], alpha[j]] = [alpha[j], alpha[i]];
-  }
-  return alpha.join('');
+  return chars.slice(0, 16).join('');
 }
 
 function encodePayloadAlphabet(bytes, keys) {
@@ -1179,8 +1217,7 @@ function calculateHash(p, opcodeMap, keys, h = 5381) {
   add(p.isVararg ? 1 : 0);
   for (const d of p.upvalues) { add(d[0]); add(d[1]); }
   for (let i = 0; i < p.soa.opcodes.length; i++) {
-    const fs = [xorByte(opcodeMap[p.soa.opcodes[i]], keys.bytecodeKey), p.soa.regA[i], p.soa.regB[i], p.soa.regC[i]];
-    if (p.soa.regD[i] !== 0) fs.push(p.soa.regD[i]);
+    const fs = [xorByte(opcodeMap[p.soa.opcodes[i]], keys.bytecodeKey), p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i]];
     for (const x of fs) add(x);
   }
   for (const k of p.constants) {
@@ -1192,6 +1229,15 @@ function calculateHash(p, opcodeMap, keys, h = 5381) {
     else add(0);
   }
   for (const c of p.functions) h = calculateHash(c, opcodeMap, keys, h);
+  return h;
+}
+
+function calculatePayloadChecksum(bytes, keys) {
+  const M = 2147483647;
+  let h = (keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % M;
+  for (let i = 0; i < bytes.length; i++) {
+    h = (h * 65599 + bytes[i] + keys.firstKey + (((i + 1) % 251) * keys.secondKey)) % M;
+  }
   return h;
 }
 
@@ -1233,19 +1279,20 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   add('JMPIFNOT', 'if not __get(__r,__a) then __pc=__b end');
   add('TEST', 'if (not not __get(__r,__a))~=(__b~=0) then __pc=__pc+1 end');
   add('TESTSET', 'if (not not __get(__r,__b))==(__c~=0) then __set(__r,__a,__get(__r,__b)) else __pc=__pc+1 end');
-  add('CALL', 'local __fn=__get(__r,__a);local __args={};for __i=1,__b-1 do __args[__i]=__get(__r,__a+__i) end;local __res={__fn(__unpack(__args,1,__b-1))};if __c>0 then __set(__r,__a,__res[1]) end');
-  add('CALLVAR', 'local __fn=__get(__r,__a);local __args={};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if type(__v)=="table" and __i==__n then for __j=1,#__v do __args[#__args+1]=__v[__j] end else __args[#__args+1]=__v end end;local __res={__fn(__unpack(__args))};if __c>0 then __set(__r,__a,__res[1]) end');
+  add('CALL', 'local __fn=__get(__r,__a);local __args={["n"]=0};for __i=1,__b-1 do __args.n=__args.n+1;__args[__args.n]=__get(__r,__a+__i) end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,__res) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end');
+  add('CALLVAR', 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)=="table" and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,__res) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end');
   add('RETURN', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;return __unpack(__vs,1,__b)');
-  add('RETURNVAR', 'return __unpack(__varargs)');
+  add('RETURNVAR', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;for __i=1,__varargCount do __vs[__b+__i]=__varargs[__i] end;return __unpack(__vs,1,__b+__varargCount)');
+  add('RETURNMULTI', 'local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;local __tail=__get(__r,__c);local __count=__tail and (__tail.n or #__tail) or 0;for __i=1,__count do __vs[__b+__i]=__tail[__i] end;return __unpack(__vs,1,__b+__count)');
   add('GETGLOBAL', '__set(__r,__a,__env[__read(__p,__b)])');
   add('SETGLOBAL', '__env[__read(__p,__b)]=__get(__r,__a)');
   add('GETTABLE', '__set(__r,__a,__get(__r,__b)[__get(__r,__c)])');
   add('SETTABLE', '__get(__r,__a)[__get(__r,__b)]=__get(__r,__c)');
   add('NEWTABLE', '__set(__r,__a,{})');
   add('SELF', 'local __o=__get(__r,__b);__set(__r,__a,__o[__get(__r,__c)]);__set(__r,__a+1,__o)');
-  add('CLOSURE', 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then __cap[__i]=__r[__d[2]] else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap) end)');
+  add('CLOSURE', 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then __cap[__i]=__r[__d[2]] else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end)');
   add('VARARG', 'for __i=0,__b-1 do __set(__r,__a+__i,__varargs[__i+1]) end');
-  add('VARARGTABLE', '__set(__r,__a,__varargs)');
+  add('VARARGTABLE', '__set(__r,__a,{[__VARARG_TAG]=true,["values"]=__varargs})');
   add('FORPREP', '__set(__r,__a,__get(__r,__a)-__get(__r,__c))');
   add('FORLOOP', 'local __s=__get(__r,__c);local __n=__get(__r,__a)+__s;__set(__r,__a,__n);if (__s>=0 and __n<=__get(__r,__b)) or (__s<0 and __n>=__get(__r,__b)) then __pc=__d end');
   add('TFORPREP', '__set(__r,__a,__get(__r,__a)-__get(__r,__c))');
@@ -1255,11 +1302,16 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   add('GETUPVAL', '__set(__r,__a,__up[__b] and __up[__b][1])');
   add('SETUPVAL', 'if __up[__b] then __up[__b][1]=__get(__r,__a) end');
 
+  for (let i = dispatch.length - 1; i > 0; i--) {
+    const j = randomInteger(0, i);
+    [dispatch[i], dispatch[j]] = [dispatch[j], dispatch[i]];
+  }
   const dispatchSrc = 'if ' + dispatch.join(' elseif ') + ' else error(string.char(73,110,118,97,108,105,100,32,118,105,114,116,117,97,108,32,105,110,115,116,114,117,99,116,105,111,110),0) end';
 
   const packed = serializePrototype(prototype, opcodeMap, keys);
   const encodedPayload = encodePayloadAlphabet(packed, keys);
   const integrityHash = calculateHash(prototype, opcodeMap, keys);
+  const payloadChecksum = calculatePayloadChecksum(packed, keys);
 
   const payloadLoader = [
     'local __alphabet=\'' + keys.alphabet + '\'',
@@ -1288,14 +1340,16 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'local __bor=function(a,b)local r=0;local p=1;while a>0 or b>0 do local x=a%2;local y=b%2;if x==1 or y==1 then r=r+p end;a=math.floor(a/2);b=math.floor(b/2);p=p*2;if p>9007199254740992 then break end end;return r end',
     'local __bitnot=function(a)local r=0;local p=1;for i=1,32 do local x=a%2;if x==0 then r=r+p end;a=math.floor(a/2);p=p*2 end;return r end',
     'local __unpack=(table and table.unpack) or unpack',
+    'local __pack=function(...)return {["n"]=select(\'#\',...),...} end',
+    'local __VARARG_TAG={}',
     'local __env=(getfenv and getfenv(1)) or _G',
     'if type(_G)~="table" then error(string.char(71,108,111,98,97,108,32,101,110,118,32,101,114,114,111,114),0) end',
     'local function __decode(chunks)local o={};for ci=1,#chunks do local p=chunks[ci];for bi=1,#p do local b=string.byte(p,bi);b=__bxor(b,__KEY_B);b=__bxor(b,__KEY_A);o[#o+1]=string.char(b) end end;return table.concat(o) end',
     'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2]) elseif k==2 or k==3 then return it[2] end;return nil end',
     'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
     'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
-    'local function __VM(__p,__arguments,__up)',
-    'local __r={};local __pc=1;local __varargs={...};__up=__up or {}',
+    'local function __VM(__p,__arguments,__up,...)',
+    'local __r={};local __pc=1;local __argCount=select(\'#\',...);local __varargCount=math.max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=select(__i+__p[1],...) end;__up=__up or {}',
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
     'while true do',
     'local __pcIdx=__pc;local __opRaw=__p[6][__pc];if not __opRaw then return end;__pc=__pc+1',
@@ -1305,7 +1359,8 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     payloadLoader,
     'local function __hash(p,h)local function add(v)h=(h*33+((v%2147483647)+2147483647)%2147483647)%2147483647 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pi=1,#it[2] do local pt=it[2][pi];for bi=1,#pt do add(string.byte(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
     'if __hash(__PROGRAM,5381)~=' + encodeNumberExpression(integrityHash) + ' then error(string.char(66,121,116,101,99,111,100,101,32,105,110,116,101,103,114,105,116,121,32,102,97,105,108,101,100),0) end',
-    'return __VM(__PROGRAM,{}, {})'
+    'local __ph=' + encodeNumberExpression((keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % 2147483647) + ';for __i=1,#__raw do __ph=(__ph*65599+string.byte(__raw,__i)+__KEY_A+((__i%251)*__KEY_B))%2147483647 end;if __ph~=' + encodeNumberExpression(payloadChecksum) + ' then error(string.char(80,97,121,108,111,97,100,32,99,104,101,99,107,115,117,109,32,102,97,105,108,101,100),0) end',
+    'return __VM(__PROGRAM,{}, {}, ...)'
   ].join('\n').replace(/\r?\n/g, ' ').replace('-- [Obfuscator by Tdev v1.3] ', '-- [Obfuscator by Tdev v1.3]\n');
 
   return hideMessages(renameSymbols(runtimeSrc));
