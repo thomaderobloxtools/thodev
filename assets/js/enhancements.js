@@ -68,8 +68,8 @@
                 return;
             }
 
-            const firstLine = source.split(/\r?\n/, 1)[0];
-            const copyText = firstLine === marker ? source : marker + "\n" + source;
+            const body = source.startsWith(marker) ? source.slice(marker.length).trim() : source.trim();
+            const copyText = marker + "\n" + body.replace(/\r?\n/g, " ");
             let copied = false;
 
             try {
@@ -100,9 +100,9 @@
             if (copied) {
                 copyButton.textContent = "✓ Đã copy";
                 copyButton.classList.add("copied");
-                setStatus("Đã copy nguyên văn output, không tự thêm hoặc xóa dòng.", "success");
+                setStatus("Đã sao chép output.", "success");
             } else {
-                setStatus("Trình duyệt từ chối quyền copy. Hãy chọn output và nhấn Ctrl+C.", "error");
+                setStatus("Trình duyệt từ chối quyền sao chép. Hãy chọn output và nhấn Ctrl+C.", "error");
             }
 
             window.setTimeout(() => {
