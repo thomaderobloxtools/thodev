@@ -5,116 +5,44 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tdev Obfuscator Lua</title>
 <style>
-:root {
-  --primary: #8b5cf6;
-  --bg-dark: #0f172a;
-  --bg-panel: rgba(30, 41, 59, 0.75);
-  --border: #334155;
-  --text-main: #e2e8f0;
-  --text-dim: #94a3b8;
-  --danger: #f87171;
-}
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  font-family: 'Inter', system-ui, sans-serif;
-  background: var(--bg-dark);
-  background-image: radial-gradient(circle at 50% 0%, #1e293b 0%, var(--bg-dark) 70%);
-  color: var(--text-main);
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  overflow-x: hidden;
-}
-.particle-container {
-  position: fixed; inset: 0;
-  pointer-events: none; z-index: 0; overflow: hidden;
-}
-.particle {
-  position: absolute;
-  background: rgba(255,255,255,0.5);
-  border-radius: 50%;
-  box-shadow: 0 0 6px 2px rgba(139,92,246,0.3);
-  animation: float linear infinite;
-}
-@keyframes float {
-  0% { transform: translateY(0) translateX(0); opacity: 0; }
-  10% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { transform: translateY(-100vh) translateX(50px); opacity: 0; }
-}
-header, main, footer { position: relative; z-index: 1; width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 20px; }
-header { padding-top: 30px; padding-bottom: 20px; text-align: center; }
-h1 {
-  font-size: 2.2rem; font-weight: 800;
-  background: linear-gradient(90deg, #c084fc, #818cf8, #38bdf8);
-  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-  margin-bottom: 8px; letter-spacing: -0.05em;
-}
-header p { color: var(--text-dim); font-size: 0.95rem; }
-main { flex: 1; display: flex; flex-direction: column; gap: 20px; padding-bottom: 40px; }
-.panel {
-  background: var(--bg-panel);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-  border-radius: 16px; padding: 20px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.3);
-  display: flex; flex-direction: column;
-}
-.panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.panel-header label { font-size: 0.8rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
-.editor-wrapper {
-  position: relative; display: flex;
-  border-radius: 8px; border: 1px solid var(--border);
-  background: #0b1120; overflow: hidden;
-}
-.line-numbers {
-  padding: 12px 8px; font-family: 'Fira Code', monospace; font-size: 13px;
-  line-height: 1.6; color: #475569; text-align: right;
-  user-select: none; background: rgba(0,0,0,0.2);
-  border-right: 1px solid var(--border);
-  overflow: hidden; white-space: pre;
-}
-textarea {
-  flex: 1; min-height: 250px; resize: vertical;
-  border: none; background: transparent; padding: 12px;
-  color: var(--text-main); font-family: 'Fira Code', monospace;
-  font-size: 13px; line-height: 1.6; outline: none; tab-size: 4;
-  white-space: pre; overflow: auto;
-}
-.search-bar {
-  display: none; position: absolute; top: 8px; right: 8px;
-  background: #1e293b; border: 1px solid #475569; border-radius: 6px;
-  padding: 4px 8px; z-index: 10; align-items: center; gap: 6px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-}
-.search-bar.active { display: flex; }
-.search-bar input { background: transparent; border: none; color: white; outline: none; font-size: 12px; width: 150px; }
-.search-bar button { background: #334155; border: none; color: #cbd5e1; border-radius: 4px; padding: 2px 6px; cursor: pointer; font-size: 11px; }
-.search-bar button:hover { background: #475569; }
-.search-bar .search-count { font-size: 11px; color: var(--text-dim); min-width: 40px; text-align: center; }
-.action-row { display: flex; justify-content: center; margin: 10px 0; }
-.obfuscate-button {
-  background: linear-gradient(135deg, var(--primary), #6366f1);
-  color: white; border: none; padding: 14px 40px; border-radius: 8px;
-  font-weight: 700; font-size: 1rem; cursor: pointer;
-  box-shadow: 0 4px 20px rgba(139,92,246,0.4);
-  transition: all 0.2s;
-}
-.obfuscate-button:hover { transform: translateY(-2px); box-shadow: 0 6px 24px rgba(139,92,246,0.6); }
-.obfuscate-button:disabled { opacity: 0.6; cursor: wait; transform: none; }
-.status { text-align: center; font-size: 0.85rem; color: var(--text-dim); min-height: 24px; margin-top: 10px; }
-.status.error { color: var(--danger); }
-footer { text-align: center; padding: 20px; color: #475569; font-size: 0.75rem; border-top: 1px solid #1e293b; margin-top: auto; }
+:root{--primary:#8b5cf6;--bg-dark:#0f172a;--bg-panel:rgba(30,41,59,0.75);--border:#334155;--text-main:#e2e8f0;--text-dim:#94a3b8;--danger:#f87171}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Inter',system-ui,sans-serif;background:var(--bg-dark);background-image:radial-gradient(circle at 50% 0%,#1e293b 0%,var(--bg-dark) 70%);color:var(--text-main);min-height:100vh;display:flex;flex-direction:column;overflow-x:hidden}
+.particle-container{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.particle{position:absolute;background:rgba(255,255,255,.5);border-radius:50%;box-shadow:0 0 6px 2px rgba(139,92,246,.3);animation:float linear infinite}
+@keyframes float{0%{transform:translateY(0) translateX(0);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateY(-100vh) translateX(50px);opacity:0}}
+header,main,footer{position:relative;z-index:1;width:100%;max-width:1200px;margin:0 auto;padding:0 20px}
+header{padding-top:30px;padding-bottom:20px;text-align:center}
+h1{font-size:2.2rem;font-weight:800;background:linear-gradient(90deg,#c084fc,#818cf8,#38bdf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:8px;letter-spacing:-.05em}
+header p{color:var(--text-dim);font-size:.95rem}
+main{flex:1;display:flex;flex-direction:column;gap:20px;padding-bottom:40px}
+.panel{background:var(--bg-panel);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--border);border-radius:16px;padding:20px;box-shadow:0 8px 32px rgba(0,0,0,.3);display:flex;flex-direction:column}
+.panel-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.panel-header label{font-size:.8rem;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em}
+.editor-wrapper{position:relative;display:flex;border-radius:8px;border:1px solid var(--border);background:#0b1120;overflow:hidden}
+.line-numbers{padding:12px 8px;font-family:'Fira Code',monospace;font-size:13px;line-height:1.6;color:#475569;text-align:right;user-select:none;background:rgba(0,0,0,.2);border-right:1px solid var(--border);overflow:hidden;white-space:pre}
+textarea{flex:1;min-height:250px;resize:vertical;border:none;background:transparent;padding:12px;color:var(--text-main);font-family:'Fira Code',monospace;font-size:13px;line-height:1.6;outline:none;tab-size:4;white-space:pre;overflow:auto}
+.search-bar{display:none;position:absolute;top:8px;right:8px;background:#1e293b;border:1px solid #475569;border-radius:6px;padding:4px 8px;z-index:10;align-items:center;gap:6px;box-shadow:0 4px 12px rgba(0,0,0,.5)}
+.search-bar.active{display:flex}
+.search-bar input{background:transparent;border:none;color:#fff;outline:none;font-size:12px;width:150px}
+.search-bar button{background:#334155;border:none;color:#cbd5e1;border-radius:4px;padding:2px 6px;cursor:pointer;font-size:11px}
+.search-bar button:hover{background:#475569}
+.search-bar .search-count{font-size:11px;color:var(--text-dim);min-width:40px;text-align:center}
+.action-row{display:flex;justify-content:center;margin:10px 0}
+.obfuscate-button{background:linear-gradient(135deg,var(--primary),#6366f1);color:#fff;border:none;padding:14px 40px;border-radius:8px;font-weight:700;font-size:1rem;cursor:pointer;box-shadow:0 4px 20px rgba(139,92,246,.4);transition:all .2s}
+.obfuscate-button:hover{transform:translateY(-2px);box-shadow:0 6px 24px rgba(139,92,246,.6)}
+.obfuscate-button:disabled{opacity:.6;cursor:wait;transform:none}
+.status{text-align:center;font-size:.85rem;color:var(--text-dim);min-height:24px;margin-top:10px}
+.status.error{color:var(--danger)}
+footer{text-align:center;padding:20px;color:#475569;font-size:.75rem;border-top:1px solid #1e293b;margin-top:auto}
 </style>
 </head>
 <body>
 <div class="particle-container" id="particles"></div>
-
 <header>
   <h1>Tdev Obfuscator Lua</h1>
   <p>Luau / Lua 5.1 — VM-based protection · Multi-layer encryption · Anti-tamper</p>
 </header>
-
 <main>
   <section class="panel">
     <div class="panel-header">
@@ -133,11 +61,9 @@ footer { text-align: center; padding: 20px; color: #475569; font-size: 0.75rem; 
       </div>
     </div>
   </section>
-
   <div class="action-row">
     <button class="obfuscate-button" id="obfuscate-button">Obfuscate</button>
   </div>
-
   <section class="panel">
     <div class="panel-header">
       <label for="lua-output">OUTPUT (OBFUSCATED LUA)</label>
@@ -145,167 +71,73 @@ footer { text-align: center; padding: 20px; color: #475569; font-size: 0.75rem; 
     </div>
     <textarea id="lua-output" readonly placeholder="Mã Lua đã obfuscate sẽ xuất hiện tại đây..."></textarea>
   </section>
-
   <div class="status" id="status">Sẵn sàng.</div>
 </main>
-
 <footer>Tdev V2 — VM-based protection. Backend required for obfuscation.</footer>
-
 <script>
 'use strict';
-// === UI Logic (không chứa logic obfuscate) ===
-const inputEl = document.getElementById('lua-input');
-const outputEl = document.getElementById('lua-output');
-const statusEl = document.getElementById('status');
-const obfuscateBtn = document.getElementById('obfuscate-button');
-const copyBtn = document.getElementById('copy-button');
-const exampleBtn = document.getElementById('load-example');
-const lineNumbersEl = document.getElementById('line-numbers');
-const searchBar = document.getElementById('search-bar');
-const searchInput = document.getElementById('search-input');
-const searchCount = document.getElementById('search-count');
+const inputEl=document.getElementById('lua-input');
+const outputEl=document.getElementById('lua-output');
+const statusEl=document.getElementById('status');
+const obfuscateBtn=document.getElementById('obfuscate-button');
+const copyBtn=document.getElementById('copy-button');
+const exampleBtn=document.getElementById('load-example');
+const lineNumbersEl=document.getElementById('line-numbers');
+const searchBar=document.getElementById('search-bar');
+const searchInput=document.getElementById('search-input');
+const searchCount=document.getElementById('search-count');
 
-// Particles
-(function createParticles() {
-  const container = document.getElementById('particles');
-  for (let i = 0; i < 50; i++) {
-    const p = document.createElement('div');
-    p.className = 'particle';
-    const size = Math.random() * 3 + 1;
-    p.style.width = size + 'px';
-    p.style.height = size + 'px';
-    p.style.left = Math.random() * 100 + 'vw';
-    p.style.top = Math.random() * 100 + 'vh';
-    p.style.animationDuration = (Math.random() * 10 + 10) + 's';
-    p.style.animationDelay = (Math.random() * 10) + 's';
-    container.appendChild(p);
-  }
-})();
+(function createParticles(){const c=document.getElementById('particles');for(let i=0;i<50;i++){const p=document.createElement('div');p.className='particle';const s=Math.random()*3+1;p.style.width=s+'px';p.style.height=s+'px';p.style.left=Math.random()*100+'vw';p.style.top=Math.random()*100+'vh';p.style.animationDuration=(Math.random()*10+10)+'s';p.style.animationDelay=(Math.random()*10)+'s';c.appendChild(p);}})();
 
-// Line numbers
-function updateLineNumbers() {
-  const lines = inputEl.value.split('\n').length;
-  let html = '';
-  for (let i = 1; i <= lines; i++) html += i + '\n';
-  lineNumbersEl.textContent = html;
-}
-inputEl.addEventListener('input', updateLineNumbers);
-inputEl.addEventListener('scroll', () => { lineNumbersEl.scrollTop = inputEl.scrollTop; });
+function updateLineNumbers(){const lines=inputEl.value.split('\n').length;let html='';for(let i=1;i<=lines;i++)html+=i+'\n';lineNumbersEl.textContent=html;}
+inputEl.addEventListener('input',updateLineNumbers);
+inputEl.addEventListener('scroll',()=>{lineNumbersEl.scrollTop=inputEl.scrollTop;});
 
-// Ctrl+F Search
-let searchMatches = [], currentMatchIndex = -1;
-inputEl.addEventListener('keydown', (e) => {
-  if (e.ctrlKey && e.key === 'f') {
-    e.preventDefault();
-    searchBar.classList.add('active');
-    searchInput.focus();
-  }
-});
-document.getElementById('search-close').addEventListener('click', () => {
-  searchBar.classList.remove('active');
-  inputEl.focus();
-  clearHighlights();
-});
-searchInput.addEventListener('input', performSearch);
-document.getElementById('search-up').addEventListener('click', () => navigateMatch(-1));
-document.getElementById('search-down').addEventListener('click', () => navigateMatch(1));
-searchInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    if (e.shiftKey) navigateMatch(-1);
-    else navigateMatch(1);
-  }
-  if (e.key === 'Escape') {
-    searchBar.classList.remove('active');
-    inputEl.focus();
-    clearHighlights();
-  }
-});
-function performSearch() {
-  const query = searchInput.value;
-  if (!query) { clearHighlights(); searchCount.textContent = ''; return; }
-  const text = inputEl.value;
-  searchMatches = [];
-  let idx = text.indexOf(query, 0);
-  while (idx !== -1) { searchMatches.push(idx); idx = text.indexOf(query, idx + 1); }
-  if (searchMatches.length === 0) {
-    searchCount.textContent = '0/0';
-    currentMatchIndex = -1;
-    return;
-  }
-  currentMatchIndex = 0;
-  updateSearchDisplay();
-  highlightCurrentMatch();
-}
-function navigateMatch(direction) {
-  if (searchMatches.length === 0) return;
-  currentMatchIndex = (currentMatchIndex + direction + searchMatches.length) % searchMatches.length;
-  updateSearchDisplay();
-  highlightCurrentMatch();
-}
-function updateSearchDisplay() {
-  searchCount.textContent = (currentMatchIndex + 1) + '/' + searchMatches.length;
-}
-function highlightCurrentMatch() {
-  if (currentMatchIndex < 0 || searchMatches.length === 0) return;
-  const start = searchMatches[currentMatchIndex];
-  const end = start + searchInput.value.length;
-  inputEl.focus();
-  inputEl.setSelectionRange(start, end);
-  const lines = inputEl.value.substring(0, start).split('\n').length;
-  inputEl.scrollTop = (lines - 3) * 21;
-  lineNumbersEl.scrollTop = inputEl.scrollTop;
-}
-function clearHighlights() {
-  searchMatches = [];
-  currentMatchIndex = -1;
-  searchCount.textContent = '';
-  inputEl.focus();
-}
+let searchMatches=[],currentMatchIndex=-1;
+inputEl.addEventListener('keydown',(e)=>{if(e.ctrlKey&&e.key==='f'){e.preventDefault();searchBar.classList.add('active');searchInput.focus();}});
+document.getElementById('search-close').addEventListener('click',()=>{searchBar.classList.remove('active');inputEl.focus();clearHighlights();});
+searchInput.addEventListener('input',performSearch);
+document.getElementById('search-up').addEventListener('click',()=>navigateMatch(-1));
+document.getElementById('search-down').addEventListener('click',()=>navigateMatch(1));
+searchInput.addEventListener('keydown',(e)=>{if(e.key==='Enter'){if(e.shiftKey)navigateMatch(-1);else navigateMatch(1);}if(e.key==='Escape'){searchBar.classList.remove('active');inputEl.focus();clearHighlights();}});
+function performSearch(){const q=searchInput.value;if(!q){clearHighlights();searchCount.textContent='';return;}const t=inputEl.value;searchMatches=[];let idx=t.indexOf(q,0);while(idx!==-1){searchMatches.push(idx);idx=t.indexOf(q,idx+1);}if(searchMatches.length===0){searchCount.textContent='0/0';currentMatchIndex=-1;return;}currentMatchIndex=0;updateSearchDisplay();highlightCurrentMatch();}
+function navigateMatch(d){if(searchMatches.length===0)return;currentMatchIndex=(currentMatchIndex+d+searchMatches.length)%searchMatches.length;updateSearchDisplay();highlightCurrentMatch();}
+function updateSearchDisplay(){searchCount.textContent=(currentMatchIndex+1)+'/'+searchMatches.length;}
+function highlightCurrentMatch(){if(currentMatchIndex<0||searchMatches.length===0)return;const start=searchMatches[currentMatchIndex];const end=start+searchInput.value.length;inputEl.focus();inputEl.setSelectionRange(start,end);const lines=inputEl.value.substring(0,start).split('\n').length;inputEl.scrollTop=(lines-3)*21;lineNumbersEl.scrollTop=inputEl.scrollTop;}
+function clearHighlights(){searchMatches=[];currentMatchIndex=-1;searchCount.textContent='';inputEl.focus();}
 
-async function handleObfuscate() {
-  const source = inputEl.value;
-  if (!source.trim()) { setStatus('Chưa có code.', true); return; }
-  outputEl.value = '';
-  obfuscateBtn.disabled = true;
+async function handleObfuscate(){
+  const source=inputEl.value;
+  if(!source.trim()){setStatus('Chưa có code.',true);return;}
+  outputEl.value='';
+  obfuscateBtn.disabled=true;
   setStatus('Đang gửi đến server...');
-
-  try {
-    const response = await fetch('/api/obfuscate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source })
-    });
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.error || 'Lỗi từ server');
-    }
-    const result = await response.json();
-    outputEl.value = result.obfuscated;
-    setStatus('Xong — ' + formatBytes(new TextEncoder().encode(source).length) + ' → ' + formatBytes(new TextEncoder().encode(result.obfuscated).length));
-  } catch (err) {
-    outputEl.value = '';
-    setStatus('Lỗi: ' + err.message, true);
-  } finally {
-    obfuscateBtn.disabled = false;
+  const t0=performance.now();
+  try{
+    const response=await fetch('/api/obfuscate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source})});
+    if(!response.ok){const err=await response.json();throw new Error(err.error||'Lỗi từ server');}
+    const result=await response.json();
+    outputEl.value=result.obfuscated;
+    const elapsed=((performance.now()-t0)/1000).toFixed(2);
+    setStatus('Xong ('+elapsed+'s) — '+formatBytes(new TextEncoder().encode(source).length)+' → '+formatBytes(new TextEncoder().encode(result.obfuscated).length));
+  }catch(err){
+    outputEl.value='';
+    setStatus('Lỗi: '+err.message,true);
+  }finally{
+    obfuscateBtn.disabled=false;
   }
 }
-function setStatus(msg, isErr = false) {
-  statusEl.textContent = msg;
-  statusEl.classList.toggle('error', isErr);
-}
-function formatBytes(n) { return n.toLocaleString('vi-VN') + ' bytes'; }
+function setStatus(msg,isErr=false){statusEl.textContent=msg;statusEl.classList.toggle('error',isErr);}
+function formatBytes(n){return n.toLocaleString('vi-VN')+' bytes';}
 
-async function copyOutput() {
-  if (!outputEl.value) { setStatus('Chưa có output.', true); return; }
-  try {
-    await navigator.clipboard.writeText(outputEl.value);
-    copyBtn.textContent = 'Đã copy!';
-    setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
-  } catch (e) { setStatus('Không thể copy. Chọn output + Ctrl+C.', true); }
+async function copyOutput(){
+  if(!outputEl.value){setStatus('Chưa có output.',true);return;}
+  try{await navigator.clipboard.writeText(outputEl.value);copyBtn.textContent='Đã copy!';setTimeout(()=>{copyBtn.textContent='Copy';},1500);}
+  catch(e){setStatus('Không thể copy. Chọn output + Ctrl+C.',true);}
 }
 
-function loadExample() {
-  inputEl.value = `local function fibonacci(n)
+function loadExample(){
+  inputEl.value=`local function fibonacci(n)
     if n <= 1 then return n end
     return fibonacci(n - 1) + fibonacci(n - 2)
 end
@@ -323,10 +155,9 @@ print(total)`;
   updateLineNumbers();
   setStatus('Đã nạp ví dụ.');
 }
-
-obfuscateBtn.addEventListener('click', handleObfuscate);
-copyBtn.addEventListener('click', copyOutput);
-exampleBtn.addEventListener('click', loadExample);
+obfuscateBtn.addEventListener('click',handleObfuscate);
+copyBtn.addEventListener('click',copyOutput);
+exampleBtn.addEventListener('click',loadExample);
 updateLineNumbers();
 </script>
 </body>
