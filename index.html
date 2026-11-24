@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tdev VM — Mã hóa mã nguồn Lua của bạn</title>
-    <meta name="description" content="Tdev VM — Obfuscator VM cho Lua 5.1 và Luau. Biến mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh trên edge.">
+    <title>Tdev VM v1.5 — Mã hóa mã nguồn Lua của bạn</title>
+    <meta name="description" content="Tdev VM v1.5 — Obfuscator VM cho Lua 5.1 và Luau. Biến mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh trên edge.">
     <meta name="theme-color" content="#050b18">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230ea5e9'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' font-weight='bold' fill='%23fff' text-anchor='middle'%3ET%3C/text%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,6 +15,7 @@
 </head>
 
 <body>
+    <div class="pointer-glow" id="pointer-glow" aria-hidden="true"></div>
     <div class="particle-container" id="particles"></div>
 
     <div class="view" id="view-home">
@@ -232,19 +233,25 @@
                 <section class="panel">
                     <div class="panel-header">
                         <label for="lua-input">INPUT (LUA / LUAU SOURCE)</label>
-                        <button id="load-example" class="btn btn-ghost btn-xs">Load Example</button>
+                        <div class="input-actions">
+                            <input id="lua-file-input" type="file" accept=".lua,.luau,.txt,text/plain" hidden>
+                            <button id="upload-file" class="btn btn-ghost btn-xs" type="button">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v4h16v-4"/></svg>
+                                Upload File
+                            </button>
+                            <button id="load-example" class="btn btn-ghost btn-xs" type="button">Load Example</button>
+                        </div>
                     </div>
 
                     <div class="editor-wrapper input-editor">
                         <div class="line-numbers" id="line-numbers">1</div>
-
+                        <pre class="syntax-highlight" id="syntax-highlight" aria-hidden="true"></pre>
                         <textarea
                             id="lua-input"
                             spellcheck="false"
                             autocapitalize="off"
                             autocomplete="off"
-                            placeholder="Dán mã Lua / Luau của bạn vào đây...">
-                         </textarea>
+                            placeholder="Dán mã Lua / Luau của bạn vào đây..."></textarea>
 
                         <div class="search-bar" id="search-bar">
                             <input id="search-input" placeholder="Tìm kiếm...">
@@ -274,18 +281,27 @@
                     <textarea id="lua-output" spellcheck="false" readonly></textarea>
 
                     <div class="stats-bar" id="stats-bar"></div>
+                    <a class="lua-test-link" href="https://onecompiler.com/lua" target="_blank" rel="noopener noreferrer">
+                        <span class="lua-test-icon" aria-hidden="true">▶</span>
+                        <span class="lua-test-copy">
+                            <strong>Chạy thử code Lua</strong>
+                            <small>Chỉ áp dụng cho các lệnh in chữ, tính toán và ví dụ Lua cơ bản</small>
+                        </span>
+                        <span class="lua-test-arrow" aria-hidden="true">↗</span>
+                    </a>
                 </section>
 
                 <div class="status" id="status">Sẵn sàng.</div>
             </main>
         </div>
 
-        <footer class="app-footer">Tdev VM · VM-based protection · Obfuscator unlimited</footer>
+        <footer class="app-footer">Tdev VM v1.5 · VM-based protection · thodev.site</footer>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <!-- APP END -->
     
     <script src="/assets/js/base.js"></script>
+    <script src="/assets/js/enhancements.js"></script>
 </body>
 </html>
