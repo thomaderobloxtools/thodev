@@ -3,658 +3,468 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tdev Obfuscator Lua</title>
-
-    <style>
-        :root {
-            --primary: #0ea5e9;
-            --accent: #38bdf8;
-            --bg-dark: #050b18;
-            --bg-panel: rgba(10, 24, 45, .82);
-            --border: rgba(56, 189, 248, .18);
-            --text-main: #e2e8f0;
-            --text-dim: #91a9c4;
-            --danger: #f87171;
-            --success: #4ade80;
-        }
-
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }
-
-        body {
-            font-family: Inter, system-ui, sans-serif;
-            background-color: #050b18;
-            background-image:
-                radial-gradient(ellipse at 50% -15%, rgba(14, 116, 174, .26), transparent 48%),
-                radial-gradient(circle at 0 35%, rgba(8, 47, 73, .18), transparent 32%),
-                linear-gradient(180deg, #050b18, #071326 65%, #050b18);
-            color: var(--text-main);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            overflow-x: hidden;
-        }
-
-        .particle-container {
-            position: fixed;
-            inset: 0;
-            pointer-events: none;
-            z-index: 0;
-            overflow: hidden;
-        }
-
-        .particle {
-            position: absolute;
-            background: rgba(186, 230, 253, .7);
-            border-radius: 50%;
-            box-shadow: 0 0 7px 2px rgba(56, 189, 248, .34);
-            animation: float linear infinite;
-        }
-
-        @keyframes float {
-            0% {
-                transform: translateY(0) translateX(0);
-                opacity: 0;
-            }
-
-            10% {
-                opacity: 1;
-            }
-
-            90% {
-                opacity: 1;
-            }
-
-            100% {
-                transform: translateY(-100vh) translateX(50px);
-                opacity: 0;
-            }
-        }
-
-        footer,
-        header,
-        main {
-            position: relative;
-            z-index: 1;
-            width: 100%;
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 0 20px;
-        }
-
-        header {
-            padding-top: 38px;
-            padding-bottom: 20px;
-            text-align: center;
-        }
-
-        h1 {
-            font-size: 2.2rem;
-            font-weight: 800;
-            background: linear-gradient(90deg, #67e8f9, #38bdf8, #2563eb);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            margin-bottom: 8px;
-            letter-spacing: -.05em;
-        }
-
-        header p {
-            color: var(--text-dim);
-            font-size: .95rem;
-            letter-spacing: .025em;
-        }
-
-        main {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            padding-bottom: 40px;
-        }
-
-        .panel {
-            position: relative;
-            overflow: hidden;
-            background: linear-gradient(145deg, rgba(13, 31, 56, .91), rgba(7, 17, 34, .88));
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(56, 189, 248, .16);
-            border-radius: 16px;
-            padding: 20px;
-            box-shadow: 0 14px 42px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .035);
-            display: flex;
-            flex-direction: column;
-            transition: border-color .25s, box-shadow .25s;
-        }
-
-        .panel::before {
-            content: "";
-            position: absolute;
-            left: 18px;
-            right: 18px;
-            top: 0;
-            height: 1px;
-            background: linear-gradient(90deg, transparent, rgba(56, 189, 248, .55), transparent);
-            pointer-events: none;
-        }
-
-        .panel.output-panel {
-            border-color: rgba(56, 189, 248, .25);
-        }
-
-        .panel.output-panel:hover {
-            border-color: rgba(56, 189, 248, .45);
-            box-shadow: 0 8px 40px rgba(56, 189, 248, .08);
-        }
-
-        .panel-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 12px;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-
-        .panel-header label {
-            font-size: .8rem;
-            font-weight: 700;
-            color: #9bb8d6;
-            text-transform: uppercase;
-            letter-spacing: .09em;
-        }
-
-        .output-actions {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .btn-ghost {
-            background: rgba(13, 31, 54, .55);
-            border: 1px solid rgba(93, 145, 184, .28);
-            color: #b9d4eb;
-            padding: 4px 12px;
-            border-radius: 6px;
-            font-size: 11px;
-            cursor: pointer;
-            transition: all .15s;
-            font-weight: 600;
-        }
-
-        .btn-ghost:hover {
-            background: rgba(14, 116, 174, .24);
-            color: #e0f7ff;
-            border-color: rgba(56, 189, 248, .5);
-        }
-
-        .btn-ghost.copied {
-            background: #16a34a;
-            border-color: #16a34a;
-            color: #fff;
-        }
-
-        .editor-wrapper {
-            position: relative;
-            display: flex;
-            border-radius: 10px;
-            border: 1px solid rgba(71, 150, 195, .2);
-            background: rgba(2, 9, 22, .82);
-            overflow: hidden;
-            transition: border-color .2s;
-        }
-
-        .editor-wrapper:focus-within {
-            border-color: var(--accent);
-            box-shadow: 0 0 0 3px rgba(56, 189, 248, .12);
-        }
-
-        .line-numbers {
-            padding: 12px 8px;
-            font-family: "Fira Code", ui-monospace, monospace;
-            font-size: 13px;
-            line-height: 1.6;
-            color: #475569;
-            text-align: right;
-            user-select: none;
-            background: rgba(0, 0, 0, .2);
-            border-right: 1px solid var(--border);
-            overflow: hidden;
-            white-space: pre;
-            min-width: 36px;
-        }
-
-        textarea {
-            flex: 1;
-            min-height: 250px;
-            resize: none;
-            border: none;
-            background: transparent;
-            padding: 12px;
-            color: var(--text-main);
-            font-family: "Fira Code", ui-monospace, Consolas, monospace;
-            font-size: 13px;
-            line-height: 1.6;
-            outline: none;
-            tab-size: 4;
-            overflow: auto;
-            caret-color: #38bdf8;
-        }
-
-        textarea::selection {
-            background: rgba(14, 165, 233, .35);
-        }
-
-        /* INPUT: Giữ khung cố định, cuộn nội dung bên trong */
-        .input-editor {
-            height: 340px;
-            min-height: 340px;
-            max-height: 340px;
-            flex: none;
-        }
-
-        .input-editor .line-numbers {
-            height: 100%;
-            min-height: 0;
-            max-height: 100%;
-            flex-shrink: 0;
-            overflow: hidden;
-        }
-
-        textarea#lua-input {
-            flex: 1;
-            width: 0;
-            height: 100%;
-            min-height: 0;
-            max-height: 100%;
-            resize: none;
-            white-space: pre;
-            overflow: auto;
-        }
-
-        /* OUTPUT: Giữ khung cố định, cuộn nội dung bên trong */
-        textarea#lua-output {
-            display: block;
-            flex: none;
-            width: 100%;
-            height: 340px;
-            min-height: 340px;
-            max-height: 340px;
-            resize: none;
-            white-space: pre-wrap;
-            word-break: break-word;
-            overflow-wrap: anywhere;
-            overflow: auto;
-            color: #a5f3fc;
-            background: linear-gradient(180deg, rgba(15, 23, 42, .6), rgba(15, 23, 42, .9));
-        }
-
-        textarea::-webkit-scrollbar {
-            width: 10px;
-            height: 10px;
-        }
-
-        textarea::-webkit-scrollbar-track {
-            background: #0b1120;
-        }
-
-        textarea::-webkit-scrollbar-thumb {
-            background: #334155;
-            border-radius: 6px;
-        }
-
-        textarea::-webkit-scrollbar-thumb:hover {
-            background: #475569;
-        }
-
-        .search-bar {
-            display: none;
-            position: absolute;
-            top: 8px;
-            right: 8px;
-            background: #1e293b;
-            border: 1px solid #475569;
-            border-radius: 8px;
-            padding: 6px 10px;
-            z-index: 10;
-            align-items: center;
-            gap: 6px;
-            box-shadow: 0 8px 20px rgba(0, 0, 0, .6);
-        }
-
-        .search-bar.active {
-            display: flex;
-            animation: pop .15s ease;
-        }
-
-        @keyframes pop {
-            from {
-                transform: scale(.95);
-                opacity: 0;
-            }
-
-            to {
-                transform: scale(1);
-                opacity: 1;
-            }
-        }
-
-        .search-bar input {
-            background: transparent;
-            border: none;
-            color: #fff;
-            outline: none;
-            font-size: 12px;
-            width: 160px;
-            font-family: inherit;
-        }
-
-        .search-bar button {
-            background: #334155;
-            border: none;
-            color: #cbd5e1;
-            border-radius: 4px;
-            padding: 3px 7px;
-            cursor: pointer;
-            font-size: 11px;
-            transition: background .1s;
-        }
-
-        .search-bar button:hover {
-            background: #475569;
-        }
-
-        .search-count {
-            font-size: 11px;
-            color: var(--text-dim);
-            min-width: 42px;
-            text-align: center;
-            font-family: monospace;
-        }
-
-        .action-row {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 14px;
-            margin: 10px 0;
-            flex-wrap: wrap;
-        }
-
-        .obfuscate-button {
-            min-width: 230px;
-            background: linear-gradient(120deg, #06b6d4 0%, #0ea5e9 42%, #2563eb 100%);
-            color: #fff;
-            border: none;
-            padding: 14px 44px;
-            border-radius: 12px;
-            font-weight: 700;
-            font-size: 1rem;
-            cursor: pointer;
-            box-shadow: 0 7px 26px rgba(14, 165, 233, .25), inset 0 1px 0 rgba(255, 255, 255, .2);
-            text-shadow: 0 1px 2px rgba(0, 0, 0, .2);
-            transition: all .2s;
-            position: relative;
-            overflow: hidden;
-            letter-spacing: .02em;
-        }
-
-        .obfuscate-button::before {
-            content: "";
-            position: absolute;
-            inset: 0;
-            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .15), transparent);
-            transform: translateX(-100%);
-            transition: transform .6s;
-        }
-
-        .obfuscate-button:hover:not(:disabled) {
-            transform: translateY(-2px);
-            box-shadow: 0 10px 34px rgba(14, 165, 233, .42), 0 0 0 1px rgba(56, 189, 248, .2);
-        }
-
-        .obfuscate-button:hover:not(:disabled)::before {
-            transform: translateX(100%);
-        }
-
-        .obfuscate-button:disabled {
-            opacity: .65;
-            cursor: wait;
-            transform: none;
-        }
-
-        .obfuscate-button .spinner {
-            display: inline-block;
-            width: 14px;
-            height: 14px;
-            border: 2px solid rgba(255, 255, 255, .3);
-            border-top-color: #fff;
-            border-radius: 50%;
-            animation: spin .8s linear infinite;
-            margin-right: 8px;
-            vertical-align: -2px;
-        }
-
-        @keyframes spin {
-            to {
-                transform: rotate(360deg);
-            }
-        }
-
-        .obfuscate-button:focus-visible,
-        .btn-ghost:focus-visible {
-            outline: 2px solid #67e8f9;
-            outline-offset: 3px;
-        }
-
-        .run-time {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            min-width: 112px;
-            padding: 10px 13px;
-            border: 1px solid rgba(56, 189, 248, .2);
-            border-radius: 10px;
-            background: rgba(8, 26, 48, .7);
-            color: #91dfff;
-            font: 600 12px "Fira Code", ui-monospace, monospace;
-            font-variant-numeric: tabular-nums;
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
-        }
-
-        .status {
-            text-align: center;
-            font-size: .85rem;
-            color: var(--text-dim);
-            min-height: 24px;
-            margin-top: 10px;
-            font-family: "Fira Code", ui-monospace, monospace;
-        }
-
-        .status.error {
-            color: var(--danger);
-        }
-
-        .status.success {
-            color: #67e8f9;
-        }
-
-        .stats-bar {
-            display: flex;
-            gap: 16px;
-            margin-top: 10px;
-            padding-top: 4px;
-            font-size: 11px;
-            color: var(--text-dim);
-            font-family: "Fira Code", ui-monospace, monospace;
-            flex-wrap: wrap;
-        }
-
-        .stats-bar span {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
-
-        .stats-bar strong {
-            color: #67e8f9;
-            font-weight: 600;
-        }
-
-        footer {
-            text-align: center;
-            padding: 20px;
-            color: #607d9a;
-            font-size: .75rem;
-            border-top: 1px solid rgba(56, 189, 248, .1);
-            margin-top: auto;
-        }
-
-        @media (max-width: 650px) {
-            header {
-                padding: 25px 16px 20px;
-            }
-
-            h1 {
-                font-size: 1.6rem;
-            }
-
-            main {
-                padding: 0 16px 20px;
-            }
-
-            footer,
-            header,
-            main {
-                padding-left: 16px;
-                padding-right: 16px;
-            }
-
-            .panel {
-                padding: 15px;
-                border-radius: 14px;
-            }
-
-            .action-row {
-                gap: 10px;
-            }
-
-            .obfuscate-button {
-                width: 100%;
-                min-width: 0;
-            }
-
-            .run-time {
-                width: 100%;
-                padding: 9px;
-            }
-
-            .input-editor {
-                height: 300px;
-                min-height: 300px;
-                max-height: 300px;
-            }
-
-            textarea#lua-output {
-                height: 300px;
-                min-height: 300px;
-                max-height: 300px;
-            }
-
-            .search-bar {
-                max-width: calc(100% - 16px);
-                flex-wrap: wrap;
-            }
-
-            .search-bar input {
-                width: 110px;
-            }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-            .particle {
-                animation: none;
-            }
-
-            .obfuscate-button,
-            .btn-ghost,
-            .panel {
-                transition: none;
-            }
-        }
-    </style>
+    <title>Tdev VM — Mã hóa mã nguồn Lua của bạn</title>
+    <meta name="description" content="Tdev VM — Obfuscator VM cho Lua 5.1 và Luau. Biến mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh trên edge.">
+    <meta name="theme-color" content="#050b18">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230ea5e9'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' font-weight='bold' fill='%23fff' text-anchor='middle'%3ET%3C/text%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>:root{--primary:#0ea5e9;--accent:#38bdf8;--bg-dark:#050b18;--bg-panel:rgba(10,24,45,.82);--border:rgba(56,189,248,.18);--text-main:#e2e8f0;--text-dim:#91a9c4;--danger:#f87171;--success:#4ade80;--font-body:'Be Vietnam Pro',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;--font-mono:'JetBrains Mono','Fira Code',ui-monospace,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1);--container:1160px;}*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}html{scroll-behavior:smooth;scroll-padding-top:96px;}body{font-family:var(--font-body);color:var(--text-main);background-color:#050b18;background-image:radial-gradient(ellipse 70% 45% at 50% -8%,rgba(14,116,174,.22),transparent 62%),radial-gradient(circle at 0 30%,rgba(8,47,73,.15),transparent 34%),linear-gradient(180deg,#050b18,#071326 60%,#050b18);min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}::selection{background:rgba(14,165,233,.4);color:#fff;}::-webkit-scrollbar{width:10px;height:10px;}::-webkit-scrollbar-track{background:#0b1120;}::-webkit-scrollbar-thumb{background:#2a3a52;border-radius:6px;}::-webkit-scrollbar-thumb:hover{background:#3b4d6b;}button,input,textarea,a{touch-action:manipulation;}button,.btn{-webkit-user-select:none;user-select:none;}:focus{outline:none;}:focus-visible{outline:2px solid rgba(103,232,249,.75);outline-offset:2px;}img,svg{display:block;}.container{width:100%;max-width:var(--container);margin:0 auto;padding:0 24px;}.mono{font-family:var(--font-mono);}.view{display:none;position:relative;z-index:1;}.view.view-active{display:block;animation:viewIn .45s var(--ease) both;}#view-app.view-active{display:flex;flex-direction:column;min-height:100vh;}@keyframes viewIn{from{opacity:0;}to{opacity:1;}}#nav-sentinel{position:absolute;top:0;left:0;width:1px;height:40px;pointer-events:none;}.js [data-reveal]{opacity:0;transform:translateY(22px);transition:opacity .7s var(--ease),transform .7s var(--ease);transition-delay:calc(var(--i,0) * 70ms);}.js [data-reveal].in{opacity:1;transform:none;}.particle-container{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden;}.particle{position:absolute;background:rgba(186,230,253,.55);border-radius:50%;will-change:transform,opacity;animation:float linear infinite;}@keyframes float{0%{transform:translate3d(0,0,0);opacity:0;}10%{opacity:.9;}90%{opacity:.9;}100%{transform:translate3d(50px,-100vh,0);opacity:0;}}.nav{position:fixed;top:0;left:0;right:0;z-index:60;border-bottom:1px solid transparent;transition:background-color .3s,border-color .3s;}.nav.scrolled{background:rgba(5,11,24,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom-color:rgba(56,189,248,.14);}.nav-inner{max-width:var(--container);margin:0 auto;padding:0 24px;height:68px;display:flex;align-items:center;justify-content:space-between;gap:16px;}.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--text-main);font-weight:700;font-size:1.02rem;letter-spacing:-.01em;}.brand-chip{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#0ea5e9,#2563eb);display:flex;align-items:center;justify-content:center;color:#fff;font:700 11px var(--font-mono);box-shadow:0 4px 14px rgba(14,165,233,.35);flex:none;}.brand-tag{font:600 10px var(--font-mono);color:#7dd3fc;border:1px solid rgba(56,189,248,.3);border-radius:99px;padding:2px 8px;letter-spacing:.08em;}.nav-links{display:flex;align-items:center;gap:2px;}.nav-links a{color:var(--text-dim);text-decoration:none;font-size:.9rem;font-weight:500;padding:8px 13px;border-radius:9px;transition:color .15s,background-color .15s;}.nav-links a:hover{color:#e0f2fe;background:rgba(56,189,248,.08);}.nav-actions{display:flex;align-items:center;gap:10px;}.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;border-radius:12px;font-family:inherit;font-weight:600;font-size:.92rem;line-height:1;padding:11px 20px;cursor:pointer;text-decoration:none;color:var(--text-main);overflow:hidden;white-space:nowrap;-webkit-appearance:none;appearance:none;transition:transform .18s var(--ease),box-shadow .18s var(--ease),background-color .18s,border-color .18s,color .18s;}.btn:active{transform:translateY(1px) scale(.985);}.btn-primary{background:linear-gradient(120deg,#06b6d4 0%,#0ea5e9 45%,#2563eb 100%);color:#fff;box-shadow:0 6px 22px rgba(14,165,233,.28),inset 0 1px 0 rgba(255,255,255,.18);}.btn-primary:hover{transform:translateY(-2px);box-shadow:0 10px 30px rgba(14,165,233,.42),inset 0 1px 0 rgba(255,255,255,.18);}.btn-primary::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.22),transparent);transform:translateX(-130%);transition:transform .7s var(--ease);pointer-events:none;}.btn-primary:hover::before{transform:translateX(130%);}.btn-ghost{background:rgba(13,31,54,.5);border-color:rgba(93,145,184,.3);color:#b9d4eb;}.btn-ghost:hover{background:rgba(14,116,174,.22);border-color:rgba(56,189,248,.5);color:#e0f7ff;}.btn-ghost.copied{background:#16a34a;border-color:#16a34a;color:#fff;}.btn-lg{padding:15px 38px;font-size:1.02rem;border-radius:14px;}.btn-sm{padding:8px 15px;font-size:.85rem;border-radius:10px;}.btn-xs{padding:5px 12px;font-size:11px;border-radius:7px;}.btn-hero{animation:heroGlow 3.2s ease-in-out infinite;}@keyframes heroGlow{0%,100%{box-shadow:0 6px 24px rgba(14,165,233,.3),inset 0 1px 0 rgba(255,255,255,.18);}50%{box-shadow:0 8px 36px rgba(14,165,233,.52),inset 0 1px 0 rgba(255,255,255,.18);}}.btn-hero .spark{position:absolute;width:7px;height:7px;pointer-events:none;background:#e0f7ff;clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%);opacity:0;animation:twinkle 2.8s ease-in-out infinite;}.btn-hero .spark.s1{top:3px;right:12px;}.btn-hero .spark.s2{bottom:6px;right:26px;width:5px;height:5px;animation-delay:1.1s;}.btn-hero .spark.s3{top:9px;left:14px;width:6px;height:6px;animation-delay:2s;}@keyframes twinkle{0%,100%{opacity:0;transform:scale(.3) rotate(0deg);}50%{opacity:.95;transform:scale(1) rotate(100deg);}}.hero{position:relative;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:130px 24px 90px;overflow:hidden;}.hero-bg{position:absolute;inset:0;pointer-events:none;}.hero-grid{position:absolute;inset:0;background-image:linear-gradient(rgba(56,189,248,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,.055) 1px,transparent 1px);background-size:46px 46px;-webkit-mask-image:radial-gradient(ellipse 68% 58% at 50% 44%,#000 22%,transparent 74%);mask-image:radial-gradient(ellipse 68% 58% at 50% 44%,#000 22%,transparent 74%);}.hero-glow{position:absolute;left:50%;top:40%;width:min(920px,120vw);height:540px;transform:translate(-50%,-50%);background:radial-gradient(ellipse at center,rgba(14,165,233,.16),rgba(37,99,235,.08) 45%,transparent 72%);}.hero-inner{position:relative;max-width:900px;display:flex;flex-direction:column;align-items:center;gap:22px;}.eyebrow{display:inline-flex;align-items:center;gap:9px;font:600 11px var(--font-mono);letter-spacing:.16em;color:#7dd3fc;border:1px solid rgba(56,189,248,.25);background:rgba(8,26,48,.55);border-radius:99px;padding:8px 16px;text-transform:uppercase;}.eyebrow .dot{width:6px;height:6px;border-radius:50%;background:#4ade80;box-shadow:0 0 8px rgba(74,222,128,.9);animation:pulse 2.2s ease-in-out infinite;}@keyframes pulse{0%,100%{opacity:1;}50%{opacity:.3;}}.hero-title{font-size:clamp(2.4rem,6vw,4.3rem);font-weight:800;line-height:1.07;letter-spacing:-.035em;max-width:840px;}.grad{background:linear-gradient(100deg,#a5e8ff 0%,#38bdf8 45%,#2563eb 105%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;}.hero-sub{color:var(--text-dim);font-size:clamp(1rem,1.7vw,1.15rem);line-height:1.75;max-width:660px;}.hero-cta{display:flex;align-items:center;gap:14px;margin-top:8px;flex-wrap:wrap;justify-content:center;}.hero-badges{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px;}.hero-badges span{font:600 10.5px var(--font-mono);letter-spacing:.1em;color:#6f8dab;border:1px solid rgba(93,145,184,.25);background:rgba(8,26,48,.4);border-radius:8px;padding:6px 11px;}.scroll-cue{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:7px;color:#5f7f9e;font:500 10.5px var(--font-mono);letter-spacing:.16em;text-transform:uppercase;}.scroll-cue svg{animation:cue 1.9s var(--ease) infinite;}@keyframes cue{0%,100%{transform:translateY(0);opacity:.55;}50%{transform:translateY(6px);opacity:1;}}.section{position:relative;padding:112px 0;}.section-head{max-width:700px;margin:0 auto 58px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:16px;}.section-eyebrow{font:600 11px var(--font-mono);letter-spacing:.2em;color:#67e8f9;text-transform:uppercase;}.section-title{font-size:clamp(1.7rem,3.6vw,2.5rem);font-weight:800;letter-spacing:-.03em;line-height:1.16;}.section-sub{color:var(--text-dim);font-size:1.02rem;line-height:1.75;}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;}.card{position:relative;height:100%;background:linear-gradient(160deg,rgba(13,31,56,.72),rgba(7,17,34,.9));border:1px solid rgba(56,189,248,.14);border-radius:18px;padding:26px 24px;transition:transform .25s var(--ease),border-color .25s,box-shadow .25s;overflow:hidden;}.card::before{content:"";position:absolute;left:22px;right:22px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(56,189,248,.45),transparent);opacity:0;transition:opacity .25s;}.card:hover{transform:translateY(-4px);border-color:rgba(56,189,248,.36);box-shadow:0 18px 44px rgba(2,8,20,.55);}.card:hover::before{opacity:1;}.card-icon{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.22);color:#7dd3fc;margin-bottom:18px;}.card h3{font-size:1.05rem;font-weight:700;letter-spacing:-.01em;margin-bottom:8px;}.card p{color:var(--text-dim);font-size:.92rem;line-height:1.72;}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;}.step{position:relative;padding:28px 26px;border-radius:18px;border:1px solid rgba(56,189,248,.12);background:rgba(9,20,38,.5);}.step-num{font:700 12px var(--font-mono);color:#67e8f9;letter-spacing:.12em;display:inline-flex;padding:6px 13px;border:1px solid rgba(56,189,248,.25);border-radius:99px;background:rgba(14,165,233,.08);margin-bottom:16px;}.step h3{font-size:1.05rem;font-weight:700;margin-bottom:8px;}.step p{color:var(--text-dim);font-size:.92rem;line-height:1.72;}.cta-band{position:relative;border:1px solid rgba(56,189,248,.2);border-radius:22px;background:linear-gradient(140deg,rgba(12,30,56,.85),rgba(7,17,34,.92));padding:64px 32px;text-align:center;overflow:hidden;}.cta-band::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 62% 85% at 50% 0%,rgba(14,165,233,.15),transparent 62%);pointer-events:none;}.cta-inner{position:relative;display:flex;flex-direction:column;align-items:center;gap:18px;}.footer{border-top:1px solid rgba(56,189,248,.1);margin-top:30px;padding:58px 0 30px;background:rgba(4,9,20,.55);}.footer-grid{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:32px;margin-bottom:42px;}.footer-brand p{color:var(--text-dim);font-size:.9rem;line-height:1.7;margin-top:14px;max-width:340px;}.footer-col h4{font:600 11px var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:#7d9dbd;margin-bottom:16px;}.footer-col a{display:flex;align-items:center;gap:9px;color:var(--text-dim);text-decoration:none;font-size:.92rem;padding:6px 0;transition:color .15s;}.footer-col a:hover{color:#e0f2fe;}.footer-col svg{color:#67e8f9;opacity:.85;}.footer-bottom{border-top:1px solid rgba(56,189,248,.08);padding-top:22px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#5b7896;font-size:.8rem;}.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);background:#0d1f38;border:1px solid rgba(56,189,248,.32);color:#dbeafe;padding:11px 18px;border-radius:12px;font-size:.88rem;opacity:0;pointer-events:none;z-index:100;transition:opacity .25s var(--ease),transform .25s var(--ease);box-shadow:0 12px 34px rgba(0,0,0,.55);}.toast.show{opacity:1;transform:translate(-50%,0);}.app-topbar{position:sticky;top:0;z-index:50;background:rgba(5,11,24,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid rgba(56,189,248,.12);}.app-topbar-inner{max-width:1200px;margin:0 auto;padding:0 20px;height:60px;display:flex;align-items:center;justify-content:space-between;gap:12px;}.app-wrap{flex:1;width:100%;max-width:1200px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;}.app-header{padding:40px 0 6px;text-align:center;}.app-title{font-size:2.1rem;font-weight:800;letter-spacing:-.04em;background:linear-gradient(90deg,#67e8f9,#38bdf8,#2563eb);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:8px;}.app-header p{color:var(--text-dim);font-size:.95rem;letter-spacing:.02em;}.app-main{flex:1;display:flex;flex-direction:column;gap:20px;padding:20px 0 40px;}.app-footer{text-align:center;padding:22px 20px;color:#607d9a;font-size:.78rem;border-top:1px solid rgba(56,189,248,.1);}.panel{position:relative;overflow:hidden;background:linear-gradient(145deg,rgba(13,31,56,.91),rgba(7,17,34,.88));border:1px solid rgba(56,189,248,.16);border-radius:16px;padding:20px;box-shadow:0 14px 42px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.035);display:flex;flex-direction:column;transition:border-color .25s,box-shadow .25s;}.panel::before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(56,189,248,.55),transparent);pointer-events:none;}.panel.output-panel{border-color:rgba(56,189,248,.25);}.panel.output-panel:hover{border-color:rgba(56,189,248,.45);box-shadow:0 8px 40px rgba(56,189,248,.08);}.panel-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap;}.panel-header label{font-size:.8rem;font-weight:700;color:#9bb8d6;text-transform:uppercase;letter-spacing:.09em;}.output-actions{display:flex;align-items:center;gap:8px;}.editor-wrapper{position:relative;display:flex;border-radius:10px;border:1px solid rgba(71,150,195,.2);background:rgba(2,9,22,.82);overflow:hidden;transition:border-color .2s;}.editor-wrapper:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,.12);}.line-numbers{padding:12px 8px;font-family:var(--font-mono);font-size:13px;line-height:1.6;color:#475569;text-align:right;user-select:none;-webkit-user-select:none;background:rgba(0,0,0,.2);border-right:1px solid var(--border);overflow:hidden;white-space:pre;min-width:36px;}textarea{flex:1;min-height:250px;resize:none;border:none;background:transparent;padding:12px;color:var(--text-main);font-family:var(--font-mono);font-size:13px;line-height:1.6;outline:none;tab-size:4;overflow:auto;caret-color:#38bdf8;}textarea::selection{background:rgba(14,165,233,.35);}.input-editor{height:340px;min-height:340px;max-height:340px;flex:none;}.input-editor .line-numbers{height:100%;min-height:0;max-height:100%;flex-shrink:0;overflow:hidden;}textarea#lua-input{flex:1;width:0;height:100%;min-height:0;max-height:100%;resize:none;white-space:pre;overflow:auto;}textarea#lua-output{display:block;flex:none;width:100%;height:340px;min-height:340px;max-height:340px;resize:none;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;overflow:auto;color:#a5f3fc;background:linear-gradient(180deg,rgba(15,23,42,.6),rgba(15,23,42,.9));}.search-bar{display:none;position:absolute;top:8px;right:8px;background:#1e293b;border:1px solid #475569;border-radius:8px;padding:6px 10px;z-index:10;align-items:center;gap:6px;box-shadow:0 8px 20px rgba(0,0,0,.6);}.search-bar.active{display:flex;animation:pop .15s ease;}@keyframes pop{from{transform:scale(.95);opacity:0;}to{transform:scale(1);opacity:1;}}.search-bar input{background:transparent;border:none;color:#fff;outline:none;font-size:12px;width:160px;font-family:inherit;}.search-bar button{background:#334155;border:none;color:#cbd5e1;border-radius:4px;padding:3px 7px;cursor:pointer;font-size:11px;transition:background .1s;}.search-bar button:hover{background:#475569;}.search-count{font-size:11px;color:var(--text-dim);min-width:42px;text-align:center;font-family:var(--font-mono);}.action-row{display:flex;justify-content:center;align-items:center;gap:14px;margin:10px 0;flex-wrap:wrap;}.obfuscate-button{min-width:230px;background:linear-gradient(120deg,#06b6d4 0%,#0ea5e9 42%,#2563eb 100%);color:#fff;border:none;padding:14px 44px;border-radius:12px;font-weight:700;font-size:1rem;cursor:pointer;box-shadow:0 7px 26px rgba(14,165,233,.25),inset 0 1px 0 rgba(255,255,255,.2);text-shadow:0 1px 2px rgba(0,0,0,.2);transition:all .2s;position:relative;overflow:hidden;letter-spacing:.02em;font-family:inherit;-webkit-user-select:none;user-select:none;}.obfuscate-button::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.15),transparent);transform:translateX(-100%);transition:transform .6s;}.obfuscate-button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 10px 34px rgba(14,165,233,.42),0 0 0 1px rgba(56,189,248,.2);}.obfuscate-button:hover:not(:disabled)::before{transform:translateX(100%);}.obfuscate-button:disabled{opacity:.65;cursor:wait;transform:none;}.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite;margin-right:8px;vertical-align:-2px;}@keyframes spin{to{transform:rotate(360deg);}}.run-time{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:112px;padding:10px 14px;border:1px solid rgba(56,189,248,.2);border-radius:10px;background:rgba(8,26,48,.7);color:#91dfff;font:600 12px var(--font-mono);font-variant-numeric:tabular-nums;box-shadow:inset 0 1px 0 rgba(255,255,255,.035);}.rt-label{color:#5f7f9e;font-size:10px;letter-spacing:.14em;}.status{text-align:center;font-size:.85rem;color:var(--text-dim);min-height:24px;margin-top:10px;font-family:var(--font-mono);}.status.error{color:var(--danger);}.status.success{color:#67e8f9;}.stats-bar{display:flex;gap:16px;margin-top:10px;padding-top:4px;font-size:11px;color:var(--text-dim);font-family:var(--font-mono);flex-wrap:wrap;}.stats-bar span{display:inline-flex;align-items:center;gap:6px;}.stats-bar .k{color:#5f7f9e;font-weight:600;letter-spacing:.1em;}.stats-bar strong{color:#67e8f9;font-weight:600;font-variant-numeric:tabular-nums;}@media (max-width:1024px){.cards{grid-template-columns:repeat(2,1fr);}}@media (max-width:860px){.steps{grid-template-columns:1fr;}.footer-grid{grid-template-columns:1fr 1fr;}.nav-links{display:none;}.section{padding:88px 0;}}@media (max-width:650px){.hero{padding:110px 20px 90px;}.cards{grid-template-columns:1fr;}.footer-grid{grid-template-columns:1fr;}.app-title{font-size:1.6rem;}.input-editor{height:300px;min-height:300px;max-height:300px;}textarea#lua-output{height:300px;min-height:300px;max-height:300px;}.search-bar{max-width:calc(100% - 16px);flex-wrap:wrap;}.search-bar input{width:110px;}.obfuscate-button{width:100%;min-width:0;}.run-time{width:100%;padding:9px;}.action-row{gap:10px;}.hero-cta .btn{flex:1;min-width:150px;}}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto;}.particle{animation:none;opacity:.45;}.js [data-reveal]{opacity:1;transform:none;transition:none;}.view.view-active{animation:none;}.btn-hero,.btn-hero .spark,.eyebrow .dot,.scroll-cue svg,.obfuscate-button::before{animation:none;}.btn,.card,.nav,.obfuscate-button{transition:none;}}</style>
 </head>
 
 <body>
     <div class="particle-container" id="particles"></div>
 
-    <header>
-        <h1>Tdev Obfuscator Lua</h1>
-        <p>Luau / Lua 5.1 · VM-based protection</p>
-    </header>
+    <!-- Landing -->
+    <div class="view" id="view-home">
+        <div id="nav-sentinel" aria-hidden="true"></div>
 
-    <main>
-        <section class="panel">
-            <div class="panel-header">
-                <label for="lua-input">INPUT (LUA / LUAU SOURCE)</label>
-                <button id="load-example" class="btn-ghost">Load Example</button>
-            </div>
-
-            <div class="editor-wrapper input-editor">
-                <div class="line-numbers" id="line-numbers">1</div>
-
-                <textarea
-                    id="lua-input"
-                    spellcheck="false"
-                    autocapitalize="off"
-                    autocomplete="off"
-                    placeholder="Dán mã Lua / Luau của bạn vào đây..."
-                ></textarea>
-
-                <div class="search-bar" id="search-bar">
-                    <input id="search-input" placeholder="Tìm kiếm...">
-                    <span class="search-count" id="search-count"></span>
-                    <button id="search-up" title="Trước (Shift+Enter)">↑</button>
-                    <button id="search-down" title="Sau (Enter)">↓</button>
-                    <button id="search-close" title="Đóng (Esc)">✕</button>
+        <nav class="nav" id="nav">
+            <div class="nav-inner">
+                <a class="brand" href="#home">
+                    <span class="brand-chip">&lt;/&gt;</span>
+                    <span>Tdev</span>
+                    <span class="brand-tag">VM</span>
+                </a>
+                <div class="nav-links">
+                    <a href="#features">Tính năng</a>
+                    <a href="#how">Quy trình</a>
+                    <a href="#" data-soon>Discord</a>
+                </div>
+                <div class="nav-actions">
+                    <a class="btn btn-primary btn-sm" href="#app">Bắt đầu</a>
                 </div>
             </div>
-        </section>
+        </nav>
 
-        <div class="action-row">
-            <button class="obfuscate-button" id="obfuscate-button">Obfuscate</button>
-            <span class="run-time" id="elapsed-time" aria-live="polite">⏱ 0.00s</span>
+        <header class="hero" id="home">
+            <div class="hero-bg">
+                <div class="hero-grid"></div>
+                <div class="hero-glow"></div>
+            </div>
+
+            <div class="hero-inner" data-stagger>
+                <span class="eyebrow" data-reveal><span class="dot"></span>Tdev VM · Lua / Luau Obfuscator</span>
+                <h1 class="hero-title" data-reveal>Mã hóa mã nguồn của bạn với <span class="grad">Tdev VM</span></h1>
+                <p class="hero-sub" data-reveal>Trình obfuscator VM cho Lua 5.1 và Luau — biên dịch mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh ngay trên edge.</p>
+                <div class="hero-cta" data-reveal>
+                    <a href="#app" class="btn btn-primary btn-lg btn-hero">Bắt đầu
+                        <span class="spark s1" aria-hidden="true"></span><span class="spark s2" aria-hidden="true"></span><span class="spark s3" aria-hidden="true"></span>
+                    </a>
+                    <a href="#features" class="btn btn-ghost btn-lg">Tìm hiểu thêm</a>
+                </div>
+                <div class="hero-badges" data-reveal>
+                    <span>LUA 5.1</span><span>LUAU</span><span>VM-BASED</span><span>EDGE RUNTIME</span><span>MINIFY 1 DÒNG</span>
+                </div>
+            </div>
+
+            <div class="scroll-cue" aria-hidden="true">
+                Cuộn để khám phá
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+        </header>
+
+        <main>
+            <section class="section" id="features">
+                <div class="container">
+                    <div class="section-head" data-stagger>
+                        <span class="section-eyebrow" data-reveal>Tính năng</span>
+                        <h2 class="section-title" data-reveal>Bảo mật mã nguồn chuẩn doanh nghiệp</h2>
+                        <p class="section-sub" data-reveal>Tdev VM biến đổi mã Lua của bạn ở tầng máy ảo — không chỉ đổi tên biến hay xóa khoảng trắng.</p>
+                    </div>
+
+                    <div class="cards" data-stagger>
+                        <article class="card" data-reveal>
+                            <div class="card-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="10" y="10" width="4" height="4" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+                            </div>
+                            <h3>VM Obfuscation</h3>
+                            <p>Mã nguồn được biên dịch thành bytecode chạy trên máy ảo riêng, che giấu toàn bộ logic thay vì chỉ đổi tên biến.</p>
+                        </article>
+
+                        <article class="card" data-reveal>
+                            <div class="card-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg>
+                            </div>
+                            <h3>Lua 5.1 &amp; Luau</h3>
+                            <p>Tương thích cú pháp Lua 5.1 và Luau (Roblox), xử lý chính xác các cấu trúc ngôn ngữ hiện đại.</p>
+                        </article>
+
+                        <article class="card" data-reveal>
+                            <div class="card-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6M20 10h-6V4M21 3l-7 7M3 21l7-7"/></svg>
+                            </div>
+                            <h3>Minify một dòng</h3>
+                            <p>Output tự động được nén gọn về một dòng duy nhất, giảm kích thước file và tăng độ khó đọc.</p>
+                        </article>
+
+                        <article class="card" data-reveal>
+                            <div class="card-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                            </div>
+                            <h3>Xử lý trên Edge</h3>
+                            <p>Backend chạy trên Cloudflare Pages Functions, phản hồi nhanh với độ trễ thấp ở mọi khu vực.</p>
+                        </article>
+
+                        <article class="card" data-reveal>
+                            <div class="card-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+                            </div>
+                            <h3>Editor tích hợp</h3>
+                            <p>Đánh số dòng, tìm kiếm nhanh (Ctrl+F), copy một click và tải xuống file obfuscated.lua.</p>
+                        </article>
+
+                        <article class="card" data-reveal>
+                            <div class="card-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                            </div>
+                            <h3>Không cần cài đặt</h3>
+                            <p>Chạy trực tiếp trên trình duyệt, dùng ngay trên mọi thiết bị mà không cần cấu hình.</p>
+                        </article>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section" id="how">
+                <div class="container">
+                    <div class="section-head" data-stagger>
+                        <span class="section-eyebrow" data-reveal>Quy trình</span>
+                        <h2 class="section-title" data-reveal>Ba bước, mã nguồn được bảo vệ</h2>
+                        <p class="section-sub" data-reveal>Toàn bộ diễn ra ngay trên trình duyệt — không cần cài đặt, không cần cấu hình.</p>
+                    </div>
+
+                    <div class="steps" data-stagger>
+                        <div class="step" data-reveal>
+                            <span class="step-num">01</span>
+                            <h3>Dán mã nguồn</h3>
+                            <p>Dán code Lua / Luau vào trình soạn thảo hoặc nạp ví dụ mẫu để thử nhanh.</p>
+                        </div>
+                        <div class="step" data-reveal>
+                            <span class="step-num">02</span>
+                            <h3>Chạy Obfuscate</h3>
+                            <p>Tdev VM phân tích và biến đổi mã nguồn thành bytecode đã bảo vệ, tự động minify về một dòng.</p>
+                        </div>
+                        <div class="step" data-reveal>
+                            <span class="step-num">03</span>
+                            <h3>Copy hoặc tải xuống</h3>
+                            <p>Nhận output, copy vào clipboard hoặc tải file obfuscated.lua về dùng ngay.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section">
+                <div class="container">
+                    <div class="cta-band" data-reveal>
+                        <div class="cta-inner">
+                            <h2 class="section-title">Sẵn sàng bảo vệ dự án của bạn?</h2>
+                            <p class="section-sub">Dán mã nguồn vào trình soạn thảo và nhận output đã obfuscate trong vài giây.</p>
+                            <a href="#app" class="btn btn-primary btn-lg">Mở Obfuscator</a>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <div class="container">
+                <div class="footer-grid">
+                    <div class="footer-brand">
+                        <a class="brand" href="#home">
+                            <span class="brand-chip">&lt;/&gt;</span>
+                            <span>Tdev</span>
+                            <span class="brand-tag">VM</span>
+                        </a>
+                        <p>Nền tảng obfuscator VM cho Lua &amp; Luau — bảo vệ mã nguồn, giữ nguyên hiệu năng.</p>
+                    </div>
+                    <div class="footer-col">
+                        <h4>Sản phẩm</h4>
+                        <a href="#app">Obfuscator</a>
+                        <a href="#features">Tính năng</a>
+                        <a href="#how">Quy trình</a>
+                    </div>
+                    <div class="footer-col">
+                        <h4>Hỗ trợ</h4>
+                        <a href="https://discord.gg/66wjMuwqYq" data-soon>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                            Discord
+                        </a>
+                        <a href="https://discord.gg/66wjMuwqYq" data-soon>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M14.83 9.17l4.24-4.24M4.93 19.07l4.24-4.24"/></svg>
+                            Support
+                        </a>
+                    </div>
+                </div>
+                <div class="footer-bottom">
+                    <span>© <span id="year">2026</span> Thodev Obfuscator </span>
+                    <span class="mono">Free VM</span>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <div class="view" id="view-app">
+        <div class="app-topbar">
+            <div class="app-topbar-inner">
+                <a class="brand" href="#home">
+                    <span class="brand-chip">&lt;/&gt;</span>
+                    <span>Tdev</span>
+                    <span class="brand-tag">VM</span>
+                </a>
+                <a class="btn btn-ghost btn-sm" href="#home">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                    Về trang chủ
+                </a>
+            </div>
         </div>
 
-        <section class="panel output-panel">
-            <div class="panel-header">
-                <label for="lua-output">OUTPUT (OBFUSCATED LUA)</label>
+        <div class="app-wrap">
+            <header class="app-header">
+                <h1 class="app-title">Tdev Obfuscator Lua</h1>
+                <p>Luau / Lua 5.1 · VM-based protection</p>
+            </header>
 
-                <div class="output-actions">
-                    <button id="copy-button" class="btn-ghost">Copy</button>
-                    <button id="download-button" class="btn-ghost">Download</button>
+            <main class="app-main">
+                <section class="panel">
+                    <div class="panel-header">
+                        <label for="lua-input">INPUT (LUA / LUAU SOURCE)</label>
+                        <button id="load-example" class="btn btn-ghost btn-xs">Load Example</button>
+                    </div>
+
+                    <div class="editor-wrapper input-editor">
+                        <div class="line-numbers" id="line-numbers">1</div>
+
+                        <textarea
+                            id="lua-input"
+                            spellcheck="false"
+                            autocapitalize="off"
+                            autocomplete="off"
+                            placeholder="Dán mã Lua / Luau của bạn vào đây..."
+                        ></textarea>
+
+                        <div class="search-bar" id="search-bar">
+                            <input id="search-input" placeholder="Tìm kiếm...">
+                            <span class="search-count" id="search-count"></span>
+                            <button id="search-up" title="Trước (Shift+Enter)">↑</button>
+                            <button id="search-down" title="Sau (Enter)">↓</button>
+                            <button id="search-close" title="Đóng (Esc)">✕</button>
+                        </div>
+                    </div>
+                </section>
+
+                <div class="action-row">
+                    <button class="obfuscate-button" id="obfuscate-button">Obfuscate</button>
+                    <span class="run-time" id="run-time" aria-live="polite"><span class="rt-label">EXEC</span><span id="elapsed-time">0.00s</span></span>
                 </div>
-            </div>
 
-            <textarea id="lua-output" spellcheck="false" readonly></textarea>
+                <section class="panel output-panel">
+                    <div class="panel-header">
+                        <label for="lua-output">OUTPUT (OBFUSCATED LUA)</label>
 
-            <div class="stats-bar" id="stats-bar"></div>
-        </section>
+                        <div class="output-actions">
+                            <button id="copy-button" class="btn btn-ghost btn-xs">Copy</button>
+                            <button id="download-button" class="btn btn-ghost btn-xs">Download</button>
+                        </div>
+                    </div>
 
-        <div class="status" id="status">Sẵn sàng.</div>
-    </main>
+                    <textarea id="lua-output" spellcheck="false" readonly></textarea>
 
-    <footer>
-        Tdev V2 · VM-based protection · Backend: Cloudflare Pages Functions
-    </footer>
+                    <div class="stats-bar" id="stats-bar"></div>
+                </section>
+
+                <div class="status" id="status">Sẵn sàng.</div>
+            </main>
+        </div>
+
+        <footer class="app-footer">Tdev VM · VM-based protection · Backend: Cloudflare Pages Functions</footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
         "use strict";
 
+        document.documentElement.classList.add("js");
+
+        if ("scrollRestoration" in history) {
+            history.scrollRestoration = "manual";
+        }
+
         const $ = id => document.getElementById(id);
+
+
+        const viewHome = $("view-home");
+        const viewApp = $("view-app");
+
+        let activeView = null;
+
+        function jumpTop() {
+            const de = document.documentElement;
+            const prev = de.style.scrollBehavior;
+            de.style.scrollBehavior = "auto";
+            window.scrollTo(0, 0);
+            de.style.scrollBehavior = prev;
+        }
+
+        function restoreScroll() {
+            const id = location.hash.replace("#", "");
+
+            if (id && id !== "app") {
+                const target = document.getElementById(id);
+
+                if (target) {
+                    target.scrollIntoView({ behavior: "auto", block: "start" });
+                    return;
+                }
+            }
+
+            jumpTop();
+        }
+
+        function viewFromHash() {
+            return location.hash === "#app" ? "app" : "home";
+        }
+
+        function showView(name) {
+            if (activeView === name) {
+                return;
+            }
+
+            activeView = name;
+
+            if (name === "app") {
+                viewHome.classList.remove("view-active");
+                viewApp.classList.add("view-active");
+                document.title = "Tdev Obfuscator Lua";
+                jumpTop();
+            } else {
+                viewApp.classList.remove("view-active");
+                viewHome.classList.add("view-active");
+                document.title = "Tdev VM — Mã hóa mã nguồn Lua của bạn";
+                restoreScroll();
+            }
+        }
+
+        window.addEventListener("hashchange", () => showView(viewFromHash()));
+        showView(viewFromHash());
+
+
+        const nav = $("nav");
+        const navSentinel = $("nav-sentinel");
+
+        if (nav && navSentinel && "IntersectionObserver" in window) {
+            new IntersectionObserver(entries => {
+                nav.classList.toggle("scrolled", !entries[0].isIntersecting);
+            }).observe(navSentinel);
+        }
+
+
+        document.querySelectorAll("[data-stagger]").forEach(group => {
+            Array.from(group.children).forEach((child, i) => {
+                child.style.setProperty("--i", i);
+            });
+        });
+
+        const revealEls = document.querySelectorAll("[data-reveal]");
+
+        if ("IntersectionObserver" in window) {
+            const io = new IntersectionObserver(entries => {
+                entries.forEach(entry => {
+                    if (!entry.isIntersecting) {
+                        return;
+                    }
+
+                    const el = entry.target;
+
+                    io.unobserve(el);
+                    el.classList.add("in");
+
+                    const delay =
+                        parseFloat(getComputedStyle(el).transitionDelay || "0") * 1000;
+
+                    setTimeout(() => {
+                        el.classList.remove("in");
+                        el.removeAttribute("data-reveal");
+                        el.style.removeProperty("--i");
+                    }, 760 + delay);
+                });
+            }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
+
+            revealEls.forEach(el => io.observe(el));
+        } else {
+            revealEls.forEach(el => el.removeAttribute("data-reveal"));
+        }
+
+
+        const toastEl = $("toast");
+        let toastTimer = null;
+
+        function showToast(message) {
+            toastEl.textContent = message;
+            toastEl.classList.add("show");
+
+            if (toastTimer) {
+                clearTimeout(toastTimer);
+            }
+
+            toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
+        }
+
+        document.querySelectorAll("[data-soon]").forEach(el => {
+            el.addEventListener("click", event => {
+                event.preventDefault();
+                showToast("Liên kết này sẽ sớm được cập nhật.");
+            });
+        });
+
+
+        const yearEl = $("year");
+
+        if (yearEl) {
+            yearEl.textContent = new Date().getFullYear();
+        }
+
+
+        function createParticles() {
+            const container = $("particles");
+
+            const colors = [
+                "rgba(34, 211, 238, .42)",
+                "rgba(56, 189, 248, .38)",
+                "rgba(37, 99, 235, .32)",
+                "rgba(255, 255, 255, .36)"
+            ];
+
+            for (let i = 0; i < 26; i++) {
+                const particle = document.createElement("div");
+                particle.className = "particle";
+
+                const size = 3 * Math.random() + 1;
+
+                particle.style.width = size + "px";
+                particle.style.height = size + "px";
+                particle.style.left = 100 * Math.random() + "vw";
+                particle.style.top = 100 * Math.random() + "vh";
+
+                particle.style.boxShadow =
+                    "0 0 " +
+                    (4 + 6 * Math.random()) +
+                    "px 1px " +
+                    colors[i % colors.length];
+
+                particle.style.animationDuration =
+                    12 * Math.random() + 8 + "s";
+
+                particle.style.animationDelay =
+                    12 * Math.random() + "s";
+
+                container.appendChild(particle);
+            }
+        }
+
+        createParticles();
+
 
         const inputEl = $("lua-input");
         const outputEl = $("lua-output");
@@ -684,45 +494,6 @@
 
             lineNumbersEl.textContent = numbers;
         }
-
-        function createParticles() {
-            const container = $("particles");
-
-            const colors = [
-                "rgba(34, 211, 238, .42)",
-                "rgba(56, 189, 248, .38)",
-                "rgba(37, 99, 235, .32)",
-                "rgba(255, 255, 255, .36)"
-            ];
-
-            for (let i = 0; i < 30; i++) {
-                const particle = document.createElement("div");
-                particle.className = "particle";
-
-                const size = 3 * Math.random() + 1;
-
-                particle.style.width = size + "px";
-                particle.style.height = size + "px";
-                particle.style.left = 100 * Math.random() + "vw";
-                particle.style.top = 100 * Math.random() + "vh";
-
-                particle.style.boxShadow =
-                    "0 0 " +
-                    (4 + 6 * Math.random()) +
-                    "px 1px " +
-                    colors[i % colors.length];
-
-                particle.style.animationDuration =
-                    12 * Math.random() + 8 + "s";
-
-                particle.style.animationDelay =
-                    12 * Math.random() + "s";
-
-                container.appendChild(particle);
-            }
-        }
-
-        createParticles();
 
         inputEl.addEventListener("input", updateLineNumbers);
 
@@ -1050,7 +821,7 @@
             obfuscateBtn.disabled = true;
 
             elapsedStart = performance.now();
-            elapsedEl.textContent = "⏱ 0.00s";
+            elapsedEl.textContent = "0.00s";
 
             obfuscateBtn.innerHTML =
                 '<span class="spinner"></span>Đang mã hóa · 0.00s';
@@ -1065,7 +836,7 @@
                 const elapsed =
                     ((performance.now() - elapsedStart) / 1000).toFixed(2);
 
-                elapsedEl.textContent = "⏱ " + elapsed + "s";
+                elapsedEl.textContent = elapsed + "s";
 
                 obfuscateBtn.innerHTML =
                     '<span class="spinner"></span>Đang mã hóa · ' +
@@ -1123,7 +894,7 @@
                 const outputLines =
                     formattedOutput.split("\n").length;
 
-                elapsedEl.textContent = "⏱ " + elapsed + "s";
+                elapsedEl.textContent = elapsed + "s";
 
                 setStatus(
                     "Xong — đã obfuscate thành công.",
@@ -1132,16 +903,15 @@
                 );
 
                 statsEl.innerHTML =
-                    "<span>⏱ <strong>" + elapsed + "s</strong></span>" +
-                    "<span>📥 <strong>" + formatBytes(inputBytes) + "</strong></span>" +
-                    "<span>📤 <strong>" + formatBytes(outputBytes) + "</strong></span>" +
-                    "<span>📄 <strong>" + outputLines + "</strong> dòng (hiển thị)</span>";
+                    '<span><span class="k">TIME</span><strong>' + elapsed + 's</strong></span>' +
+                    '<span><span class="k">IN</span><strong>' + formatBytes(inputBytes) + '</strong></span>' +
+                    '<span><span class="k">OUT</span><strong>' + formatBytes(outputBytes) + '</strong></span>' +
+                    '<span><span class="k">LINES</span><strong>' + outputLines + '</strong></span>';
             } catch (error) {
                 rawMinifiedOutput = "";
                 outputEl.value = "";
 
                 elapsedEl.textContent =
-                    "⏱ " +
                     ((performance.now() - elapsedStart) / 1000).toFixed(2) +
                     "s";
 
@@ -1186,7 +956,7 @@
             try {
                 await navigator.clipboard.writeText(text);
 
-                copyBtn.textContent = "✓ Đã copy";
+                copyBtn.textContent = "Đã copy";
                 copyBtn.classList.add("copied");
 
                 setTimeout(() => {
@@ -1208,7 +978,7 @@
                     if (document.execCommand("copy")) {
                         document.body.removeChild(fallback);
 
-                        copyBtn.textContent = "✓ Đã copy";
+                        copyBtn.textContent = "Đã copy";
                         copyBtn.classList.add("copied");
 
                         setTimeout(() => {
