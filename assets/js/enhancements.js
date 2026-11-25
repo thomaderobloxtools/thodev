@@ -1,45 +1,42 @@
 (() => {
     "use strict";
 
-    const input = document.getElementById("lua-input");
-    const output = document.getElementById("lua-output");
-    const uploadButton = document.getElementById("upload-file");
-    const fileInput = document.getElementById("lua-file-input");
-    const copyButton = document.getElementById("copy-button");
-    const status = document.getElementById("status");
-
-    const marker = "-- Obfuscator by tdev v1.5 [thodev.site]";
-    const originalCopyText = copyButton ? copyButton.textContent : "Copy";
-
-    if (!input || !output) return;
+    const $ = (id) => document.getElementById(id);
+    const input = $("lua-input");
+    const output = $("lua-output");
+    const uploadButton = $("upload-file");
+    const fileInput = $("lua-file-input");
+    const copyOutputButton = $("copy-button");
+    const obfuscateButton = $("obfuscate-button");
+    const copyInputButton = $("copy-input");
+    const clearInputButton = $("clear-input");
+    const saveButton = $("save-progress");
+    const draftState = $("draft-state");
+    const status = $("status");
+    const editor = input ? input.closest(".input-editor") : null;
+    const highlight = $("syntax-highlight");
+    const lineNumbers = $("line-numbers");
+    const marker = "-- Obfuscator by tdev v1.6 [thodev.site]";
+    const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+    const MAX_HIGHLIGHT_CHARS = 360000;
+    const DB_NAME = "tdev-vm-editor-v16";
+    const DB_STORE = "drafts";
+    const SAVE_FLAG = "tdev-vm-save-enabled-v16";
+    const originalCopyText = copyOutputButton ? copyOutputButton.textContent : "Copy";
 
     function setStatus(message, kind = "") {
         if (!status) return;
-
         status.textContent = message;
         status.classList.toggle("error", kind === "error");
         status.classList.toggle("success", kind === "success");
     }
 
-    function prepareOutputForCopy(value) {
-        let text = String(value ?? "");
-
-        text = text.replace(/^\uFEFF/, "").trim();
-
-        if (text.startsWith(marker)) {
-            text = text.slice(marker.length);
-        }
-
-        text = text
-            .replace(/^[\s\uFEFF]+/, "")
-            .replace(/\r\n?/g, "\n")
-            .replace(/[\n\u2028\u2029]+/g, " ")
-            .replace(/[ \t\f\v]+/g, " ")
-            .trim();
-
-        if (!text) return "";
-
-        return marker + "\n" + text;
+    function setDraftState(message, kind = "") {
+        if (!draftState) return;
+        draftState.textContent = message;
+        draftState.classList.toggle("is-saving", kind === "saving");
+        draftState.classList.toggle("is-saved", kind === "saved");
+        draftState.classList.toggle("is-error", kind === "error");
     }
 
     async function writeClipboard(text) {
@@ -47,185 +44,457 @@
             try {
                 await navigator.clipboard.writeText(text);
                 return true;
-            } catch (error) {
-            }
+            } catch (_) {}
         }
-
-        const fallback = document.createElement("textarea");
-        fallback.value = text;
-        fallback.setAttribute("readonly", "");
-        fallback.style.position = "fixed";
-        fallback.style.top = "0";
-        fallback.style.left = "-9999px";
-        fallback.style.width = "1px";
-        fallback.style.height = "1px";
-        fallback.style.opacity = "0";
-
-        document.body.appendChild(fallback);
-
-        fallback.focus();
-        fallback.select();
-        fallback.setSelectionRange(0, fallback.value.length);
-
-        let copied = false;
-
-        try {
-            copied = document.execCommand("copy");
-        } catch (error) {
-            copied = false;
-        }
-
-        fallback.remove();
-
-        return copied;
+        const temp = document.createElement("textarea");
+        temp.value = text;
+        temp.setAttribute("readonly", "");
+        temp.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0";
+        document.body.appendChild(temp);
+        temp.focus();
+        temp.select();
+        temp.setSelectionRange(0, temp.value.length);
+        let result = false;
+        try { result = document.execCommand("copy"); } catch (_) { result = false; }
+        temp.remove();
+        return result;
     }
 
-    if (uploadButton && fileInput) {
-        uploadButton.addEventListener("click", () => {
-            fileInput.click();
-        });
+    function prepareOutputForCopy(value) {
+        let text = String(value ?? "").replace(/^\uFEFF/, "").trim();
+        if (text.startsWith(marker)) text = text.slice(marker.length);
+        text = text.replace(/^[\s\uFEFF]+/, "").replace(/\r\n?/g, "\n").replace(/[\n\u2028\u2029]+/g, " ").replace(/[\t\f\v ]+/g, " ").trim();
+        return text ? marker + "\n" + text : "";
+    }
 
+    // Avoid constructing a huge JSON request when the compiler's source limit is exceeded.
+    // Character length is a safe early lower bound; TextEncoder is used only for buffers <= 5 MiB.
+    const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
+    if (obfuscateButton && input) {
+        obfuscateButton.addEventListener("click", (event) => {
+            const value = input.value;
+            const tooLarge = value.length > MAX_SOURCE_BYTES || new TextEncoder().encode(value).byteLength > MAX_SOURCE_BYTES;
+            if (!tooLarge) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.6. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
+        }, true);
+    }
+
+    // Upload is capped at 100 MiB in the browser. The current Pages compiler endpoint
+    // intentionally retains a separate 5 MiB processing limit because it builds an AST in memory.
+    if (uploadButton && fileInput && input) {
+        uploadButton.addEventListener("click", () => fileInput.click());
         fileInput.addEventListener("change", async () => {
             const file = fileInput.files && fileInput.files[0];
-
             if (!file) return;
-
             const extension = file.name.split(".").pop().toLowerCase();
-
             if (!["lua", "luau", "txt"].includes(extension)) {
                 setStatus("Chỉ hỗ trợ file .lua, .luau hoặc .txt.", "error");
                 fileInput.value = "";
                 return;
             }
-
-            if (file.size > 5 * 1024 * 1024) {
-                setStatus("File vượt giới hạn 5 MB.", "error");
+            if (file.size > MAX_UPLOAD_BYTES) {
+                setStatus("File vượt giới hạn upload 100 MB.", "error");
                 fileInput.value = "";
                 return;
             }
-
+            if (file.size > 20 * 1024 * 1024 && !window.confirm("File này khá lớn. Trình duyệt có thể cần nhiều RAM để mở trong editor. Bạn vẫn muốn nạp file?")) {
+                fileInput.value = "";
+                return;
+            }
+            uploadButton.disabled = true;
+            const oldLabel = uploadButton.innerHTML;
+            uploadButton.textContent = "Đang đọc file…";
             try {
                 const content = await file.text();
-
                 input.value = content;
-                input.dispatchEvent(new Event("input", {
-                    bubbles: true
-                }));
-
+                if (content.length <= MAX_HIGHLIGHT_CHARS) {
+                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                } else {
+                    if (editor) editor.classList.add("is-plain");
+                    if (highlight) highlight.textContent = "";
+                    
+                    input.scrollTop = 0;
+                    input.scrollLeft = 0;
+                    if (saveEnabled) queueDraftSave();
+                }
                 input.focus();
                 input.setSelectionRange(0, 0);
                 input.scrollTop = 0;
                 input.scrollLeft = 0;
-
-                setStatus(
-                    `Đã nạp ${file.name} (${file.size.toLocaleString("en-US")} Bytes).`,
-                    "success"
-                );
-            } catch (error) {
-                setStatus("Không thể đọc file đã chọn.", "error");
+                const compilerNotice = file.size > 5 * 1024 * 1024 ? " Compiler hiện xử lý tối đa 5 MiB mỗi lần." : "";
+                setStatus(`Đã nạp ${file.name} (${(file.size / 1048576).toFixed(2)} MiB).${compilerNotice}`, "success");
+            } catch (_) {
+                setStatus("Không thể đọc file. File có thể quá lớn hoặc trình duyệt hết bộ nhớ.", "error");
             } finally {
+                uploadButton.disabled = false;
+                uploadButton.innerHTML = oldLabel;
                 fileInput.value = "";
             }
         });
     }
 
-    if (copyButton) {
-        copyButton.addEventListener("click", async event => {
+    // The output textarea wraps visually; clipboard content remains compact with one header line.
+    if (copyOutputButton && output) {
+        copyOutputButton.addEventListener("click", async (event) => {
             event.preventDefault();
             event.stopImmediatePropagation();
-
             const copyText = prepareOutputForCopy(output.value);
-
             if (!copyText) {
                 setStatus("Chưa có output để copy.", "error");
                 return;
             }
-
-            copyButton.disabled = true;
-
+            copyOutputButton.disabled = true;
             try {
-                const copied = await writeClipboard(copyText);
-
-                if (!copied) {
-                    throw new Error("Clipboard unavailable");
-                }
-
-                copyButton.textContent = "✓ Đã copy";
-                copyButton.classList.add("copied");
-
-                setStatus(
-                    "Đã copy thành công: header riêng, code minify một dòng.",
-                    "success"
-                );
-            } catch (error) {
-                setStatus(
-                    "Không thể copy tự động. Hãy chọn Output rồi nhấn Ctrl+C.",
-                    "error"
-                );
+                if (!await writeClipboard(copyText)) throw new Error("Clipboard unavailable");
+                copyOutputButton.textContent = "✓ Đã copy";
+                copyOutputButton.classList.add("copied");
+                setStatus("Đã copy output: header riêng, code minify một dòng.", "success");
+            } catch (_) {
+                setStatus("Không thể copy tự động. Hãy chọn output rồi nhấn Ctrl+C.", "error");
             } finally {
-                copyButton.disabled = false;
-
+                copyOutputButton.disabled = false;
                 window.setTimeout(() => {
-                    copyButton.textContent = originalCopyText;
-                    copyButton.classList.remove("copied");
+                    copyOutputButton.textContent = originalCopyText;
+                    copyOutputButton.classList.remove("copied");
                 }, 1800);
             }
         }, true);
     }
 
-    const hero = document.querySelector("#view-home .hero");
-
-    let canHover = false;
-
-    try {
-        canHover = window.matchMedia(
-            "(hover: hover) and (pointer: fine)"
-        ).matches;
-    } catch (error) {
-        canHover = false;
+    if (copyInputButton && input) {
+        copyInputButton.addEventListener("click", async () => {
+            if (!input.value) {
+                setStatus("Input đang trống.", "error");
+                return;
+            }
+            if (await writeClipboard(input.value)) {
+                copyInputButton.classList.add("is-done");
+                setStatus("Đã sao chép toàn bộ input.", "success");
+                window.setTimeout(() => copyInputButton.classList.remove("is-done"), 1300);
+            } else setStatus("Trình duyệt không cấp quyền clipboard.", "error");
+        });
     }
 
+    if (clearInputButton && input) {
+        clearInputButton.addEventListener("click", () => {
+            if (input.value && !window.confirm("Xóa toàn bộ mã nguồn trong Input?")) return;
+            input.value = "";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+            setStatus("Đã xóa toàn bộ input.", "success");
+        });
+    }
+
+    // IndexedDB keeps drafts on this browser/device; no IP lookup or server upload is used.
+    let dbPromise = null;
+    let saveTimer = 0;
+    let saveEnabled = false;
+
+    function openDraftDb() {
+        if (!("indexedDB" in window)) return Promise.reject(new Error("IndexedDB unavailable"));
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+            const request = indexedDB.open(DB_NAME, 1);
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error("Cannot open draft database"));
+            request.onblocked = () => reject(new Error("Draft database blocked"));
+        });
+        return dbPromise;
+    }
+
+    async function putDraft(value) {
+        const db = await openDraftDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(DB_STORE, "readwrite");
+            tx.objectStore(DB_STORE).put({ value, updatedAt: Date.now() }, "input");
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error("Draft save failed"));
+            tx.onabort = () => reject(tx.error || new Error("Draft save aborted"));
+        });
+    }
+
+    async function getDraft() {
+        const db = await openDraftDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(DB_STORE, "readonly");
+            const request = tx.objectStore(DB_STORE).get("input");
+            request.onsuccess = () => resolve(request.result || null);
+            request.onerror = () => reject(request.error || new Error("Draft restore failed"));
+        });
+    }
+
+    async function saveDraftNow() {
+        if (!saveEnabled || !input) return;
+        setDraftState("Đang lưu…", "saving");
+        try {
+            await putDraft(input.value);
+            setDraftState("Đã lưu trên thiết bị", "saved");
+        } catch (_) {
+            setDraftState("Không đủ dung lượng lưu nháp", "error");
+        }
+    }
+
+    function queueDraftSave() {
+        if (!saveEnabled) return;
+        window.clearTimeout(saveTimer);
+        setDraftState("Có thay đổi chưa lưu", "saving");
+        saveTimer = window.setTimeout(saveDraftNow, 650);
+    }
+
+    async function restoreDraft() {
+        try {
+            const record = await getDraft();
+            if (!record || typeof record.value !== "string" || !record.value || input.value) return;
+            input.value = record.value;
+            if (record.value.length <= MAX_HIGHLIGHT_CHARS) input.dispatchEvent(new Event("input", { bubbles: true }));
+            else {
+                if (editor) editor.classList.add("is-plain");
+                if (highlight) highlight.textContent = "";
+                
+            }
+            setDraftState("Đã khôi phục bản nháp", "saved");
+            setStatus("Đã khôi phục input được lưu trên thiết bị này.", "success");
+        } catch (_) {
+            setDraftState("Không thể khôi phục bản nháp", "error");
+        }
+    }
+
+    if (saveButton && input) {
+        try { saveEnabled = localStorage.getItem(SAVE_FLAG) === "1"; } catch (_) { saveEnabled = false; }
+        saveButton.classList.toggle("is-active", saveEnabled);
+        saveButton.setAttribute("aria-pressed", saveEnabled ? "true" : "false");
+        if (saveEnabled) {
+            saveButton.title = "Đang lưu nháp cục bộ trên thiết bị này";
+            restoreDraft();
+            setDraftState("Lưu cục bộ đang bật", "saved");
+        }
+        saveButton.addEventListener("click", async () => {
+            saveEnabled = !saveEnabled;
+            saveButton.classList.toggle("is-active", saveEnabled);
+            saveButton.setAttribute("aria-pressed", saveEnabled ? "true" : "false");
+            if (saveEnabled) {
+                try { localStorage.setItem(SAVE_FLAG, "1"); } catch (_) {}
+                saveButton.title = "Đang lưu nháp cục bộ trên thiết bị này";
+                setDraftState("Đang bật lưu tiến trình…", "saving");
+                await saveDraftNow();
+            } else {
+                try { localStorage.removeItem(SAVE_FLAG); } catch (_) {}
+                window.clearTimeout(saveTimer);
+                saveButton.title = "Lưu tiến trình trên thiết bị này";
+                setDraftState("Lưu cục bộ đang tắt");
+            }
+        });
+    }
+
+    if (input) input.addEventListener("input", queueDraftSave);
+    window.addEventListener("pagehide", () => {
+        if (saveEnabled && input && input.value) putDraft(input.value).catch(() => {});
+    });
+
+    // Lightweight one-pass Lua/Luau syntax highlighter. Large buffers switch to plain text.
+    const keywords = new Set(["and", "break", "continue", "do", "else", "elseif", "end", "export", "false", "for", "function", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "type", "typeof", "until", "while"]);
+    const builtins = new Set(["assert", "collectgarbage", "error", "getmetatable", "ipairs", "next", "pairs", "pcall", "print", "rawequal", "rawget", "rawset", "select", "setmetatable", "tonumber", "tostring", "type", "unpack", "xpcall", "warn", "require", "game", "workspace", "script", "Instance", "Enum", "Vector2", "Vector3", "CFrame", "UDim", "UDim2", "Color3", "BrickColor", "TweenInfo", "task", "UserInputService", "RunService", "Players", "math", "string", "table", "coroutine", "debug", "os"]);
+    const operators = new Set(["+", "-", "*", "/", "%", "^", "#", "=", "==", "~=", "<", ">", "<=", ">=", "..", "...", "//", "+=", "-=", "*=", "/=", "%=", "^=", "..=", "//=", "::", "->", "&", "|", "~", "<<", ">>"]);
+
+    const escapeHtml = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]);
+    const isSpace = (c) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" || c === "\v";
+    const isIdStart = (c) => !!c && /[A-Za-z_]/.test(c);
+    const isId = (c) => !!c && /[A-Za-z0-9_]/.test(c);
+    const isDigit = (c) => !!c && c >= "0" && c <= "9";
+
+    function longBracketEnd(source, start) {
+        if (source[start] !== "[") return null;
+        let p = start + 1;
+        while (source[p] === "=") p++;
+        if (source[p] !== "[") return null;
+        const close = "]" + "=".repeat(p - start - 1) + "]";
+        const end = source.indexOf(close, p + 1);
+        return { end: end < 0 ? source.length : end + close.length };
+    }
+
+    function renderHighlight(source) {
+        if (!highlight || !editor) return;
+        if (source.length > MAX_HIGHLIGHT_CHARS) {
+            editor.classList.add("is-plain");
+            highlight.textContent = "";
+            
+            return;
+        }
+        editor.classList.remove("is-plain");
+        
+        let out = "";
+        let i = 0;
+        while (i < source.length) {
+            const start = i;
+            const ch = source[i];
+            if (ch === "-" && source[i + 1] === "-") {
+                const lb = longBracketEnd(source, i + 2);
+                if (lb) i = lb.end;
+                else {
+                    i += 2;
+                    while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i++;
+                }
+                out += `<span class="lua-comment">${escapeHtml(source.slice(start, i))}</span>`;
+                continue;
+            }
+            if (ch === "'" || ch === '"') {
+                const quote = ch;
+                i++;
+                while (i < source.length) {
+                    if (source[i] === "\\") { i = Math.min(source.length, i + 2); continue; }
+                    if (source[i] === quote) { i++; break; }
+                    i++;
+                }
+                out += `<span class="lua-string">${escapeHtml(source.slice(start, i))}</span>`;
+                continue;
+            }
+            const lb = ch === "[" ? longBracketEnd(source, i) : null;
+            if (lb) {
+                i = lb.end;
+                out += `<span class="lua-string">${escapeHtml(source.slice(start, i))}</span>`;
+                continue;
+            }
+            if (isIdStart(ch)) {
+                i++;
+                while (i < source.length && isId(source[i])) i++;
+                const word = source.slice(start, i);
+                let next = i;
+                while (next < source.length && isSpace(source[next])) next++;
+                let cls = "lua-variable";
+                if (keywords.has(word)) cls = "lua-keyword";
+                else if (builtins.has(word)) cls = "lua-builtin";
+                else if (source[next] === "(") cls = "lua-function";
+                else if (source[start - 1] === "." || source[start - 1] === ":") cls = "lua-property";
+                out += `<span class="${cls}">${escapeHtml(word)}</span>`;
+                continue;
+            }
+            if (isDigit(ch) || (ch === "." && isDigit(source[i + 1]))) {
+                i++;
+                while (i < source.length && /[A-Za-z0-9_.]/.test(source[i])) i++;
+                if ((source[i] === "+" || source[i] === "-") && /[eEpP]/.test(source[i - 1] || "")) {
+                    i++;
+                    while (i < source.length && isDigit(source[i])) i++;
+                }
+                out += `<span class="lua-number">${escapeHtml(source.slice(start, i))}</span>`;
+                continue;
+            }
+            const op = ["...", "//=", "..=", "<<", ">>", "==", "~=", "<=", ">=", "//", "..", "::", "->", "+=", "-=", "*=", "/=", "%=", "^="].find((item) => source.startsWith(item, i));
+            if (op || operators.has(ch)) {
+                i += op ? op.length : 1;
+                out += `<span class="lua-operator">${escapeHtml(source.slice(start, i))}</span>`;
+                continue;
+            }
+            i++;
+            out += escapeHtml(ch);
+        }
+        highlight.innerHTML = out || " ";
+    }
+
+    let highlightFrame = 0;
+    function scheduleHighlight() {
+        if (!input || !highlight) return;
+        if (highlightFrame) cancelAnimationFrame(highlightFrame);
+        highlightFrame = requestAnimationFrame(() => {
+            highlightFrame = 0;
+            renderHighlight(input.value);
+        });
+    }
+
+    if (input && highlight) {
+        input.addEventListener("input", scheduleHighlight);
+        input.addEventListener("scroll", () => {
+            highlight.style.transform = `translate3d(${-input.scrollLeft}px,${-input.scrollTop}px,0)`;
+            if (lineNumbers) lineNumbers.scrollTop = input.scrollTop;
+        }, { passive: true });
+        scheduleHighlight();
+    }
+
+    // Cursor glow on the home hero, updated at most once per animation frame.
+    const hero = document.querySelector("#view-home .hero");
+    let canHover = false;
+    try { canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches; } catch (_) {}
     if (hero && canHover) {
         let frame = 0;
-        let nextX = 50;
-        let nextY = 45;
-
-        hero.addEventListener("pointerenter", () => {
-            hero.classList.add("has-cursor-glow");
-        }, {
-            passive: true
-        });
-
-        hero.addEventListener("pointermove", event => {
+        let x = 50;
+        let y = 45;
+        hero.addEventListener("pointerenter", () => hero.classList.add("has-cursor-glow"), { passive: true });
+        hero.addEventListener("pointermove", (event) => {
             const rect = hero.getBoundingClientRect();
-
             if (!rect.width || !rect.height) return;
-
-            nextX = Math.max(
-                0,
-                Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)
-            );
-
-            nextY = Math.max(
-                0,
-                Math.min(100, ((event.clientY - rect.top) / rect.height) * 100)
-            );
-
+            x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+            y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
             if (frame) return;
-
-            frame = window.requestAnimationFrame(() => {
-                hero.style.setProperty("--cursor-x", `${nextX}%`);
-                hero.style.setProperty("--cursor-y", `${nextY}%`);
+            frame = requestAnimationFrame(() => {
+                hero.style.setProperty("--cursor-x", `${x}%`);
+                hero.style.setProperty("--cursor-y", `${y}%`);
                 frame = 0;
             });
-        }, {
-            passive: true
-        });
+        }, { passive: true });
+        hero.addEventListener("pointerleave", () => hero.classList.remove("has-cursor-glow"), { passive: true });
+    }
 
-        hero.addEventListener("pointerleave", () => {
-            hero.classList.remove("has-cursor-glow");
-        }, {
-            passive: true
+    // A real API preview is started once after the demo section enters the viewport.
+    const demoSection = $("demo");
+    const demoSource = $("demo-source");
+    const demoOutput = $("demo-output");
+    const demoRun = $("demo-run");
+    const demoState = $("demo-state");
+    if (demoSection && demoSource && demoOutput && demoRun) {
+        let demoStarted = false;
+        let demoTimer = 0;
+        let demoRunning = false;
+        async function runDemo() {
+            if (demoRunning || demoStarted) return;
+            demoRunning = true;
+            demoStarted = true;
+            demoRun.disabled = true;
+            const old = demoRun.innerHTML;
+            demoRun.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.64 5.64l2.12 2.12M16.24 16.24l2.12 2.12M18.36 5.64l-2.12 2.12M7.76 16.24l-2.12 2.12"/></svg><span>Đang chạy…</span>`;
+            if (demoState) demoState.textContent = "Đang biên dịch ví dụ…";
+            demoOutput.value = "Đang gửi mã nguồn đến Tdev VM 1.6…";
+            try {
+                const response = await fetch("/api/obfuscate", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ source: demoSource.value })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.obfuscated) throw new Error(data.error || `API trả về HTTP ${response.status}`);
+                demoOutput.value = data.obfuscated;
+                if (demoState) demoState.textContent = `Hoàn tất · ${(data.obfuscated.length / 1024).toFixed(1)} KB output`;
+            } catch (error) {
+                demoStarted = false;
+                demoOutput.value = "";
+                if (demoState) demoState.textContent = "Không thể tạo preview · Có thể thử lại";
+                const message = String(error && error.message || error);
+                demoOutput.placeholder = message;
+            } finally {
+                demoRun.innerHTML = old;
+                demoRun.disabled = false;
+                demoRunning = false;
+            }
+        }
+        demoRun.addEventListener("click", () => {
+            window.clearTimeout(demoTimer);
+            runDemo();
         });
+        if ("IntersectionObserver" in window) {
+            const observer = new IntersectionObserver((entries) => {
+                if (entries.some((entry) => entry.isIntersecting)) {
+                    observer.disconnect();
+                    if (demoState) demoState.textContent = "Đang khởi động preview…";
+                    demoTimer = window.setTimeout(() => runDemo(), 2600);
+                }
+            }, { threshold: 0.24 });
+            observer.observe(demoSection);
+        } else {
+            demoTimer = window.setTimeout(() => runDemo(), 3000);
+        }
     }
 })();
