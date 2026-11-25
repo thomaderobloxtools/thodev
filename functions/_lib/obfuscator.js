@@ -5,12 +5,15 @@
 // UTILS
 // ============================================================
 function randomInteger(min, max) {
+  const span = max - min + 1;
   if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+    const range = 0x100000000;
+    const limit = Math.floor(range / span) * span;
     const a = new Uint32Array(1);
-    globalThis.crypto.getRandomValues(a);
-    return min + (a[0] % (max - min + 1));
+    do { globalThis.crypto.getRandomValues(a); } while (a[0] >= limit);
+    return min + (a[0] % span);
   }
-  return min + Math.floor(Math.random() * (max - min + 1));
+  return min + Math.floor(Math.random() * span);
 }
 
 function xorByte(a, b) {
@@ -1556,8 +1559,10 @@ function serializePrototype(p, opcodeMap, keys) {
     for (const d of c.upvalues) { appendVarint(out, d[0]); appendVarint(out, d[1]); }
     appendVarint(out, c.soa.opcodes.length);
     for (let i = 0; i < c.soa.opcodes.length; i++) {
-      const pk = xorByte(keys.bytecodeKey, ((i + 1) * 37 + keys.operandKey) % 256);
-      appendVarint(out, xorByte(opcodeMap[c.soa.opcodes[i]], keys.bytecodeKey));
+      const pos = i + 1;
+      const pk = xorByte(keys.bytecodeKey, (pos * 37 + keys.operandKey) % 256);
+      const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7) % 256);
+      appendVarint(out, xorByte(opcodeMap[c.soa.opcodes[i]], opcodeKey));
       appendVarint(out, xorInt(c.soa.regA[i], pk));
       appendVarint(out, xorInt(c.soa.regB[i], pk));
       appendVarint(out, xorInt(c.soa.regC[i], pk));
@@ -1594,7 +1599,9 @@ function calculateHash(p, opcodeMap, keys, h = 5381) {
   add(p.isVararg ? 1 : 0);
   for (const d of p.upvalues) { add(d[0]); add(d[1]); }
   for (let i = 0; i < p.soa.opcodes.length; i++) {
-    const fs = [xorByte(opcodeMap[p.soa.opcodes[i]], keys.bytecodeKey), p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i]];
+    const pos = i + 1;
+    const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7) % 256);
+    const fs = [xorByte(opcodeMap[p.soa.opcodes[i]], opcodeKey), p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i]];
     for (const x of fs) add(x);
   }
   for (const k of p.constants) {
@@ -1708,7 +1715,7 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   ].join('\n');
 
   const runtimeSrc = [
-    '-- Obfuscator by tdev v1.5 [thodev.site]',
+    '-- Obfuscator by tdev v1.6 [thodev.site]',
     'local __KEY_A=' + createEncodedByteExpression(keys.firstKey),
     'local __KEY_B=' + createEncodedByteExpression(keys.secondKey),
     'local __BYTE_KEY=' + createEncodedByteExpression(keys.bytecodeKey),
@@ -1737,17 +1744,17 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
     'while true do',
     'local __pcIdx=__pc;local __opRaw=__p[6][__pc];if not __opRaw then return end;__pc=__pc+1',
-    'local __op=__bxor(__opRaw,__BYTE_KEY);local __a=__p[7][__pcIdx] or 0;local __b=__p[8][__pcIdx] or 0;local __c=__p[9][__pcIdx] or 0;local __d=__p[10][__pcIdx] or 0',
+    'local __opcodeKey=__bxor(__BYTE_KEY,((__pcIdx*53+__OPKEY*7)%256));local __op=__bxor(__opRaw,__opcodeKey);local __a=__p[7][__pcIdx] or 0;local __b=__p[8][__pcIdx] or 0;local __c=__p[9][__pcIdx] or 0;local __d=__p[10][__pcIdx] or 0',
     dispatchSrc,
     'end end',
     payloadLoader,
     'local function __hash(p,h)local function add(v)h=(h*33+((v%2147483647)+2147483647)%2147483647)%2147483647 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pi=1,#it[2] do local pt=it[2][pi];for bi=1,#pt do add(string.byte(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
     'if __hash(__PROGRAM,5381)~=' + encodeNumberExpression(integrityHash) + ' then error(string.char(66,121,116,101,99,111,100,101,32,105,110,116,101,103,114,105,116,121,32,102,97,105,108,101,100),0) end',
     'local __ph=' + encodeNumberExpression((keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % 2147483647) + ';for __i=1,#__raw do __ph=(__ph*65599+string.byte(__raw,__i)+__KEY_A+((__i%251)*__KEY_B))%2147483647 end;if __ph~=' + encodeNumberExpression(payloadChecksum) + ' then error(string.char(80,97,121,108,111,97,100,32,99,104,101,99,107,115,117,109,32,102,97,105,108,101,100),0) end',
-    'local function __selfGuard(p)if type(p)~="table" or type(p[5])~="table" or type(p[6])~="table" or type(p[7])~="table" or type(p[8])~="table" or type(p[9])~="table" or type(p[10])~="table" or type(p[11])~="table" or type(p[12])~="table" then error(string.char(82,117,110,116,105,109,101,32,115,116,114,117,99,116,117,114,101,32,99,104,101,99,107,32,102,97,105,108,101,100),0) end;local n=#p[6];if #p[7]~=n or #p[8]~=n or #p[9]~=n or #p[10]~=n then error(string.char(82,117,110,116,105,109,101,32,97,114,114,97,121,32,99,104,101,99,107,32,102,97,105,108,101,100),0) end;for i=1,#p[12] do __selfGuard(p[12][i]) end end',
+    'local function __selfGuard(p,d)d=(d or 0)+1;if d>128 or type(p)~="table" or type(p[1])~="number" or type(p[2])~="number" or type(p[3])~="number" or type(p[5])~="table" or type(p[6])~="table" or type(p[7])~="table" or type(p[8])~="table" or type(p[9])~="table" or type(p[10])~="table" or type(p[11])~="table" or type(p[12])~="table" then error(string.char(82,117,110,116,105,109,101,32,115,116,114,117,99,116,117,114,101,32,99,104,101,99,107,32,102,97,105,108,101,100),0) end;local n=#p[6];if n>1000000 or #p[7]~=n or #p[8]~=n or #p[9]~=n or #p[10]~=n then error(string.char(82,117,110,116,105,109,101,32,97,114,114,97,121,32,99,104,101,99,107,32,102,97,105,108,101,100),0) end;for i=1,n do local op=p[6][i];if type(op)~="number" or op<0 or op>255 then error(string.char(73,110,118,97,108,105,100,32,111,112,99,111,100,101),0) end;for j=7,10 do local v=p[j][i];if type(v)~="number" or v<0 or v>9007199254740991 then error(string.char(73,110,118,97,108,105,100,32,111,112,101,114,97,110,100),0) end end end;for i=1,#p[5] do local u=p[5][i];if type(u)~="table" or type(u[1])~="number" or type(u[2])~="number" or (u[1]~=0 and u[1]~=1) then error(string.char(73,110,118,97,108,105,100,32,117,112,118,97,108,117,101),0) end end;for i=1,#p[11] do local c=p[11][i];if type(c)~="table" or type(c[1])~="number" or c[1]<0 or c[1]>3 then error(string.char(73,110,118,97,108,105,100,32,99,111,110,115,116,97,110,116),0) end end;for i=1,#p[12] do __selfGuard(p[12][i],d) end end',
     '__selfGuard(__PROGRAM)',
     'return __VM(__PROGRAM,{}, {}, ...)'
-  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.5 [thodev.site] ', '-- Obfuscator by tdev v1.5 [thodev.site]\n');
+  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.6 [thodev.site] ', '-- Obfuscator by tdev v1.6 [thodev.site]\n');
 
   return hideMessages(renameSymbols(runtimeSrc));
 }
