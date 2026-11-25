@@ -3,19 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tdev VM 1.6 — Lua / Luau Obfuscator</title>
-    <meta name="description" content="Tdev VM v1.6 — Obfuscator VM cho Lua 5.1 và Luau. Biến mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh trên edge.">
+    <title>Tdev VM 1.7 — Lua / Luau Obfuscator</title>
+    <meta name="description" content="Tdev VM v1.7 — Obfuscator VM cho Lua 5.1 và Luau. Biến mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh trên edge.">
     <meta name="theme-color" content="#050b18">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- CSS homologous obfuscator.io -->
-    <link rel="stylesheet" href="/assets/css/style.css?v=1.6.1">
+    <link rel="stylesheet" href="/assets/css/style.css?v=1.7.0">
     <!-- IMAGE -->
-    <link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg?v=1.6.1">
-    <link rel="icon" type="image/png" sizes="32x32" href="/assets/image/favicon-32.png?v=1.6.1">
-    <link rel="shortcut icon" href="/assets/image/favicon.ico?v=1.6.1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/assets/image/apple-touch-icon.png?v=1.6.1">
+    <link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg?v=1.7.0">
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/image/favicon-32.png?v=1.7.0">
+    <link rel="shortcut icon" href="/assets/image/favicon.ico?v=1.7.0">
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/image/apple-touch-icon.png?v=1.7.0">
 </head>
 
 <body>
@@ -74,14 +74,14 @@
             <section class="section demo-section" id="demo">
                 <div class="container">
                     <div class="section-head demo-head">
-                        <span class="section-eyebrow">LIVE PREVIEW · TDEV VM 1.6</span>
+                        <span class="section-eyebrow">LIVE PREVIEW · TDEV VM 1.7</span>
                         <h2 class="section-title">Xem mã nguồn biến đổi ngay trên trang</h2>
                         <p class="section-sub">Ví dụ Lua được gửi qua chính API obfuscator đang dùng. Output tạo ra là kết quả thật từ Tdev VM.</p>
                     </div>
                     <div class="demo-grid">
                         <article class="demo-panel">
                             <div class="demo-panel-head"><span><i class="demo-dot"></i> SOURCE.LUA</span><span class="demo-chip">LUA / LUAU</span></div>
-                            <textarea id="demo-source" class="demo-code" spellcheck="false" readonly>local function fibonacci(n)
+                            <textarea id="demo-source" class="demo-code" spellcheck="false" readonly tabindex="-1">local function fibonacci(n)
     if n <= 1 then return n end
     return fibonacci(n - 1) + fibonacci(n - 2)
 end
@@ -96,12 +96,12 @@ for i = 0, 10 do
     total += fibonacci(i)
 end
 print(total)</textarea>
-                            <div class="demo-panel-foot"><span id="demo-source-meta">Fibonacci · Tables · Loops</span><button id="demo-run" class="demo-run" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Obfuscator</span></button></div>
+                            <div class="demo-panel-foot"><span id="demo-source-meta">Fibonacci · Tables · Loops</span><button id="demo-run" class="demo-run" type="button" disabled aria-disabled="true" title="Preview tự động khi cuộn đến đây"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Auto preview</span></button></div>
                         </article>
                         <article class="demo-panel demo-output-panel">
                             <div class="demo-panel-head"><span><i class="demo-dot output-dot"></i> OBFUSCATED.LUA</span><span class="demo-chip demo-chip-output">VM OUTPUT</span></div>
-                            <textarea id="demo-output" class="demo-code demo-output" spellcheck="false" readonly placeholder="Output sẽ xuất hiện tại đây sau khi Tdev VM chạy…"></textarea>
-                            <div class="demo-panel-foot"><span id="demo-state" aria-live="polite">Đang chờ xem trước</span><span class="demo-result-mark">TDEV VM 1.6</span></div>
+                            <div id="demo-output-stage" class="output-stage demo-output-stage"><textarea id="demo-output" class="demo-code demo-output" spellcheck="false" readonly tabindex="-1" placeholder="Output sẽ xuất hiện tại đây sau khi Tdev VM chạy…"></textarea><div class="output-loading-layer" aria-hidden="true"><span class="output-spinner"></span></div></div>
+                            <div class="demo-panel-foot"><span id="demo-state" aria-live="polite">Đang chờ xem trước</span><span class="demo-result-mark">TDEV VM 1.7</span></div>
                         </article>
                     </div>
                 </div>
@@ -244,7 +244,7 @@ print(total)</textarea>
                 </div>
                 <div class="footer-bottom">
                     <span>© <span id="year">2026</span> Thodev Obfuscator </span>
-                    <span class="mono">Tdev VM 1.6</span>
+                    <span class="mono">Tdev VM 1.7</span>
                 </div>
             </div>
         </footer>
@@ -270,7 +270,7 @@ print(total)</textarea>
         <div class="app-wrap">
             <header class="app-header">
                 <h1 class="app-title">Tdev Obfuscator Lua</h1>
-                <p>Luau / Lua 5.1 · Tdev VM 1.6 · Stateful opcode encoding</p>
+                <p>Luau / Lua 5.1 · Tdev VM 1.7 · VM Protect Encoding</p>
             </header>
 
             <main class="app-main">
@@ -331,7 +331,7 @@ print(total)</textarea>
                         </div>
                     </div>
 
-                    <textarea id="lua-output" spellcheck="false" readonly></textarea>
+                    <div id="app-output-stage" class="output-stage"><textarea id="lua-output" spellcheck="false" readonly></textarea><div class="output-loading-layer" aria-hidden="true"><span class="output-spinner"></span></div></div>
 
                     <div class="stats-bar" id="stats-bar"></div>
                     <a class="lua-test-link" href="https://onecompiler.com/lua?utm_source=thodev.site" target="_blank" rel="noopener noreferrer">
@@ -355,6 +355,6 @@ print(total)</textarea>
     <!-- APP END -->
 
     <script src="/assets/js/base.js"></script>
-    <script src="/assets/js/enhancements.js?v=1.6.1"></script>
+    <script src="/assets/js/enhancements.js?v=1.7.0"></script>
 </body>
 </html>
