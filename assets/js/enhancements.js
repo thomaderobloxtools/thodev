@@ -16,7 +16,7 @@
     const editor = input ? input.closest(".input-editor") : null;
     const highlight = $("syntax-highlight");
     const lineNumbers = $("line-numbers");
-    const marker = "-- Obfuscator by tdev v1.7 [thodev.site]";
+    const marker = "-- Obfuscator by tdev v1.8 [thodev.site]";
     const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
     const MAX_HIGHLIGHT_CHARS = 360000;
     const DB_NAME = "tdev-vm-editor-v17";
@@ -77,7 +77,7 @@
             if (!tooLarge) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.7. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
+            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.8. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
         }, true);
     }
 
