@@ -16,12 +16,12 @@
     const editor = input ? input.closest(".input-editor") : null;
     const highlight = $("syntax-highlight");
     const lineNumbers = $("line-numbers");
-    const marker = "-- Obfuscator by tdev v1.6 [thodev.site]";
+    const marker = "-- Obfuscator by tdev v1.7 [thodev.site]";
     const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
     const MAX_HIGHLIGHT_CHARS = 360000;
-    const DB_NAME = "tdev-vm-editor-v16";
+    const DB_NAME = "tdev-vm-editor-v17";
     const DB_STORE = "drafts";
-    const SAVE_FLAG = "tdev-vm-save-enabled-v16";
+    const SAVE_FLAG = "tdev-vm-save-enabled-v17";
     const originalCopyText = copyOutputButton ? copyOutputButton.textContent : "Copy";
 
     function setStatus(message, kind = "") {
@@ -77,7 +77,7 @@
             if (!tooLarge) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.6. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
+            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.7. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
         }, true);
     }
 
@@ -415,6 +415,19 @@
         scheduleHighlight();
     }
 
+    // The packed base script fills the textarea without dispatching input; refresh the transparent text overlay.
+    const loadExampleButton = $("load-example");
+    if (loadExampleButton && input && highlight) {
+        loadExampleButton.addEventListener("click", () => {
+            requestAnimationFrame(() => {
+                if (input.value.length <= MAX_HIGHLIGHT_CHARS && editor) editor.classList.remove("is-plain");
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                scheduleHighlight();
+                requestAnimationFrame(scheduleHighlight);
+            });
+        });
+    }
+
     // Cursor glow on the home hero, updated at most once per animation frame.
     const hero = document.querySelector("#view-home .hero");
     let canHover = false;
@@ -439,6 +452,33 @@
         hero.addEventListener("pointerleave", () => hero.classList.remove("has-cursor-glow"), { passive: true });
     }
 
+    // Loading overlays are driven by the real obfuscation API request.
+    const appOutputStage = $("app-output-stage");
+    const demoOutputStage = $("demo-output-stage");
+    let demoRequestActive = false;
+    if (typeof window.fetch === "function") {
+        const nativeFetch = window.fetch.bind(window);
+        window.fetch = function (resource, config) {
+            const requestUrl = typeof resource === "string" ? resource : (resource && resource.url) || "";
+            if (!String(requestUrl).includes("/api/obfuscate")) return nativeFetch(resource, config);
+            const isDemoRequest = demoRequestActive;
+            const stage = isDemoRequest ? demoOutputStage : appOutputStage;
+            const startedAt = performance.now();
+            if (stage) stage.classList.add("is-loading");
+            let result;
+            try { result = nativeFetch(resource, config); }
+            catch (error) {
+                if (stage) stage.classList.remove("is-loading");
+                throw error;
+            }
+            return Promise.resolve(result).finally(() => {
+                const elapsed = performance.now() - startedAt;
+                const minimum = isDemoRequest ? 2000 : 0;
+                window.setTimeout(() => { if (stage) stage.classList.remove("is-loading"); }, Math.max(0, minimum - elapsed));
+            });
+        };
+    }
+
     // A real API preview is started once after the demo section enters the viewport.
     const demoSection = $("demo");
     const demoSource = $("demo-source");
@@ -455,9 +495,10 @@
             demoStarted = true;
             demoRun.disabled = true;
             const old = demoRun.innerHTML;
-            demoRun.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.64 5.64l2.12 2.12M16.24 16.24l2.12 2.12M18.36 5.64l-2.12 2.12M7.76 16.24l-2.12 2.12"/></svg><span>Đang chạy…</span>`;
+            demoRun.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.64 5.64l2.12 2.12M16.24 16.24l2.12 2.12M18.36 5.64l-2.12 2.12M7.76 16.24l2.12 2.12"/></svg><span>Đang chạy…</span>`;
             if (demoState) demoState.textContent = "Đang biên dịch ví dụ…";
-            demoOutput.value = "Đang gửi mã nguồn đến Tdev VM 1.6…";
+            demoOutput.value = "";
+            demoRequestActive = true;
             try {
                 const response = await fetch("/api/obfuscate", {
                     method: "POST",
@@ -471,19 +512,16 @@
             } catch (error) {
                 demoStarted = false;
                 demoOutput.value = "";
-                if (demoState) demoState.textContent = "Không thể tạo preview · Có thể thử lại";
-                const message = String(error && error.message || error);
-                demoOutput.placeholder = message;
+                if (demoState) demoState.textContent = "Preview tạm thời không khả dụng";
+                demoOutput.placeholder = String(error && error.message || error);
             } finally {
+                demoRequestActive = false;
                 demoRun.innerHTML = old;
-                demoRun.disabled = false;
+                demoRun.disabled = true;
+                demoRun.setAttribute("aria-disabled", "true");
                 demoRunning = false;
             }
         }
-        demoRun.addEventListener("click", () => {
-            window.clearTimeout(demoTimer);
-            runDemo();
-        });
         if ("IntersectionObserver" in window) {
             const observer = new IntersectionObserver((entries) => {
                 if (entries.some((entry) => entry.isIntersecting)) {
@@ -497,4 +535,5 @@
             demoTimer = window.setTimeout(() => runDemo(), 3000);
         }
     }
+
 })();
