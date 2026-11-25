@@ -2,6 +2,7 @@
 import { obfuscateLua } from '../_lib/obfuscator.js';
 
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
+const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 7 + 8192;
 
 export async function onRequestPost(context) {
   const { request } = context;
@@ -12,13 +13,23 @@ export async function onRequestPost(context) {
     }
 
     const contentLength = Number(request.headers.get('content-length') || 0);
-    if (contentLength > MAX_SOURCE_BYTES + 8192) {
-      return jsonResponse({ error: 'Source quá lớn (tối đa 5 MB).' }, 413);
+    if (contentLength > MAX_REQUEST_BYTES) {
+      return jsonResponse({ error: 'Compiler Tdev VM v1.6 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+    }
+
+    let bodyText;
+    try {
+      bodyText = await readRequestTextLimited(request, MAX_REQUEST_BYTES);
+    } catch (error) {
+      if (error && error.name === 'PayloadTooLargeError') {
+        return jsonResponse({ error: 'Compiler Tdev VM v1.6 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+      }
+      return jsonResponse({ error: 'Không thể đọc nội dung request.' }, 400);
     }
 
     let body;
     try {
-      body = await request.json();
+      body = JSON.parse(bodyText);
     } catch {
       return jsonResponse({ error: 'JSON gửi lên không hợp lệ.' }, 400);
     }
@@ -29,7 +40,7 @@ export async function onRequestPost(context) {
 
     const sourceBytes = new TextEncoder().encode(source).byteLength;
     if (sourceBytes > MAX_SOURCE_BYTES) {
-      return jsonResponse({ error: 'Source quá lớn (tối đa 5 MB).' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.6 hiện xử lý tối đa 5 MiB source mỗi lần.' }, 413);
     }
 
     const obfuscated = obfuscateLua(source);
@@ -48,6 +59,36 @@ export async function onRequestPost(context) {
 
 export async function onRequestGet() {
   return jsonResponse({ error: 'Chỉ hỗ trợ POST.' }, 405);
+}
+
+async function readRequestTextLimited(request, limit) {
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      total += result.value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        const error = new Error('Payload too large');
+        error.name = 'PayloadTooLargeError';
+        throw error;
+      }
+      chunks.push(result.value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 function jsonResponse(data, status = 200) {
