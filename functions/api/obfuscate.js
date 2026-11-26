@@ -7,6 +7,12 @@ const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 7 + 8192;
 export async function onRequestPost(context) {
   const { request } = context;
   try {
+    const requestUrl = new URL(request.url);
+    const origin = request.headers.get('origin');
+    const fetchSite = request.headers.get('sec-fetch-site');
+    if ((origin && origin !== requestUrl.origin) || fetchSite === 'cross-site') {
+      return jsonResponse({ error: 'Request origin rejected.' }, 403);
+    }
     const contentType = request.headers.get('content-type') || '';
     if (!contentType.toLowerCase().includes('application/json')) {
       return jsonResponse({ error: 'Content-Type phải là application/json.' }, 415);
@@ -14,7 +20,7 @@ export async function onRequestPost(context) {
 
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > MAX_REQUEST_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.5 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.6 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
     }
 
     let bodyText;
@@ -22,7 +28,7 @@ export async function onRequestPost(context) {
       bodyText = await readRequestTextLimited(request, MAX_REQUEST_BYTES);
     } catch (error) {
       if (error && error.name === 'PayloadTooLargeError') {
-        return jsonResponse({ error: 'Compiler Tdev VM v1.9.5 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+        return jsonResponse({ error: 'Compiler Tdev VM v1.9.6 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
       }
       return jsonResponse({ error: 'Không thể đọc nội dung request.' }, 400);
     }
@@ -40,7 +46,7 @@ export async function onRequestPost(context) {
 
     const sourceBytes = new TextEncoder().encode(source).byteLength;
     if (sourceBytes > MAX_SOURCE_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.5 hiện xử lý tối đa 5 MiB source mỗi lần.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.6 hiện xử lý tối đa 5 MiB source mỗi lần.' }, 413);
     }
 
     const obfuscated = obfuscateLua(source);
@@ -58,7 +64,7 @@ export async function onRequestPost(context) {
 }
 
 export async function onRequestGet() {
-  return jsonResponse({ error: 'Chỉ hỗ trợ POST.' }, 405);
+  return jsonResponse({ error: 'Request method not available.' }, 405);
 }
 
 async function readRequestTextLimited(request, limit) {
@@ -97,7 +103,12 @@ function jsonResponse(data, status = 200) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store, max-age=0',
-      'X-Content-Type-Options': 'nosniff'
+      'X-Content-Type-Options': 'nosniff',
+      'X-Tdev-Notice': 'STOP USING DEVTOOLS FOR SKID',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Allow': 'POST'
     }
   });
 }
