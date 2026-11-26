@@ -1860,7 +1860,7 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   ].join(' ');
 
   const runtimeSrc = [
-    '-- Obfuscator by tdev v1.9.5 [thodev.site]',
+    '-- Obfuscator by tdev v1.9.6 [thodev.site]',
     'local __STR=string;local __ALPHA="abcdefghijklmnopqrstuvwxyz";local __K=function(t)local z={};for i=1,#t do z[i]=__STR.sub(__ALPHA,t[i],t[i]) end;return table.concat(z) end;local __byte=__STR[__K({2,25,20,5})];local __char=__STR[__K({3,8,1,18})];local __G=(getfenv and getfenv(1)) or _G or {};local __fail=__G[__K({5,18,18,15,18})]',
     'local __math=math;local __floor=(__math and __math["fl".."oor"]) or function(v)v=tonumber(v) or 0;return v-(v%1) end',
     'local __bitlib=bit32 or bit;local __u32=function(v)return __floor(tonumber(v) or 0)%4294967296 end',
@@ -1899,8 +1899,10 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'local __ph=' + encodeNumberExpression((keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % 2147483647) + ';for __i=1,#__raw do __ph=(__ph*65599+string.byte(__raw,__i)+__KEY_A+((__i%251)*__KEY_B))%2147483647 end;if __ph~=' + encodeNumberExpression(payloadChecksum) + ' then error(string.char(80,97,121,108,111,97,100,32,99,104,101,99,107,115,117,109,32,102,97,105,108,101,100),0) end',
     guardRuntime,
     '__selfGuard(__PROGRAM)',
+    // Passive debug-hook guard: only stops execution when a Lua debug hook is actively installed.
+    'local __dbg=__env[__K({4,5,2,21,7})];if type(__dbg)==\"table\" then local __gh=__dbg[__K({7,5,20,8,15,15,11})];if type(__gh)==\"function\" then local __ok,__hook=pcall(__gh);if __ok and __hook~=nil then return nil end end end',
     'return __VM(__PROGRAM,{}, {}, ...)'
-  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.9.5 [thodev.site] ', '-- Obfuscator by tdev v1.9.5 [thodev.site]\n');
+  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.9.6 [thodev.site] ', '-- Obfuscator by tdev v1.9.6 [thodev.site]\n');
 
   const hiddenRuntime = runtimeSrc
     .replace(/\bstring\.byte\b/g, '__byte')
