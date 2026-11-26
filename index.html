@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- CSS homologous obfuscator.io -->
-    <link rel="stylesheet" href="/assets/css/style.css?v=20261126-196-repair2">
+    <link rel="stylesheet" href="/assets/css/style.css?v=20261126-197">
     <!-- IMAGE -->
     <link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg?v=20261126">
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/image/favicon-32.png?v=1.8.0">
@@ -56,6 +56,7 @@
             <div class="hero-bg">
                 <div class="hero-grid"></div>
                 <div class="hero-glow"></div>
+                <div class="hero-dot-field" aria-hidden="true"></div>
             </div>
 
             <div class="hero-inner" data-stagger>
@@ -268,7 +269,7 @@ print("Counter result: " .. recentTotal)</textarea></div>
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
                             </div>
                             <h3 data-i18n="featureEditorTitle">Editor tích hợp</h3>
-                            <p data-i18n="featureEditorText">Đánh số dòng, tìm kiếm nhanh (Ctrl+F), hoàn tác, sao chép và tải xuống file đã obfuscate.</p>
+                            <p data-i18n="featureEditorText">Có nhiều công cụ hỗ trợ cho việc nhập mã nguồn</p>
                         </article>
 
                         <article class="card" data-reveal>
@@ -394,17 +395,19 @@ print("Counter result: " .. recentTotal)</textarea></div>
 
         <div class="app-wrap">
             <header class="app-header">
-                <h1 class="app-title">Tdev Obfuscator Lua</h1>
-                <p><span>Luau / Lua 5.1</span> · <span>Tdev VM 1.9.6</span> · <span data-i18n="vmProtectEncoding">Mã hóa bảo vệ VM</span></p>
+                <div class="app-capability-bar"><span data-i18n="capabilityLabel">Làm rối không giới hạn</span><span class="app-capability-separator" aria-hidden="true"></span><strong>v1.9.7</strong></div>
             </header>
 
             <main class="app-main">
                 <div class="editor-workspace" id="editor-workspace">
-                    <div class="workspace-tab-rail" id="workspace-tabs" role="tablist" aria-orientation="vertical" aria-label="Editor views">
-                        <button class="workspace-tab is-active" id="workspace-tab-source" type="button" role="tab" data-workspace-tab="source" aria-controls="workspace-panel-source" aria-selected="true" tabindex="0"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5-5-5 5M14 4l-4 16"/></svg></span><span data-i18n="tabSource">Mã Nguồn</span></button>
-                        <button class="workspace-tab" id="workspace-tab-output" type="button" role="tab" data-workspace-tab="output" aria-controls="workspace-panel-output" aria-selected="false" tabindex="-1"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></svg></span><span data-i18n="tabOutput">Mã Đầu Ra</span></button>
-                        <button class="workspace-tab" id="workspace-tab-history" type="button" role="tab" data-workspace-tab="history" aria-controls="workspace-panel-history" aria-selected="false" tabindex="-1"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8M3 3v5h5M12 7v5l3 2"/></svg></span><span data-i18n="tabHistory">Lịch sử</span></button>
-                    </div>
+                    <aside class="workspace-sidebar" id="workspace-sidebar">
+                        <button class="workspace-sidebar-toggle" id="workspace-sidebar-toggle" type="button" aria-expanded="true" aria-controls="workspace-tabs" data-i18n-attr="title:workspaceCollapse" title="Thu gọn thanh tab">&lt;</button>
+                        <div class="workspace-tab-rail" id="workspace-tabs" role="tablist" aria-orientation="vertical" aria-label="Editor views">
+                            <button class="workspace-tab is-active" id="workspace-tab-source" type="button" role="tab" data-workspace-tab="source" aria-controls="workspace-panel-source" aria-selected="true" tabindex="0"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3.75h8l4.25 4.5v12H6z"/><path d="M14 3.75v4.5h4.25M9 12h6M9 15.5h6"/></svg></span><span data-i18n="tabSource">Mã Nguồn</span></button>
+                            <button class="workspace-tab" id="workspace-tab-output" type="button" role="tab" data-workspace-tab="output" aria-controls="workspace-panel-output" aria-selected="false" tabindex="-1"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></svg></span><span data-i18n="tabOutput">Mã Đầu Ra</span></button>
+                            <button class="workspace-tab" id="workspace-tab-history" type="button" role="tab" data-workspace-tab="history" aria-controls="workspace-panel-history" aria-selected="false" tabindex="-1"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8M3 3v5h5M12 7v5l3 2"/></svg></span><span data-i18n="tabHistory">Lịch sử</span></button>
+                        </div>
+                    </aside>
                     <div class="workspace-stage" id="workspace-stage">
                         <section class="workspace-tab-panel is-active" id="workspace-panel-source" role="tabpanel" aria-labelledby="workspace-tab-source">
                             <section class="panel">
@@ -450,6 +453,10 @@ print("Counter result: " .. recentTotal)</textarea></div>
                         </div>
                     </div>
                 </section>
+                            <div class="action-row">
+                                <button class="obfuscate-button" id="obfuscate-button"><span data-i18n="obfuscate">Obfuscate</span></button>
+                                <span class="run-time" id="run-time" aria-live="polite"><span class="rt-label">EXEC</span><span id="elapsed-time">0.00s</span></span>
+                            </div>
                         </section>
                         <section class="workspace-tab-panel" id="workspace-panel-output" role="tabpanel" aria-labelledby="workspace-tab-output" hidden>
                             <section class="panel output-panel">
@@ -462,6 +469,7 @@ print("Counter result: " .. recentTotal)</textarea></div>
                         </div>
                     </div>
 
+                    <div class="output-color-bar" role="group" aria-label="Output text color"><span data-i18n="outputColorLabel">Màu chữ</span><button type="button" class="output-color-choice is-selected" data-output-color="default" aria-label="Mặc định" data-i18n-attr="aria-label:outputColorDefault" aria-pressed="true"><i class="color-dot color-dot-default"></i></button><button type="button" class="output-color-choice" data-output-color="white" aria-label="Trắng" data-i18n-attr="aria-label:outputColorWhite" aria-pressed="false"><i class="color-dot color-dot-white"></i></button><button type="button" class="output-color-choice" data-output-color="green" aria-label="Xanh lá" data-i18n-attr="aria-label:outputColorGreen" aria-pressed="false"><i class="color-dot color-dot-green"></i></button></div>
                     <div id="app-output-stage" class="output-stage"><textarea id="lua-output" spellcheck="false" readonly></textarea><div class="output-loading-layer" aria-hidden="true"><span class="output-spinner"></span></div></div>
 
                     <div class="stats-bar" id="stats-bar"></div>
@@ -482,10 +490,7 @@ print("Counter result: " .. recentTotal)</textarea></div>
                             </section>
                         </section>
                     </div>
-                    <div class="action-row">
-                    <button class="obfuscate-button" id="obfuscate-button"><span data-i18n="obfuscate">Obfuscate</span></button>
-                    <span class="run-time" id="run-time" aria-live="polite"><span class="rt-label">EXEC</span><span id="elapsed-time">0.00s</span></span>
-                </div>
+
                 </div>
                 <div class="status" id="status" data-i18n-auto>Sẵn sàng.</div>
             </main>
@@ -507,11 +512,18 @@ print("Counter result: " .. recentTotal)</textarea></div>
         </section>
     </div>
 
+    <div class="confirm-overlay" id="history-clear-modal" hidden aria-hidden="true">
+        <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="history-clear-title" aria-describedby="history-clear-description">
+            <div class="confirm-dialog-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></div>
+            <h2 id="history-clear-title" data-i18n="historyClearTitle">Xóa lịch sử obfuscate?</h2>
+            <p id="history-clear-description" data-i18n="historyClearText">Toàn bộ lịch sử lưu trên thiết bị này sẽ bị xóa. Không thể hoàn tác thao tác này.</p>
+            <div class="confirm-dialog-actions"><button id="history-clear-cancel" type="button" class="confirm-cancel" data-i18n="cancel">Hủy</button><button id="history-clear-confirm" type="button" class="confirm-delete" data-i18n="delete">Xóa</button></div>
+        </section>
+    </div>
     <!-- APP END -->
 
-    <script src="/assets/js/i18n.js?v=20261126-196-repair2"></script>
+    <script src="/assets/js/i18n.js?v=20261126-197"></script>
     <script src="/assets/js/base.js"></script>
-    <script src="/assets/js/enhancements.js?v=20261126-196-repair2"></script>
-    <script src="/assets/js/workspace-fallback.js?v=20261126-196-repair2"></script>
+    <script src="/assets/js/enhancements.js?v=20261126-197"></script>
 </body>
 </html>
