@@ -1860,7 +1860,6 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   ].join(' ');
 
   const runtimeSrc = [
-    '-- Obfuscator by tdev v1.9.6 [thodev.site]',
     'local __STR=string;local __ALPHA="abcdefghijklmnopqrstuvwxyz";local __K=function(t)local z={};for i=1,#t do z[i]=__STR.sub(__ALPHA,t[i],t[i]) end;return table.concat(z) end;local __byte=__STR[__K({2,25,20,5})];local __char=__STR[__K({3,8,1,18})];local __G=(getfenv and getfenv(1)) or _G or {};local __fail=__G[__K({5,18,18,15,18})]',
     'local __math=math;local __floor=(__math and __math["fl".."oor"]) or function(v)v=tonumber(v) or 0;return v-(v%1) end',
     'local __bitlib=bit32 or bit;local __u32=function(v)return __floor(tonumber(v) or 0)%4294967296 end',
@@ -1902,14 +1901,14 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     // Passive debug-hook guard: only stops execution when a Lua debug hook is actively installed.
     'local __dbg=__env[__K({4,5,2,21,7})];if type(__dbg)==\"table\" then local __gh=__dbg[__K({7,5,20,8,15,15,11})];if type(__gh)==\"function\" then local __ok,__hook=pcall(__gh);if __ok and __hook~=nil then return nil end end end',
     'return __VM(__PROGRAM,{}, {}, ...)'
-  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.9.6 [thodev.site] ', '-- Obfuscator by tdev v1.9.6 [thodev.site]\n');
+  ].join(' ');
 
   const hiddenRuntime = runtimeSrc
     .replace(/\bstring\.byte\b/g, '__byte')
     .replace(/\bstring\.char\b/g, '__char')
     .replace(/\berror\s*\(/g, '__fail(');
   const renamedRuntime = hideMessages(renameSymbols(hiddenRuntime));
-  return 'return (function(...) ' + renamedRuntime + ' end)(...)';
+  return '-- Obfuscator by tdev v1.9.7 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
 }
 
 function hideMessages(src) {
