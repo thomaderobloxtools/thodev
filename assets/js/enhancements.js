@@ -16,7 +16,7 @@
     const editor = input ? input.closest(".input-editor") : null;
     const highlight = $("syntax-highlight");
     const lineNumbers = $("line-numbers");
-    const marker = "-- Obfuscator by tdev v1.8 [thodev.site]";
+    const marker = "-- Obfuscator by tdev v1.9 [thodev.site]";
     const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
     const MAX_HIGHLIGHT_CHARS = 360000;
     const DB_NAME = "tdev-vm-editor-v17";
@@ -26,18 +26,106 @@
 
     function setStatus(message, kind = "") {
         if (!status) return;
-        status.textContent = message;
+        status.textContent = window.TdevI18n?.translateDynamic?.(message) || message;
         status.classList.toggle("error", kind === "error");
         status.classList.toggle("success", kind === "success");
     }
 
     function setDraftState(message, kind = "") {
         if (!draftState) return;
-        draftState.textContent = message;
+        draftState.textContent = window.TdevI18n?.translateDynamic?.(message) || message;
         draftState.classList.toggle("is-saving", kind === "saving");
         draftState.classList.toggle("is-saved", kind === "saved");
         draftState.classList.toggle("is-error", kind === "error");
     }
+
+    const undoButton = $("undo-input");
+    const redoButton = $("redo-input");
+    const undoStack = [];
+    const redoStack = [];
+    const MAX_HISTORY_STEPS = 40;
+    const MAX_HISTORY_CHARS = 5 * 1024 * 1024;
+    let historyCurrent = null;
+    let historyApplying = false;
+
+    function readEditorSnapshot() {
+        return {
+            value: input ? input.value : "",
+            start: input ? input.selectionStart : 0,
+            end: input ? input.selectionEnd : 0,
+            direction: input ? input.selectionDirection : "none"
+        };
+    }
+
+    function pushHistory(stack, snapshot, force = false) {
+        if (!snapshot || (!force && snapshot.value.length > MAX_HISTORY_CHARS)) return;
+        if (snapshot.value.length > MAX_HISTORY_CHARS) stack.length = 0;
+        stack.push(snapshot);
+        while (stack.length > MAX_HISTORY_STEPS) stack.shift();
+        let total = stack.reduce((sum, item) => sum + item.value.length, 0);
+        while (stack.length > 1 && total > MAX_HISTORY_CHARS) {
+            total -= stack[0].value.length;
+            stack.shift();
+        }
+    }
+
+    function updateHistoryButtons() {
+        if (undoButton) undoButton.disabled = undoStack.length === 0;
+        if (redoButton) redoButton.disabled = redoStack.length === 0;
+    }
+
+    function setEditorValue(value, forceSnapshot = false) {
+        if (!input || input.value === value) return;
+        if (forceSnapshot && historyCurrent) pushHistory(undoStack, historyCurrent, true);
+        redoStack.length = 0;
+        historyApplying = true;
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        historyCurrent = readEditorSnapshot();
+        historyApplying = false;
+        updateHistoryButtons();
+        input.focus();
+        input.setSelectionRange(0, 0);
+        input.scrollTop = 0;
+        input.scrollLeft = 0;
+    }
+
+    function moveHistory(from, to) {
+        if (!input || !from.length) return;
+        pushHistory(to, readEditorSnapshot(), true);
+        const snapshot = from.pop();
+        historyApplying = true;
+        input.value = snapshot.value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        const start = Math.max(0, Math.min(snapshot.start, input.value.length));
+        const end = Math.max(start, Math.min(snapshot.end, input.value.length));
+        try { input.setSelectionRange(start, end, snapshot.direction || "none"); } catch (_) {}
+        historyCurrent = readEditorSnapshot();
+        historyApplying = false;
+        updateHistoryButtons();
+        input.focus();
+    }
+
+    if (input) {
+        historyCurrent = readEditorSnapshot();
+        input.addEventListener("input", () => {
+            const next = readEditorSnapshot();
+            if (historyApplying) {
+                historyCurrent = next;
+                updateHistoryButtons();
+                return;
+            }
+            if (historyCurrent && next.value !== historyCurrent.value) {
+                pushHistory(undoStack, historyCurrent);
+                redoStack.length = 0;
+            }
+            historyCurrent = next;
+            updateHistoryButtons();
+        });
+    }
+    if (undoButton) undoButton.addEventListener("click", () => moveHistory(undoStack, redoStack));
+    if (redoButton) redoButton.addEventListener("click", () => moveHistory(redoStack, undoStack));
+    updateHistoryButtons();
 
     async function writeClipboard(text) {
         if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
@@ -77,7 +165,7 @@
             if (!tooLarge) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.8. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
+            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.9. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
         }, true);
     }
 
@@ -99,18 +187,18 @@
                 fileInput.value = "";
                 return;
             }
-            if (file.size > 20 * 1024 * 1024 && !window.confirm("File này khá lớn. Trình duyệt có thể cần nhiều RAM để mở trong editor. Bạn vẫn muốn nạp file?")) {
+            if (file.size > 20 * 1024 * 1024 && !window.confirm(window.TdevI18n?.t?.("largeUploadConfirm") || "This file is large. Continue?")) {
                 fileInput.value = "";
                 return;
             }
             uploadButton.disabled = true;
             const oldLabel = uploadButton.innerHTML;
-            uploadButton.textContent = "Đang đọc file…";
+            uploadButton.textContent = window.TdevI18n?.t?.("readingFile") || "Reading file…";
             try {
                 const content = await file.text();
-                input.value = content;
+                setEditorValue(content, true);
                 if (content.length <= MAX_HIGHLIGHT_CHARS) {
-                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                    if (highlight) scheduleHighlight();
                 } else {
                     if (editor) editor.classList.add("is-plain");
                     if (highlight) highlight.textContent = "";
@@ -177,13 +265,56 @@
         });
     }
 
+    const clearModal = $("clear-modal");
+    const clearCancel = $("clear-cancel");
+    const clearConfirm = $("clear-confirm");
+    let focusBeforeClearModal = null;
+
+    function closeClearModal() {
+        if (!clearModal || clearModal.hidden) return;
+        clearModal.classList.remove("is-open");
+        clearModal.setAttribute("aria-hidden", "true");
+        window.setTimeout(() => { clearModal.hidden = true; }, 180);
+        if (focusBeforeClearModal && typeof focusBeforeClearModal.focus === "function") focusBeforeClearModal.focus();
+    }
+
+    function openClearModal() {
+        if (!clearModal || !input || !input.value) return;
+        focusBeforeClearModal = document.activeElement;
+        clearModal.hidden = false;
+        clearModal.setAttribute("aria-hidden", "false");
+        requestAnimationFrame(() => {
+            clearModal.classList.add("is-open");
+            if (clearCancel) clearCancel.focus();
+        });
+    }
+
     if (clearInputButton && input) {
-        clearInputButton.addEventListener("click", () => {
-            if (input.value && !window.confirm("Xóa toàn bộ mã nguồn trong Input?")) return;
-            input.value = "";
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            input.focus();
-            setStatus("Đã xóa toàn bộ input.", "success");
+        clearInputButton.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            openClearModal();
+        }, true);
+    }
+    if (clearCancel) clearCancel.addEventListener("click", closeClearModal);
+    if (clearModal) {
+        clearModal.addEventListener("click", (event) => { if (event.target === clearModal) closeClearModal(); });
+        clearModal.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") { event.preventDefault(); closeClearModal(); }
+            if (event.key === "Tab") {
+                const controls = [clearCancel, clearConfirm].filter(Boolean);
+                if (!controls.length) return;
+                const first = controls[0], last = controls[controls.length - 1];
+                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+            }
+        });
+    }
+    if (clearConfirm && input) {
+        clearConfirm.addEventListener("click", () => {
+            setEditorValue("", true);
+            closeClearModal();
+            setStatus("Đã xóa toàn bộ input. Có thể nhấn Undo để khôi phục.", "success");
         });
     }
 
@@ -415,17 +546,77 @@
         scheduleHighlight();
     }
 
-    // The packed base script fills the textarea without dispatching input; refresh the transparent text overlay.
+    // Deterministic pure Lua 5.1 sample shared with the home preview and OneCompiler.
+    const APP_EXAMPLE = `local function clamp(value, minimum, maximum)
+    if value < minimum then return minimum end
+    if value > maximum then return maximum end
+    return value
+end
+
+local function average(values)
+    local total = 0
+    for index = 1, #values do
+        total = total + values[index]
+    end
+    if #values == 0 then return 0 end
+    return total / #values
+end
+
+local function makeCounter(start)
+    local current = start
+    return function(step)
+        current = current + step
+        return current
+    end
+end
+
+local inventory = {
+    {name = "Notebook", price = 18, stock = 12},
+    {name = "Pencil", price = 3, stock = 40},
+    {name = "Backpack", price = 32, stock = 7},
+    {name = "Ruler", price = 5, stock = 16}
+}
+
+local totalItems = 0
+local totalValue = 0
+local names = {}
+for index, item in ipairs(inventory) do
+    totalItems = totalItems + item.stock
+    totalValue = totalValue + item.price * item.stock
+    names[index] = item.name
+end
+
+local stepCounter = makeCounter(0)
+local recentTotal = 0
+for index = 1, 5 do
+    recentTotal = stepCounter(index)
+end
+
+local discountRate = 0.10
+local discountedValue = clamp(totalValue * (1 - discountRate), 0, totalValue)
+local report = {
+    itemCount = #inventory,
+    units = totalItems,
+    averagePrice = average({18, 3, 32, 5}),
+    fullValue = totalValue,
+    discountedValue = discountedValue
+}
+
+print("Inventory report")
+for key, value in pairs(report) do
+    print(key, value)
+end
+print("Products: " .. table.concat(names, ", "))
+print("Counter result: " .. recentTotal)`;
+
     const loadExampleButton = $("load-example");
-    if (loadExampleButton && input && highlight) {
-        loadExampleButton.addEventListener("click", () => {
-            requestAnimationFrame(() => {
-                if (input.value.length <= MAX_HIGHLIGHT_CHARS && editor) editor.classList.remove("is-plain");
-                input.dispatchEvent(new Event("input", { bubbles: true }));
-                scheduleHighlight();
-                requestAnimationFrame(scheduleHighlight);
-            });
-        });
+    if (loadExampleButton && input) {
+        loadExampleButton.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            setEditorValue(APP_EXAMPLE, true);
+            setStatus("Đã nạp ví dụ Lua 5.1 tương thích OneCompiler.", "success");
+        }, true);
     }
 
     // Cursor glow on the home hero, updated at most once per animation frame.
@@ -486,6 +677,10 @@
     const demoRun = $("demo-run");
     const demoState = $("demo-state");
     if (demoSection && demoSource && demoOutput && demoRun) {
+        demoSource.tabIndex = 0;
+        demoOutput.tabIndex = 0;
+        demoSource.style.pointerEvents = "auto";
+        demoOutput.style.pointerEvents = "auto";
         let demoStarted = false;
         let demoTimer = 0;
         let demoRunning = false;
@@ -495,8 +690,8 @@
             demoStarted = true;
             demoRun.disabled = true;
             const old = demoRun.innerHTML;
-            demoRun.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.64 5.64l2.12 2.12M16.24 16.24l2.12 2.12M18.36 5.64l-2.12 2.12M7.76 16.24l2.12 2.12"/></svg><span>Đang chạy…</span>`;
-            if (demoState) demoState.textContent = "Đang biên dịch ví dụ…";
+            demoRun.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.64 5.64l2.12 2.12M16.24 16.24l2.12 2.12M18.36 5.64l-2.12 2.12M7.76 16.24l2.12 2.12"/></svg><span>${window.TdevI18n?.getLanguage?.() === "en" ? "Running…" : "Đang chạy…"}</span>`;
+            if (demoState) demoState.textContent = window.TdevI18n?.getLanguage?.() === "en" ? "Compiling the example…" : "Đang biên dịch ví dụ…";
             demoOutput.value = "";
             demoRequestActive = true;
             try {
@@ -508,11 +703,11 @@
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok || !data.obfuscated) throw new Error(data.error || `API trả về HTTP ${response.status}`);
                 demoOutput.value = data.obfuscated;
-                if (demoState) demoState.textContent = `Hoàn tất · ${(data.obfuscated.length / 1024).toFixed(1)} KB output`;
+                if (demoState) demoState.textContent = window.TdevI18n?.getLanguage?.() === "en" ? `Complete · ${(data.obfuscated.length / 1024).toFixed(1)} KB output` : `Hoàn tất · ${(data.obfuscated.length / 1024).toFixed(1)} KB output`;
             } catch (error) {
                 demoStarted = false;
                 demoOutput.value = "";
-                if (demoState) demoState.textContent = "Preview tạm thời không khả dụng";
+                if (demoState) demoState.textContent = window.TdevI18n?.getLanguage?.() === "en" ? "Preview is temporarily unavailable" : "Preview tạm thời không khả dụng";
                 demoOutput.placeholder = String(error && error.message || error);
             } finally {
                 demoRequestActive = false;
@@ -526,7 +721,7 @@
             const observer = new IntersectionObserver((entries) => {
                 if (entries.some((entry) => entry.isIntersecting)) {
                     observer.disconnect();
-                    if (demoState) demoState.textContent = "Đang khởi động preview…";
+                    if (demoState) demoState.textContent = window.TdevI18n?.getLanguage?.() === "en" ? "Starting preview…" : "Đang khởi động preview…";
                     demoTimer = window.setTimeout(() => runDemo(), 2600);
                 }
             }, { threshold: 0.24 });
