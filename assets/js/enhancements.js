@@ -162,6 +162,7 @@
     let lastToastAt = 0;
     let toastMessage = null;
     if (toast) {
+        window.__TdevToastBound = true;
         toast.replaceChildren();
         toastMessage = document.createElement("span");
         toastMessage.className = "toast-message";
@@ -288,6 +289,7 @@
         obfuscationHistory = obfuscationHistory.slice(0, 40);
         try { localStorage.setItem(HISTORY_KEY, JSON.stringify(obfuscationHistory)); } catch (_) {}
         renderHistory();
+        window.dispatchEvent(new CustomEvent("tdev-history-updated"));
     }
 
     function createTabButton(id, key, fallback, iconMarkup) {
@@ -328,92 +330,49 @@
         });
         if (id === "history") renderHistory();
     }
-    if (appMain && inputPanel && outputPanel && actionRow) {
-        const workspace = document.createElement("div");
-        workspace.className = "editor-workspace";
-        const rail = document.createElement("div");
-        rail.className = "workspace-tab-rail";
-        rail.setAttribute("role", "tablist");
-        rail.setAttribute("aria-orientation", "vertical");
-        rail.setAttribute("aria-label", "Editor views");
-        rail.append(
-            createTabButton("source", "tabSource", "Source code", '<svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>'),
-            createTabButton("output", "tabOutput", "Output", '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></svg>'),
-            createTabButton("history", "tabHistory", "History", '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8M3 3v5h5M12 7v5l3 2"/></svg>')
-        );
-        const stage = document.createElement("div");
-        stage.className = "workspace-stage";
-        const sourcePane = document.createElement("section");
-        sourcePane.id = "workspace-panel-source";
-        sourcePane.className = "workspace-tab-panel is-active";
-        sourcePane.setAttribute("role", "tabpanel");
-        sourcePane.setAttribute("aria-labelledby", "workspace-tab-source");
-        const outputPane = document.createElement("section");
-        outputPane.id = "workspace-panel-output";
-        outputPane.className = "workspace-tab-panel";
-        outputPane.setAttribute("role", "tabpanel");
-        outputPane.setAttribute("aria-labelledby", "workspace-tab-output");
-        outputPane.hidden = true;
-        const historyPane = document.createElement("section");
-        historyPane.id = "workspace-panel-history";
-        historyPane.className = "workspace-tab-panel";
-        historyPane.setAttribute("role", "tabpanel");
-        historyPane.setAttribute("aria-labelledby", "workspace-tab-history");
-        historyPane.hidden = true;
-        const historyPanel = document.createElement("section");
-        historyPanel.className = "panel history-panel";
-        const historyHeader = document.createElement("div");
-        historyHeader.className = "history-header";
-        const title = document.createElement("h2");
-        title.setAttribute("data-i18n", "historyHeading");
-        title.textContent = t("historyHeading", "Processing history");
-        const clearHistory = document.createElement("button");
-        clearHistory.type = "button";
-        clearHistory.className = "history-clear";
-        clearHistory.setAttribute("data-i18n", "historyClear");
-        clearHistory.textContent = t("historyClear", "Clear history");
-        clearHistory.addEventListener("click", () => {
+    // Static three-tab workspace. Markup lives in index.html so it remains visible without dynamic construction.
+    workspaceTabs = $("workspace-tabs");
+    historyList = $("history-list");
+    const historyPanel = $("history-panel");
+    if (workspaceTabs) {
+        const tabButtons = Array.from(workspaceTabs.querySelectorAll("[data-workspace-tab]"));
+        tabButtons.forEach((button) => {
+            button.addEventListener("click", () => switchWorkspaceTab(button.getAttribute("data-workspace-tab"), false));
+        });
+        workspaceTabs.dataset.enhancementsBound = "1";
+        window.__TdevWorkspaceBound = true;
+        workspaceTabs.addEventListener("keydown", (event) => {
+            if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+            let index = tabButtons.indexOf(document.activeElement);
+            if (event.key === "Home") index = 0;
+            else if (event.key === "End") index = tabButtons.length - 1;
+            else index = (index + (event.key === "ArrowDown" ? 1 : -1) + tabButtons.length) % tabButtons.length;
+            event.preventDefault();
+            switchWorkspaceTab(tabButtons[index].getAttribute("data-workspace-tab"), true);
+        });
+        const clearHistory = $("clear-obfuscation-history");
+        if (clearHistory) clearHistory.addEventListener("click", () => {
             if (!obfuscationHistory.length) return;
-            if (!window.confirm(window.TdevI18n?.getLanguage?.() === "en" ? "Clear all local history?" : "Xóa toàn bộ lịch sử trên thiết bị này?")) return;
+            const message = window.TdevI18n?.getLanguage?.() === "en" ? "Clear all local history?" : "Xóa toàn bộ lịch sử trên thiết bị này?";
+            if (!window.confirm(message)) return;
             obfuscationHistory = [];
             try { localStorage.removeItem(HISTORY_KEY); } catch (_) {}
             renderHistory();
-        });
-        historyHeader.append(title, clearHistory);
-        historyList = document.createElement("div");
-        historyList.className = "history-list";
-        historyPanel.append(historyHeader, historyList);
-        sourcePane.appendChild(inputPanel);
-        outputPane.appendChild(outputPanel);
-        historyPane.appendChild(historyPanel);
-        stage.append(sourcePane, outputPane, historyPane);
-        workspaceTabs = rail;
-        workspace.append(rail, stage, actionRow);
-        appMain.insertBefore(workspace, appMain.firstChild);
-        rail.addEventListener("keydown", (event) => {
-            if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-            const tabs = Array.from(rail.querySelectorAll('[role=tab]'));
-            let index = tabs.indexOf(document.activeElement);
-            if (event.key === 'Home') index = 0;
-            else if (event.key === 'End') index = tabs.length - 1;
-            else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length;
-            event.preventDefault();
-            const id = tabs[index].id.replace('workspace-tab-', '');
-            switchWorkspaceTab(id, true);
         });
         function updateWorkspaceTranslations() {
             workspaceTabs.querySelectorAll("[data-i18n]").forEach((element) => {
                 const key = element.getAttribute("data-i18n");
                 element.textContent = t(key, element.textContent);
             });
-            const heading = historyPanel.querySelector("[data-i18n=historyHeading]");
-            const clearButton = historyPanel.querySelector("[data-i18n=historyClear]");
-            if (heading) heading.textContent = t("historyHeading", "Processing history");
-            if (clearButton) clearButton.textContent = t("historyClear", "Clear history");
+            if (historyPanel) historyPanel.querySelectorAll("[data-i18n]").forEach((element) => {
+                const key = element.getAttribute("data-i18n");
+                element.textContent = t(key, element.textContent);
+            });
             renderHistory();
         }
         window.addEventListener("tdev-language-change", updateWorkspaceTranslations);
         renderHistory();
+        switchWorkspaceTab("source");
     }
 
     // Avoid constructing a huge JSON request when the compiler's source limit is exceeded.
@@ -970,6 +929,7 @@ print("Counter result: " .. recentTotal)`;
     let demoRequestActive = false;
     if (typeof window.fetch === "function") {
         const nativeFetch = window.fetch.bind(window);
+        window.__TdevFetchHistoryBound = true;
         window.fetch = function (resource, config) {
             const requestUrl = typeof resource === "string" ? resource : (resource && resource.url) || "";
             if (!String(requestUrl).includes("/api/obfuscate")) return nativeFetch(resource, config);
@@ -984,7 +944,14 @@ print("Counter result: " .. recentTotal)`;
             const sourceBytes = requestSource ? new TextEncoder().encode(requestSource).byteLength : 0;
             if (stage) stage.classList.add("is-loading");
             let result;
-            try { result = nativeFetch(resource, config); }
+            try {
+                const nextConfig = { ...(config || {}) };
+                const inheritedHeaders = (typeof Request !== "undefined" && resource instanceof Request) ? resource.headers : undefined;
+                const requestHeaders = new Headers(nextConfig.headers || inheritedHeaders || undefined);
+                requestHeaders.set("X-Tdev-Notice", "STOP USING DEVTOOLS FOR SKID");
+                nextConfig.headers = requestHeaders;
+                result = nativeFetch(resource, nextConfig);
+            }
             catch (error) {
                 if (stage) stage.classList.remove("is-loading");
                 if (!isDemoRequest) saveHistoryRecord({ timestamp: Date.now(), ok: false, sourceBytes, outputBytes: 0, durationMs: performance.now() - startedAt, error: String(error && error.message || error).slice(0, 220) });
