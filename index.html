@@ -90,7 +90,7 @@
                     <div class="demo-grid">
                         <article class="demo-panel">
                             <div class="demo-panel-head"><span><i class="demo-dot"></i> <span data-i18n="demoSourceLabel">MÃ NGUỒN.LUA</span></span><span class="demo-chip" data-i18n="demoLangChip">LUA / LUAU</span></div>
-                            <textarea id="demo-source" class="demo-code" spellcheck="false" readonly tabindex="0">local function clamp(value, minimum, maximum)
+                            <div class="demo-source-stage"><pre id="demo-source-highlight" class="demo-code-highlight" aria-hidden="true"></pre><textarea id="demo-source" class="demo-code demo-source-text" spellcheck="false" readonly tabindex="0">local function clamp(value, minimum, maximum)
     if value < minimum then return minimum end
     if value > maximum then return maximum end
     return value
@@ -150,7 +150,7 @@ for key, value in pairs(report) do
     print(key, value)
 end
 print("Products: " .. table.concat(names, ", "))
-print("Counter result: " .. recentTotal)</textarea>
+print("Counter result: " .. recentTotal)</textarea></div>
                             <div class="demo-panel-foot"><span id="demo-source-meta" data-i18n="demoSourceMeta">Functions · Tables · Loops · Closures</span><button id="demo-run" class="demo-run" type="button" disabled aria-disabled="true" title="Preview tự động khi cuộn đến đây" data-i18n-attr="title:autoPreviewTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span data-i18n="autoPreview">Auto preview</span></button></div>
                         </article>
                         <article class="demo-panel demo-output-panel">
@@ -335,7 +335,7 @@ print("Counter result: " .. recentTotal)</textarea>
         <div class="app-wrap">
             <header class="app-header">
                 <h1 class="app-title">Tdev Obfuscator Lua</h1>
-                <p><span>Luau / Lua 5.1</span> · <span>Tdev VM 1.9.5</span> · <span data-i18n="vmProtectEncoding">Mã hóa bảo vệ VM</span></p>
+                <p><span>Luau / Lua 5.1</span> · <span>Tdev VM 1.9.6</span> · <span data-i18n="vmProtectEncoding">Mã hóa bảo vệ VM</span></p>
             </header>
 
             <main class="app-main">
