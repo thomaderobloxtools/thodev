@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- CSS homologous obfuscator.io -->
-    <link rel="stylesheet" href="/assets/css/style.css?v=20261126">
+    <link rel="stylesheet" href="/assets/css/style.css?v=20261126-196-repair2">
     <!-- IMAGE -->
     <link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg?v=20261126">
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/image/favicon-32.png?v=1.8.0">
@@ -90,7 +90,67 @@
                     <div class="demo-grid">
                         <article class="demo-panel">
                             <div class="demo-panel-head"><span><i class="demo-dot"></i> <span data-i18n="demoSourceLabel">MÃ NGUỒN.LUA</span></span><span class="demo-chip" data-i18n="demoLangChip">LUA / LUAU</span></div>
-                            <div class="demo-source-stage"><pre id="demo-source-highlight" class="demo-code-highlight" aria-hidden="true"></pre><textarea id="demo-source" class="demo-code demo-source-text" spellcheck="false" readonly tabindex="0">local function clamp(value, minimum, maximum)
+                            <div class="demo-source-stage"><pre id="demo-source-highlight" class="demo-code-highlight" aria-hidden="true"><span class="lua-keyword">local</span> <span class="lua-keyword">function</span> <span class="lua-function">clamp</span><span class="lua-operator">(</span><span class="lua-variable">value</span><span class="lua-operator">,</span> <span class="lua-variable">minimum</span><span class="lua-operator">,</span> <span class="lua-variable">maximum</span><span class="lua-operator">)</span>
+    <span class="lua-keyword">if</span> <span class="lua-variable">value</span> <span class="lua-operator">&lt;</span> <span class="lua-variable">minimum</span> <span class="lua-keyword">then</span> <span class="lua-keyword">return</span> <span class="lua-variable">minimum</span> <span class="lua-keyword">end</span>
+    <span class="lua-keyword">if</span> <span class="lua-variable">value</span> <span class="lua-operator">&gt;</span> <span class="lua-variable">maximum</span> <span class="lua-keyword">then</span> <span class="lua-keyword">return</span> <span class="lua-variable">maximum</span> <span class="lua-keyword">end</span>
+    <span class="lua-keyword">return</span> <span class="lua-variable">value</span>
+<span class="lua-keyword">end</span>
+
+<span class="lua-keyword">local</span> <span class="lua-keyword">function</span> <span class="lua-function">average</span><span class="lua-operator">(</span><span class="lua-variable">values</span><span class="lua-operator">)</span>
+    <span class="lua-keyword">local</span> <span class="lua-variable">total</span> <span class="lua-operator">=</span> <span class="lua-number">0</span>
+    <span class="lua-keyword">for</span> <span class="lua-variable">index</span> <span class="lua-operator">=</span> <span class="lua-number">1</span><span class="lua-operator">,</span> <span class="lua-operator">#</span><span class="lua-variable">values</span> <span class="lua-keyword">do</span>
+        <span class="lua-variable">total</span> <span class="lua-operator">=</span> <span class="lua-variable">total</span> <span class="lua-operator">+</span> <span class="lua-variable">values</span><span class="lua-operator">[</span><span class="lua-variable">index</span><span class="lua-operator">]</span>
+    <span class="lua-keyword">end</span>
+    <span class="lua-keyword">if</span> <span class="lua-operator">#</span><span class="lua-variable">values</span> <span class="lua-operator">==</span> <span class="lua-number">0</span> <span class="lua-keyword">then</span> <span class="lua-keyword">return</span> <span class="lua-number">0</span> <span class="lua-keyword">end</span>
+    <span class="lua-keyword">return</span> <span class="lua-variable">total</span> <span class="lua-operator">/</span> <span class="lua-operator">#</span><span class="lua-variable">values</span>
+<span class="lua-keyword">end</span>
+
+<span class="lua-keyword">local</span> <span class="lua-keyword">function</span> <span class="lua-function">makeCounter</span><span class="lua-operator">(</span><span class="lua-variable">start</span><span class="lua-operator">)</span>
+    <span class="lua-keyword">local</span> <span class="lua-variable">current</span> <span class="lua-operator">=</span> <span class="lua-variable">start</span>
+    <span class="lua-keyword">return</span> <span class="lua-keyword">function</span><span class="lua-operator">(</span><span class="lua-variable">step</span><span class="lua-operator">)</span>
+        <span class="lua-variable">current</span> <span class="lua-operator">=</span> <span class="lua-variable">current</span> <span class="lua-operator">+</span> <span class="lua-variable">step</span>
+        <span class="lua-keyword">return</span> <span class="lua-variable">current</span>
+    <span class="lua-keyword">end</span>
+<span class="lua-keyword">end</span>
+
+<span class="lua-keyword">local</span> <span class="lua-variable">inventory</span> <span class="lua-operator">=</span> <span class="lua-operator">{</span>
+    <span class="lua-operator">{</span><span class="lua-variable">name</span> <span class="lua-operator">=</span> <span class="lua-string">&quot;Notebook&quot;</span><span class="lua-operator">,</span> <span class="lua-variable">price</span> <span class="lua-operator">=</span> <span class="lua-number">18</span><span class="lua-operator">,</span> <span class="lua-variable">stock</span> <span class="lua-operator">=</span> <span class="lua-number">12</span><span class="lua-operator">}</span><span class="lua-operator">,</span>
+    <span class="lua-operator">{</span><span class="lua-variable">name</span> <span class="lua-operator">=</span> <span class="lua-string">&quot;Pencil&quot;</span><span class="lua-operator">,</span> <span class="lua-variable">price</span> <span class="lua-operator">=</span> <span class="lua-number">3</span><span class="lua-operator">,</span> <span class="lua-variable">stock</span> <span class="lua-operator">=</span> <span class="lua-number">40</span><span class="lua-operator">}</span><span class="lua-operator">,</span>
+    <span class="lua-operator">{</span><span class="lua-variable">name</span> <span class="lua-operator">=</span> <span class="lua-string">&quot;Backpack&quot;</span><span class="lua-operator">,</span> <span class="lua-variable">price</span> <span class="lua-operator">=</span> <span class="lua-number">32</span><span class="lua-operator">,</span> <span class="lua-variable">stock</span> <span class="lua-operator">=</span> <span class="lua-number">7</span><span class="lua-operator">}</span><span class="lua-operator">,</span>
+    <span class="lua-operator">{</span><span class="lua-variable">name</span> <span class="lua-operator">=</span> <span class="lua-string">&quot;Ruler&quot;</span><span class="lua-operator">,</span> <span class="lua-variable">price</span> <span class="lua-operator">=</span> <span class="lua-number">5</span><span class="lua-operator">,</span> <span class="lua-variable">stock</span> <span class="lua-operator">=</span> <span class="lua-number">16</span><span class="lua-operator">}</span>
+<span class="lua-operator">}</span>
+
+<span class="lua-keyword">local</span> <span class="lua-variable">totalItems</span> <span class="lua-operator">=</span> <span class="lua-number">0</span>
+<span class="lua-keyword">local</span> <span class="lua-variable">totalValue</span> <span class="lua-operator">=</span> <span class="lua-number">0</span>
+<span class="lua-keyword">local</span> <span class="lua-variable">names</span> <span class="lua-operator">=</span> <span class="lua-operator">{</span><span class="lua-operator">}</span>
+<span class="lua-keyword">for</span> <span class="lua-variable">index</span><span class="lua-operator">,</span> <span class="lua-variable">item</span> <span class="lua-keyword">in</span> <span class="lua-builtin">ipairs</span><span class="lua-operator">(</span><span class="lua-variable">inventory</span><span class="lua-operator">)</span> <span class="lua-keyword">do</span>
+    <span class="lua-variable">totalItems</span> <span class="lua-operator">=</span> <span class="lua-variable">totalItems</span> <span class="lua-operator">+</span> <span class="lua-variable">item</span><span class="lua-operator">.</span><span class="lua-variable">stock</span>
+    <span class="lua-variable">totalValue</span> <span class="lua-operator">=</span> <span class="lua-variable">totalValue</span> <span class="lua-operator">+</span> <span class="lua-variable">item</span><span class="lua-operator">.</span><span class="lua-variable">price</span> <span class="lua-operator">*</span> <span class="lua-variable">item</span><span class="lua-operator">.</span><span class="lua-variable">stock</span>
+    <span class="lua-variable">names</span><span class="lua-operator">[</span><span class="lua-variable">index</span><span class="lua-operator">]</span> <span class="lua-operator">=</span> <span class="lua-variable">item</span><span class="lua-operator">.</span><span class="lua-variable">name</span>
+<span class="lua-keyword">end</span>
+
+<span class="lua-keyword">local</span> <span class="lua-variable">stepCounter</span> <span class="lua-operator">=</span> <span class="lua-function">makeCounter</span><span class="lua-operator">(</span><span class="lua-number">0</span><span class="lua-operator">)</span>
+<span class="lua-keyword">local</span> <span class="lua-variable">recentTotal</span> <span class="lua-operator">=</span> <span class="lua-number">0</span>
+<span class="lua-keyword">for</span> <span class="lua-variable">index</span> <span class="lua-operator">=</span> <span class="lua-number">1</span><span class="lua-operator">,</span> <span class="lua-number">5</span> <span class="lua-keyword">do</span>
+    <span class="lua-variable">recentTotal</span> <span class="lua-operator">=</span> <span class="lua-function">stepCounter</span><span class="lua-operator">(</span><span class="lua-variable">index</span><span class="lua-operator">)</span>
+<span class="lua-keyword">end</span>
+
+<span class="lua-keyword">local</span> <span class="lua-variable">discountRate</span> <span class="lua-operator">=</span> <span class="lua-number">0.10</span>
+<span class="lua-keyword">local</span> <span class="lua-variable">discountedValue</span> <span class="lua-operator">=</span> <span class="lua-function">clamp</span><span class="lua-operator">(</span><span class="lua-variable">totalValue</span> <span class="lua-operator">*</span> <span class="lua-operator">(</span><span class="lua-number">1</span> <span class="lua-operator">-</span> <span class="lua-variable">discountRate</span><span class="lua-operator">)</span><span class="lua-operator">,</span> <span class="lua-number">0</span><span class="lua-operator">,</span> <span class="lua-variable">totalValue</span><span class="lua-operator">)</span>
+<span class="lua-keyword">local</span> <span class="lua-variable">report</span> <span class="lua-operator">=</span> <span class="lua-operator">{</span>
+    <span class="lua-variable">itemCount</span> <span class="lua-operator">=</span> <span class="lua-operator">#</span><span class="lua-variable">inventory</span><span class="lua-operator">,</span>
+    <span class="lua-variable">units</span> <span class="lua-operator">=</span> <span class="lua-variable">totalItems</span><span class="lua-operator">,</span>
+    <span class="lua-variable">averagePrice</span> <span class="lua-operator">=</span> <span class="lua-function">average</span><span class="lua-operator">(</span><span class="lua-operator">{</span><span class="lua-number">18</span><span class="lua-operator">,</span> <span class="lua-number">3</span><span class="lua-operator">,</span> <span class="lua-number">32</span><span class="lua-operator">,</span> <span class="lua-number">5</span><span class="lua-operator">}</span><span class="lua-operator">)</span><span class="lua-operator">,</span>
+    <span class="lua-variable">fullValue</span> <span class="lua-operator">=</span> <span class="lua-variable">totalValue</span><span class="lua-operator">,</span>
+    <span class="lua-variable">discountedValue</span> <span class="lua-operator">=</span> <span class="lua-variable">discountedValue</span>
+<span class="lua-operator">}</span>
+
+<span class="lua-builtin">print</span><span class="lua-operator">(</span><span class="lua-string">&quot;Inventory report&quot;</span><span class="lua-operator">)</span>
+<span class="lua-keyword">for</span> <span class="lua-variable">key</span><span class="lua-operator">,</span> <span class="lua-variable">value</span> <span class="lua-keyword">in</span> <span class="lua-builtin">pairs</span><span class="lua-operator">(</span><span class="lua-variable">report</span><span class="lua-operator">)</span> <span class="lua-keyword">do</span>
+    <span class="lua-builtin">print</span><span class="lua-operator">(</span><span class="lua-variable">key</span><span class="lua-operator">,</span> <span class="lua-variable">value</span><span class="lua-operator">)</span>
+<span class="lua-keyword">end</span>
+<span class="lua-builtin">print</span><span class="lua-operator">(</span><span class="lua-string">&quot;Products: &quot;</span> <span class="lua-operator">..</span> <span class="lua-builtin">table</span><span class="lua-operator">.</span><span class="lua-function">concat</span><span class="lua-operator">(</span><span class="lua-variable">names</span><span class="lua-operator">,</span> <span class="lua-string">&quot;, &quot;</span><span class="lua-operator">)</span><span class="lua-operator">)</span>
+<span class="lua-builtin">print</span><span class="lua-operator">(</span><span class="lua-string">&quot;Counter result: &quot;</span> <span class="lua-operator">..</span> <span class="lua-variable">recentTotal</span><span class="lua-operator">)</span></pre><textarea id="demo-source" class="demo-code demo-source-text" spellcheck="false" readonly tabindex="0">local function clamp(value, minimum, maximum)
     if value < minimum then return minimum end
     if value > maximum then return maximum end
     return value
@@ -339,7 +399,15 @@ print("Counter result: " .. recentTotal)</textarea></div>
             </header>
 
             <main class="app-main">
-                <section class="panel">
+                <div class="editor-workspace" id="editor-workspace">
+                    <div class="workspace-tab-rail" id="workspace-tabs" role="tablist" aria-orientation="vertical" aria-label="Editor views">
+                        <button class="workspace-tab is-active" id="workspace-tab-source" type="button" role="tab" data-workspace-tab="source" aria-controls="workspace-panel-source" aria-selected="true" tabindex="0"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5-5-5 5M14 4l-4 16"/></svg></span><span data-i18n="tabSource">Mã Nguồn</span></button>
+                        <button class="workspace-tab" id="workspace-tab-output" type="button" role="tab" data-workspace-tab="output" aria-controls="workspace-panel-output" aria-selected="false" tabindex="-1"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></svg></span><span data-i18n="tabOutput">Mã Đầu Ra</span></button>
+                        <button class="workspace-tab" id="workspace-tab-history" type="button" role="tab" data-workspace-tab="history" aria-controls="workspace-panel-history" aria-selected="false" tabindex="-1"><span class="workspace-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8M3 3v5h5M12 7v5l3 2"/></svg></span><span data-i18n="tabHistory">Lịch sử</span></button>
+                    </div>
+                    <div class="workspace-stage" id="workspace-stage">
+                        <section class="workspace-tab-panel is-active" id="workspace-panel-source" role="tabpanel" aria-labelledby="workspace-tab-source">
+                            <section class="panel">
                     <div class="panel-header">
                         <label for="lua-input" data-i18n="inputLabel">INPUT (LUA / LUAU SOURCE)</label>
                         <div class="input-actions">
@@ -382,13 +450,9 @@ print("Counter result: " .. recentTotal)</textarea></div>
                         </div>
                     </div>
                 </section>
-
-                <div class="action-row">
-                    <button class="obfuscate-button" id="obfuscate-button"><span data-i18n="obfuscate">Obfuscate</span></button>
-                    <span class="run-time" id="run-time" aria-live="polite"><span class="rt-label">EXEC</span><span id="elapsed-time">0.00s</span></span>
-                </div>
-
-                <section class="panel output-panel">
+                        </section>
+                        <section class="workspace-tab-panel" id="workspace-panel-output" role="tabpanel" aria-labelledby="workspace-tab-output" hidden>
+                            <section class="panel output-panel">
                     <div class="panel-header">
                         <label for="lua-output" data-i18n="outputLabel">OUTPUT (OBFUSCATED LUA)</label>
 
@@ -410,7 +474,19 @@ print("Counter result: " .. recentTotal)</textarea></div>
                         <span class="lua-test-cta"><span data-i18n="openRunner">Mở trình chạy</span> <span aria-hidden="true">↗</span></span>
                     </a>
                 </section>
-
+                        </section>
+                        <section class="workspace-tab-panel" id="workspace-panel-history" role="tabpanel" aria-labelledby="workspace-tab-history" hidden>
+                            <section class="panel history-panel" id="history-panel">
+                                <div class="history-header"><h2 data-i18n="historyHeading">Lịch sử xử lý</h2><button class="history-clear" id="clear-obfuscation-history" type="button" data-i18n="historyClear">Xóa lịch sử</button></div>
+                                <div class="history-list" id="history-list"><div class="history-empty" data-i18n="historyEmpty">Chưa có lần obfuscate nào.</div></div>
+                            </section>
+                        </section>
+                    </div>
+                    <div class="action-row">
+                    <button class="obfuscate-button" id="obfuscate-button"><span data-i18n="obfuscate">Obfuscate</span></button>
+                    <span class="run-time" id="run-time" aria-live="polite"><span class="rt-label">EXEC</span><span id="elapsed-time">0.00s</span></span>
+                </div>
+                </div>
                 <div class="status" id="status" data-i18n-auto>Sẵn sàng.</div>
             </main>
         </div>
@@ -433,8 +509,9 @@ print("Counter result: " .. recentTotal)</textarea></div>
 
     <!-- APP END -->
 
-    <script src="/assets/js/i18n.js?v=20261126"></script>
+    <script src="/assets/js/i18n.js?v=20261126-196-repair2"></script>
     <script src="/assets/js/base.js"></script>
-    <script src="/assets/js/enhancements.js?v=20261126-195"></script>
+    <script src="/assets/js/enhancements.js?v=20261126-196-repair2"></script>
+    <script src="/assets/js/workspace-fallback.js?v=20261126-196-repair2"></script>
 </body>
 </html>
