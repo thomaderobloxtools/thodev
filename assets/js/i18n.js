@@ -16,7 +16,7 @@
             featureSyntaxTitle: "Lua 5.1 & Luau", featureSyntaxText: "Tương thích cú pháp Lua 5.1 và Luau (Roblox), xử lý chính xác các cấu trúc ngôn ngữ hiện đại.",
             featureLayersTitle: "Nhiều lớp che giấu", featureLayersText: "Nhiều lớp mã hóa kết hợp với xáo trộn bytecode và kiểm tra toàn vẹn.",
             featureSpeedTitle: "Xử lý nhanh gọn", featureSpeedText: "Biên dịch và tạo output trực tiếp qua API, không cần cài đặt phần mềm.",
-            featureEditorTitle: "Editor tích hợp", featureEditorText: "Đánh số dòng, tìm kiếm nhanh (Ctrl+F), hoàn tác, sao chép và tải xuống file đã obfuscate.",
+            featureEditorTitle: "Editor tích hợp", featureEditorText: "Có nhiều công cụ hỗ trợ cho việc nhập mã nguồn",
             featureInstallTitle: "Không cần cài đặt", featureInstallText: "Chạy trực tiếp trên trình duyệt, dùng ngay trên mọi thiết bị mà không cần cấu hình.",
             processEyebrow: "Quy trình", processTitle: "Ba bước, mã nguồn được bảo vệ", processSub: "Toàn bộ diễn ra ngay trên trình duyệt — không cần cài đặt, không cần cấu hình.",
             stepOneTitle: "Dán mã nguồn", stepOneText: "Dán code Lua / Luau vào trình soạn thảo hoặc nạp ví dụ mẫu để thử nhanh.",
@@ -46,6 +46,7 @@
             tosSixTitle: "6. Miễn trừ trách nhiệm", tosSixText: "Dịch vụ được cung cấp theo hiện trạng. Trong phạm vi pháp luật cho phép, Tdev không chịu trách nhiệm đối với mất dữ liệu, lỗi tương thích, thiệt hại phát sinh từ việc sử dụng output hoặc việc người dùng phân phối mã nguồn mà họ không có quyền sử dụng.",
             tosSevenTitle: "7. Liên hệ", tosSevenText: "Đối với câu hỏi về điều khoản hoặc hỗ trợ, bạn có thể liên hệ qua email:",
             tabSource: "Mã nguồn", tabOutput: "Mã đầu ra", tabHistory: "Lịch sử", historyHeading: "Lịch sử xử lý", historyClear: "Xóa lịch sử", historyEmpty: "Chưa có lượt obfuscate nào.", historySuccess: "Thành công", historyFailed: "Thất bại", historyInputSize: "Input", historyOutputSize: "Output", historyDuration: "Thời gian", historyTime: "Giờ Việt Nam", historyTimeZone: "UTC+7", toastClose: "Đóng thông báo",
+            capabilityLabel: "Làm rối không giới hạn", workspaceCollapse: "Thu gọn thanh tab", workspaceExpand: "Mở rộng thanh tab", outputColorLabel: "Màu chữ output", outputColorDefault: "Mặc định", outputColorWhite: "Trắng", outputColorGreen: "Xanh lá", historyClearTitle: "Xóa lịch sử obfuscate?", historyClearText: "Toàn bộ lịch sử lưu trên thiết bị này sẽ bị xóa. Không thể hoàn tác thao tác này.", obfuscationSuccessNotice: "Obfuscate thành công.", obfuscationFailureNotice: "Obfuscate thất bại. Hãy kiểm tra lỗi và thử lại.",
             tosDate: "Cập nhật lần cuối: 26/11/2026 · Tdev VM", appFooter: "Tdev · Máy ảo trạng thái · thodev.site", tosBack: "Về trang chủ"
         },
         en: {
@@ -61,7 +62,7 @@
             featureSyntaxTitle: "Lua 5.1 & Luau", featureSyntaxText: "Supports Lua 5.1 and Luau (Roblox) syntax, including many modern language constructs.",
             featureLayersTitle: "Multiple protection layers", featureLayersText: "Multiple encryption layers work together with bytecode permutation and integrity checks.",
             featureSpeedTitle: "Fast processing", featureSpeedText: "Compile and generate output through the API without installing software.",
-            featureEditorTitle: "Built-in editor", featureEditorText: "Line numbers, quick search (Ctrl+F), undo, copy, and download for obfuscated files.",
+            featureEditorTitle: "Built-in editor", featureEditorText: "Multiple tools are available to help you enter and edit source code.",
             featureInstallTitle: "No installation required", featureInstallText: "Runs directly in your browser and works across devices without setup.",
             processEyebrow: "Workflow", processTitle: "Three steps to protect your source", processSub: "Everything runs in your browser — no installation or configuration required.",
             stepOneTitle: "Paste your source", stepOneText: "Paste Lua / Luau code into the editor or load the example to try it quickly.",
@@ -91,6 +92,7 @@
             tosSixTitle: "6. Disclaimer", tosSixText: "The service is provided as is. To the extent permitted by law, Tdev is not responsible for data loss, compatibility issues, damages arising from use of the output, or distribution of source code that the user is not authorized to use.",
             tosSevenTitle: "7. Contact", tosSevenText: "For questions about these terms or support, you can contact us by email:",
             tabSource: "Source code", tabOutput: "Output", tabHistory: "History", historyHeading: "Processing history", historyClear: "Clear history", historyEmpty: "No obfuscation runs yet.", historySuccess: "Completed", historyFailed: "Failed", historyInputSize: "Input", historyOutputSize: "Output", historyDuration: "Duration", historyTime: "Vietnam time", historyTimeZone: "UTC+7", toastClose: "Dismiss notification",
+            capabilityLabel: "Unlimited obfuscation", workspaceCollapse: "Collapse tab sidebar", workspaceExpand: "Expand tab sidebar", outputColorLabel: "Output text color", outputColorDefault: "Default", outputColorWhite: "White", outputColorGreen: "Green", historyClearTitle: "Clear obfuscation history?", historyClearText: "All history stored on this device will be deleted. This action cannot be undone.", obfuscationSuccessNotice: "Obfuscation completed successfully.", obfuscationFailureNotice: "Obfuscation failed. Check the error and try again.",
             tosDate: "Last updated: November 26, 2026 · Tdev VM", appFooter: "Tdev · Stateful VM · thodev.site", tosBack: "Back to home"
         }
     };
