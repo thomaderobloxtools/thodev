@@ -45,6 +45,7 @@
             tosFiveTitle: "5. Quyền thay đổi dịch vụ", tosFiveText: "Tdev có thể cập nhật, giới hạn hoặc tạm ngừng một phần chức năng để bảo trì, bảo vệ hệ thống hoặc xử lý sự cố. Các giới hạn upload và xử lý có thể phụ thuộc vào nền tảng lưu trữ và cấu hình triển khai.",
             tosSixTitle: "6. Miễn trừ trách nhiệm", tosSixText: "Dịch vụ được cung cấp theo hiện trạng. Trong phạm vi pháp luật cho phép, Tdev không chịu trách nhiệm đối với mất dữ liệu, lỗi tương thích, thiệt hại phát sinh từ việc sử dụng output hoặc việc người dùng phân phối mã nguồn mà họ không có quyền sử dụng.",
             tosSevenTitle: "7. Liên hệ", tosSevenText: "Đối với câu hỏi về điều khoản hoặc hỗ trợ, bạn có thể liên hệ qua email:",
+            tabSource: "Mã nguồn", tabOutput: "Mã đầu ra", tabHistory: "Lịch sử", historyHeading: "Lịch sử xử lý", historyClear: "Xóa lịch sử", historyEmpty: "Chưa có lượt obfuscate nào.", historySuccess: "Thành công", historyFailed: "Thất bại", historyInputSize: "Input", historyOutputSize: "Output", historyDuration: "Thời gian", historyTime: "Giờ Việt Nam", historyTimeZone: "UTC+7", toastClose: "Đóng thông báo",
             tosDate: "Cập nhật lần cuối: 26/11/2026 · Tdev VM", appFooter: "Tdev · Máy ảo trạng thái · thodev.site", tosBack: "Về trang chủ"
         },
         en: {
@@ -89,6 +90,7 @@
             tosFiveTitle: "5. Service changes", tosFiveText: "Tdev may update, limit, or temporarily suspend features for maintenance, system protection, or troubleshooting. Upload and processing limits may depend on the hosting platform and deployment configuration.",
             tosSixTitle: "6. Disclaimer", tosSixText: "The service is provided as is. To the extent permitted by law, Tdev is not responsible for data loss, compatibility issues, damages arising from use of the output, or distribution of source code that the user is not authorized to use.",
             tosSevenTitle: "7. Contact", tosSevenText: "For questions about these terms or support, you can contact us by email:",
+            tabSource: "Source code", tabOutput: "Output", tabHistory: "History", historyHeading: "Processing history", historyClear: "Clear history", historyEmpty: "No obfuscation runs yet.", historySuccess: "Completed", historyFailed: "Failed", historyInputSize: "Input", historyOutputSize: "Output", historyDuration: "Duration", historyTime: "Vietnam time", historyTimeZone: "UTC+7", toastClose: "Dismiss notification",
             tosDate: "Last updated: November 26, 2026 · Tdev VM", appFooter: "Tdev · Stateful VM · thodev.site", tosBack: "Back to home"
         }
     };
