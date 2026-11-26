@@ -16,7 +16,7 @@
     const editor = input ? input.closest(".input-editor") : null;
     const highlight = $("syntax-highlight");
     const lineNumbers = $("line-numbers");
-    const marker = "-- Obfuscator by tdev v1.9.5 [thodev.site]";
+    const marker = "-- Obfuscator by tdev v1.9.6 [thodev.site]";
     const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
     const MAX_HIGHLIGHT_CHARS = 360000;
     const DB_NAME = "tdev-vm-editor-v17";
@@ -29,6 +29,7 @@
         status.textContent = window.TdevI18n?.translateDynamic?.(message) || message;
         status.classList.toggle("error", kind === "error");
         status.classList.toggle("success", kind === "success");
+        showToast(message, kind);
     }
 
     function setDraftState(message, kind = "") {
@@ -154,6 +155,267 @@
         return text ? marker + "\n" + text : "";
     }
 
+    // Compact top-right notifications: close button + automatic dismissal after 3 seconds.
+    const toast = $("toast");
+    let toastTimer = 0;
+    let lastToastText = "";
+    let lastToastAt = 0;
+    let toastMessage = null;
+    if (toast) {
+        toast.replaceChildren();
+        toastMessage = document.createElement("span");
+        toastMessage.className = "toast-message";
+        const close = document.createElement("button");
+        close.type = "button";
+        close.className = "toast-close";
+        close.textContent = "×";
+        close.setAttribute("aria-label", window.TdevI18n?.t?.("toastClose") || "Dismiss notification");
+        close.addEventListener("click", () => {
+            window.clearTimeout(toastTimer);
+            toast.classList.remove("show");
+        });
+        toast.append(toastMessage, close);
+        window.addEventListener("tdev-language-change", () => {
+            close.setAttribute("aria-label", window.TdevI18n?.t?.("toastClose") || "Dismiss notification");
+        });
+    }
+    function showToast(message, kind = "") {
+        if (!toast || !toastMessage || !message) return;
+        const raw = String(message);
+        const now = Date.now();
+        if (raw === lastToastText && now - lastToastAt < 180) return;
+        lastToastText = raw;
+        lastToastAt = now;
+        toastMessage.textContent = window.TdevI18n?.translateDynamic?.(raw) || raw;
+        toast.classList.toggle("toast-error", kind === "error" || (status && status.classList.contains("error")));
+        toast.classList.toggle("toast-success", kind === "success" || (status && status.classList.contains("success")));
+        toast.classList.add("show");
+        window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(() => toast.classList.remove("show"), 3000);
+    }
+    if (status && toast) {
+        const statusObserver = new MutationObserver(() => {
+            const message = status.textContent.trim();
+            if (message) showToast(message, status.classList.contains("error") ? "error" : status.classList.contains("success") ? "success" : "");
+        });
+        statusObserver.observe(status, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    }
+
+    // Three-pane workspace; original editor nodes are moved, not recreated, so base.js handlers remain intact.
+    const appMain = document.querySelector(".app-main");
+    const inputPanel = input ? input.closest(".panel") : null;
+    const outputPanel = output ? output.closest(".output-panel") : null;
+    const actionRow = obfuscateButton ? obfuscateButton.closest(".action-row") : null;
+    let workspaceTabs = null;
+    let historyList = null;
+    let activeWorkspaceTab = "source";
+    const HISTORY_KEY = "tdev-obfuscation-history-v196";
+    let obfuscationHistory = [];
+    try {
+        const storedHistory = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+        if (Array.isArray(storedHistory)) obfuscationHistory = storedHistory.filter((item) => item && typeof item.timestamp === "number").slice(0, 40);
+    } catch (_) { obfuscationHistory = []; }
+
+    function t(key, fallback) { return window.TdevI18n?.t?.(key) || fallback; }
+    function formatBytes(bytes) {
+        const n = Math.max(0, Number(bytes) || 0);
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+    function formatVietnamTime(timestamp) {
+        try {
+            const locale = window.TdevI18n?.getLanguage?.() === "en" ? "en-GB" : "vi-VN";
+            return new Intl.DateTimeFormat(locale, {
+                timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit",
+                hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+            }).format(new Date(timestamp));
+        } catch (_) { return new Date(timestamp).toLocaleString(); }
+    }
+    function renderHistory() {
+        if (!historyList) return;
+        historyList.replaceChildren();
+        if (!obfuscationHistory.length) {
+            const empty = document.createElement("div");
+            empty.className = "history-empty";
+            empty.textContent = t("historyEmpty", "No obfuscation runs yet.");
+            historyList.appendChild(empty);
+            return;
+        }
+        obfuscationHistory.forEach((item, index) => {
+            const card = document.createElement("article");
+            card.className = `history-item ${item.ok ? "is-success" : "is-failed"}`;
+            const top = document.createElement("div");
+            top.className = "history-item-top";
+            const label = document.createElement("strong");
+            label.textContent = item.ok ? t("historySuccess", "Completed") : t("historyFailed", "Failed");
+            const number = document.createElement("span");
+            number.className = "history-number";
+            number.textContent = `#${obfuscationHistory.length - index}`;
+            top.append(label, number);
+            const meta = document.createElement("div");
+            meta.className = "history-meta";
+            const pairs = [
+                [t("historyInputSize", "Input"), formatBytes(item.sourceBytes)],
+                [t("historyOutputSize", "Output"), item.ok ? formatBytes(item.outputBytes) : "—"],
+                [t("historyDuration", "Duration"), item.durationMs < 1000 ? `${item.durationMs.toFixed(0)} ms` : `${(item.durationMs / 1000).toFixed(2)} s`]
+            ];
+            pairs.forEach(([name, value]) => {
+                const span = document.createElement("span");
+                const key = document.createElement("small");
+                key.textContent = name;
+                const strong = document.createElement("b");
+                strong.textContent = value;
+                span.append(key, strong);
+                meta.appendChild(span);
+            });
+            const time = document.createElement("time");
+            time.className = "history-time";
+            time.dateTime = new Date(item.timestamp).toISOString();
+            time.textContent = `${t("historyTime", "Vietnam time")}: ${formatVietnamTime(item.timestamp)} (${t("historyTimeZone", "UTC+7")})`;
+            card.append(top, meta, time);
+            if (!item.ok && item.error) {
+                const err = document.createElement("p");
+                err.className = "history-error";
+                err.textContent = item.error;
+                card.appendChild(err);
+            }
+            historyList.appendChild(card);
+        });
+    }
+    function saveHistoryRecord(record) {
+        obfuscationHistory.unshift(record);
+        obfuscationHistory = obfuscationHistory.slice(0, 40);
+        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(obfuscationHistory)); } catch (_) {}
+        renderHistory();
+    }
+
+    function createTabButton(id, key, fallback, iconMarkup) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "workspace-tab";
+        button.id = `workspace-tab-${id}`;
+        button.setAttribute("role", "tab");
+        button.setAttribute("aria-controls", `workspace-panel-${id}`);
+        button.setAttribute("aria-selected", id === "source" ? "true" : "false");
+        button.tabIndex = id === "source" ? 0 : -1;
+        const icon = document.createElement("span");
+        icon.className = "workspace-tab-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.innerHTML = iconMarkup;
+        const label = document.createElement("span");
+        label.setAttribute("data-i18n", key);
+        label.textContent = t(key, fallback);
+        button.append(icon, label);
+        button.addEventListener("click", () => switchWorkspaceTab(id, true));
+        return button;
+    }
+    function switchWorkspaceTab(id, focus = false) {
+        if (!workspaceTabs) return;
+        activeWorkspaceTab = id;
+        workspaceTabs.querySelectorAll("[role=tab]").forEach((button) => {
+            const active = button.id === `workspace-tab-${id}`;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-selected", active ? "true" : "false");
+            button.tabIndex = active ? 0 : -1;
+            if (active && focus) button.focus();
+        });
+        ["source", "output", "history"].forEach((name) => {
+            const panel = document.getElementById(`workspace-panel-${name}`);
+            if (!panel) return;
+            panel.hidden = name !== id;
+            panel.classList.toggle("is-active", name === id);
+        });
+        if (id === "history") renderHistory();
+    }
+    if (appMain && inputPanel && outputPanel && actionRow) {
+        const workspace = document.createElement("div");
+        workspace.className = "editor-workspace";
+        const rail = document.createElement("div");
+        rail.className = "workspace-tab-rail";
+        rail.setAttribute("role", "tablist");
+        rail.setAttribute("aria-orientation", "vertical");
+        rail.setAttribute("aria-label", "Editor views");
+        rail.append(
+            createTabButton("source", "tabSource", "Source code", '<svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>'),
+            createTabButton("output", "tabOutput", "Output", '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5"/></svg>'),
+            createTabButton("history", "tabHistory", "History", '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8M3 3v5h5M12 7v5l3 2"/></svg>')
+        );
+        const stage = document.createElement("div");
+        stage.className = "workspace-stage";
+        const sourcePane = document.createElement("section");
+        sourcePane.id = "workspace-panel-source";
+        sourcePane.className = "workspace-tab-panel is-active";
+        sourcePane.setAttribute("role", "tabpanel");
+        sourcePane.setAttribute("aria-labelledby", "workspace-tab-source");
+        const outputPane = document.createElement("section");
+        outputPane.id = "workspace-panel-output";
+        outputPane.className = "workspace-tab-panel";
+        outputPane.setAttribute("role", "tabpanel");
+        outputPane.setAttribute("aria-labelledby", "workspace-tab-output");
+        outputPane.hidden = true;
+        const historyPane = document.createElement("section");
+        historyPane.id = "workspace-panel-history";
+        historyPane.className = "workspace-tab-panel";
+        historyPane.setAttribute("role", "tabpanel");
+        historyPane.setAttribute("aria-labelledby", "workspace-tab-history");
+        historyPane.hidden = true;
+        const historyPanel = document.createElement("section");
+        historyPanel.className = "panel history-panel";
+        const historyHeader = document.createElement("div");
+        historyHeader.className = "history-header";
+        const title = document.createElement("h2");
+        title.setAttribute("data-i18n", "historyHeading");
+        title.textContent = t("historyHeading", "Processing history");
+        const clearHistory = document.createElement("button");
+        clearHistory.type = "button";
+        clearHistory.className = "history-clear";
+        clearHistory.setAttribute("data-i18n", "historyClear");
+        clearHistory.textContent = t("historyClear", "Clear history");
+        clearHistory.addEventListener("click", () => {
+            if (!obfuscationHistory.length) return;
+            if (!window.confirm(window.TdevI18n?.getLanguage?.() === "en" ? "Clear all local history?" : "Xóa toàn bộ lịch sử trên thiết bị này?")) return;
+            obfuscationHistory = [];
+            try { localStorage.removeItem(HISTORY_KEY); } catch (_) {}
+            renderHistory();
+        });
+        historyHeader.append(title, clearHistory);
+        historyList = document.createElement("div");
+        historyList.className = "history-list";
+        historyPanel.append(historyHeader, historyList);
+        sourcePane.appendChild(inputPanel);
+        outputPane.appendChild(outputPanel);
+        historyPane.appendChild(historyPanel);
+        stage.append(sourcePane, outputPane, historyPane);
+        workspaceTabs = rail;
+        workspace.append(rail, stage, actionRow);
+        appMain.insertBefore(workspace, appMain.firstChild);
+        rail.addEventListener("keydown", (event) => {
+            if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+            const tabs = Array.from(rail.querySelectorAll('[role=tab]'));
+            let index = tabs.indexOf(document.activeElement);
+            if (event.key === 'Home') index = 0;
+            else if (event.key === 'End') index = tabs.length - 1;
+            else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length;
+            event.preventDefault();
+            const id = tabs[index].id.replace('workspace-tab-', '');
+            switchWorkspaceTab(id, true);
+        });
+        function updateWorkspaceTranslations() {
+            workspaceTabs.querySelectorAll("[data-i18n]").forEach((element) => {
+                const key = element.getAttribute("data-i18n");
+                element.textContent = t(key, element.textContent);
+            });
+            const heading = historyPanel.querySelector("[data-i18n=historyHeading]");
+            const clearButton = historyPanel.querySelector("[data-i18n=historyClear]");
+            if (heading) heading.textContent = t("historyHeading", "Processing history");
+            if (clearButton) clearButton.textContent = t("historyClear", "Clear history");
+            renderHistory();
+        }
+        window.addEventListener("tdev-language-change", updateWorkspaceTranslations);
+        renderHistory();
+    }
+
     // Avoid constructing a huge JSON request when the compiler's source limit is exceeded.
     // Character length is a safe early lower bound; TextEncoder is used only for buffers <= 5 MiB.
     const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
@@ -164,7 +426,7 @@
             if (!tooLarge) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.9.5. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
+            setStatus("Source vượt giới hạn xử lý 5 MiB của Tdev VM 1.9.6. File lớn vẫn có thể nạp để xem/sửa, nhưng hiện chưa thể obfuscate trên cấu hình Worker này.", "error");
         }, true);
     }
 
@@ -618,31 +880,91 @@ print("Counter result: " .. recentTotal)`;
         }, true);
     }
 
-    // Cursor glow on the home hero, updated at most once per animation frame.
+    // Smooth, low-particle pointer streaks in the home hero (no third-party library).
     const hero = document.querySelector("#view-home .hero");
     let canHover = false;
-    try { canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches; } catch (_) {}
-    if (hero && canHover) {
-        let frame = 0;
-        let x = 50;
-        let y = 45;
-        hero.addEventListener("pointerenter", () => hero.classList.add("has-cursor-glow"), { passive: true });
+    let reducedMotion = false;
+    try {
+        canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+        reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (_) {}
+    if (hero && canHover && !reducedMotion) {
+        const canvas = document.createElement("canvas");
+        canvas.className = "hero-cursor-trail";
+        canvas.setAttribute("aria-hidden", "true");
+        hero.insertBefore(canvas, hero.firstChild.nextSibling);
+        const ctx = canvas.getContext("2d", { alpha: true });
+        let width = 0, height = 0, dpr = 1, raf = 0, active = false;
+        let points = [];
+        function resizeTrail() {
+            const rect = hero.getBoundingClientRect();
+            dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            width = rect.width; height = rect.height;
+            canvas.width = Math.max(1, Math.round(width * dpr));
+            canvas.height = Math.max(1, Math.round(height * dpr));
+            canvas.style.width = `${width}px`;
+            canvas.style.height = `${height}px`;
+            if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        function drawTrail(now) {
+            if (!ctx) return;
+            ctx.clearRect(0, 0, width, height);
+            points = points.filter((point) => now - point.time < 520);
+            if (points.length > 1) {
+                for (let strand = -2; strand <= 2; strand++) {
+                    ctx.beginPath();
+                    points.forEach((point, i) => {
+                        const age = Math.max(0, (now - point.time) / 520);
+                        const offset = strand * (0.9 + age * 1.2);
+                        const px = point.x + offset;
+                        const py = point.y - offset * 0.34;
+                        if (i === 0) ctx.moveTo(px, py);
+                        else ctx.lineTo(px, py);
+                    });
+                    const newest = points[points.length - 1];
+                    const alpha = Math.max(0.04, 0.30 - Math.abs(strand) * 0.045);
+                    ctx.strokeStyle = `rgba(${strand < 0 ? '34,211,238' : '96,165,250'},${alpha})`;
+                    ctx.lineWidth = strand === 0 ? 1.6 : 0.75;
+                    ctx.lineCap = "round";
+                    ctx.lineJoin = "round";
+                    ctx.shadowColor = "rgba(56,189,248,.52)";
+                    ctx.shadowBlur = strand === 0 ? 12 : 6;
+                    ctx.stroke();
+                    const tailAge = Math.max(0, (now - newest.time) / 520);
+                    if (strand === 0 && tailAge < 1) {
+                        ctx.beginPath();
+                        ctx.arc(newest.x, newest.y, 1.8 * (1 - tailAge), 0, Math.PI * 2);
+                        ctx.fillStyle = `rgba(186,230,253,${1 - tailAge})`;
+                        ctx.fill();
+                    }
+                }
+                ctx.shadowBlur = 0;
+            }
+            if (active || points.length) raf = requestAnimationFrame(drawTrail);
+            else raf = 0;
+        }
+        resizeTrail();
+        window.addEventListener("resize", resizeTrail, { passive: true });
+        hero.addEventListener("pointerenter", () => { active = true; hero.classList.add("has-cursor-glow"); }, { passive: true });
         hero.addEventListener("pointermove", (event) => {
             const rect = hero.getBoundingClientRect();
             if (!rect.width || !rect.height) return;
-            x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
-            y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
-            if (frame) return;
-            frame = requestAnimationFrame(() => {
-                hero.style.setProperty("--cursor-x", `${x}%`);
-                hero.style.setProperty("--cursor-y", `${y}%`);
-                frame = 0;
-            });
+            const x = event.clientX - rect.left, y = event.clientY - rect.top;
+            hero.style.setProperty("--cursor-x", `${(x / rect.width) * 100}%`);
+            hero.style.setProperty("--cursor-y", `${(y / rect.height) * 100}%`);
+            const last = points[points.length - 1];
+            if (!last || Math.hypot(last.x - x, last.y - y) > 2.4) points.push({ x, y, time: performance.now() });
+            if (points.length > 28) points.shift();
+            if (!raf) raf = requestAnimationFrame(drawTrail);
         }, { passive: true });
-        hero.addEventListener("pointerleave", () => hero.classList.remove("has-cursor-glow"), { passive: true });
+        hero.addEventListener("pointerleave", () => {
+            active = false;
+            hero.classList.remove("has-cursor-glow");
+            if (!raf && points.length) raf = requestAnimationFrame(drawTrail);
+        }, { passive: true });
     }
 
-    // Loading overlays are driven by the real obfuscation API request.
+    // Loading overlay + local history around the actual API request.
     const appOutputStage = $("app-output-stage");
     const demoOutputStage = $("demo-output-stage");
     let demoRequestActive = false;
@@ -654,14 +976,37 @@ print("Counter result: " .. recentTotal)`;
             const isDemoRequest = demoRequestActive;
             const stage = isDemoRequest ? demoOutputStage : appOutputStage;
             const startedAt = performance.now();
+            let requestSource = "";
+            try {
+                const bodyText = config && typeof config.body === "string" ? config.body : "";
+                requestSource = bodyText ? (JSON.parse(bodyText).source || "") : "";
+            } catch (_) {}
+            const sourceBytes = requestSource ? new TextEncoder().encode(requestSource).byteLength : 0;
             if (stage) stage.classList.add("is-loading");
             let result;
             try { result = nativeFetch(resource, config); }
             catch (error) {
                 if (stage) stage.classList.remove("is-loading");
+                if (!isDemoRequest) saveHistoryRecord({ timestamp: Date.now(), ok: false, sourceBytes, outputBytes: 0, durationMs: performance.now() - startedAt, error: String(error && error.message || error).slice(0, 220) });
                 throw error;
             }
-            return Promise.resolve(result).finally(() => {
+            return Promise.resolve(result).then(async (response) => {
+                if (!isDemoRequest) {
+                    let data = {};
+                    try { data = await response.clone().json(); } catch (_) {}
+                    const ok = !!(response.ok && data && typeof data.obfuscated === "string" && data.obfuscated.length);
+                    const outputBytes = ok ? new TextEncoder().encode(data.obfuscated).byteLength : 0;
+                    const errorText = ok ? "" : String(data && data.error || `HTTP ${response.status}`).slice(0, 220);
+                    const serverDate = Date.parse(response.headers.get("Date") || "");
+                    const eventTime = Number.isFinite(serverDate) ? serverDate : Date.now();
+                    saveHistoryRecord({ timestamp: eventTime, ok, sourceBytes, outputBytes, durationMs: performance.now() - startedAt, error: errorText });
+                    if (ok) switchWorkspaceTab("output");
+                }
+                return response;
+            }).catch((error) => {
+                if (!isDemoRequest) saveHistoryRecord({ timestamp: Date.now(), ok: false, sourceBytes, outputBytes: 0, durationMs: performance.now() - startedAt, error: String(error && error.message || error).slice(0, 220) });
+                throw error;
+            }).finally(() => {
                 const elapsed = performance.now() - startedAt;
                 const minimum = isDemoRequest ? 2000 : 0;
                 window.setTimeout(() => { if (stage) stage.classList.remove("is-loading"); }, Math.max(0, minimum - elapsed));
@@ -675,6 +1020,25 @@ print("Counter result: " .. recentTotal)`;
     const demoOutput = $("demo-output");
     const demoRun = $("demo-run");
     const demoState = $("demo-state");
+    const demoSourceHighlight = $("demo-source-highlight");
+    if (demoSource && demoSourceHighlight) {
+        const htmlEscape = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]);
+        const demoKeywords = new Set(["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]);
+        function makeDemoHighlight(source) {
+            let out = "", i = 0;
+            while (i < source.length) {
+                const start = i, ch = source[i];
+                if (ch === "-" && source[i + 1] === "-") { while (i < source.length && source[i] !== "\n") i++; out += `<span class="lua-comment">${htmlEscape(source.slice(start, i))}</span>`; continue; }
+                if (ch === "\"" || ch === "'") { const q = ch; i++; while (i < source.length) { if (source[i] === "\\") { i += 2; continue; } if (source[i++] === q) break; } out += `<span class="lua-string">${htmlEscape(source.slice(start, i))}</span>`; continue; }
+                if (/[A-Za-z_]/.test(ch)) { i++; while (i < source.length && /[A-Za-z0-9_]/.test(source[i])) i++; const word = source.slice(start, i); let j = i; while (/\s/.test(source[j] || "")) j++; const cls = demoKeywords.has(word) ? "lua-keyword" : source[j] === "(" ? "lua-function" : "lua-variable"; out += `<span class="${cls}">${htmlEscape(word)}</span>`; continue; }
+                if (/[0-9]/.test(ch)) { i++; while (i < source.length && /[0-9.]/.test(source[i])) i++; out += `<span class="lua-number">${htmlEscape(source.slice(start, i))}</span>`; continue; }
+                i++; out += htmlEscape(ch);
+            }
+            return out || " ";
+        }
+        demoSourceHighlight.innerHTML = makeDemoHighlight(demoSource.value);
+        demoSource.addEventListener("scroll", () => { demoSourceHighlight.scrollTop = demoSource.scrollTop; demoSourceHighlight.scrollLeft = demoSource.scrollLeft; }, { passive: true });
+    }
     if (demoSection && demoSource && demoOutput && demoRun) {
         demoSource.tabIndex = 0;
         demoOutput.tabIndex = 0;
