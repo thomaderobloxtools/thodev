@@ -20,7 +20,7 @@ export async function onRequestPost(context) {
 
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > MAX_REQUEST_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.6 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.7 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
     }
 
     let bodyText;
@@ -28,7 +28,7 @@ export async function onRequestPost(context) {
       bodyText = await readRequestTextLimited(request, MAX_REQUEST_BYTES);
     } catch (error) {
       if (error && error.name === 'PayloadTooLargeError') {
-        return jsonResponse({ error: 'Compiler Tdev VM v1.9.6 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+        return jsonResponse({ error: 'Compiler Tdev VM v1.9.7 xử lý tối đa 5 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
       }
       return jsonResponse({ error: 'Không thể đọc nội dung request.' }, 400);
     }
@@ -46,7 +46,7 @@ export async function onRequestPost(context) {
 
     const sourceBytes = new TextEncoder().encode(source).byteLength;
     if (sourceBytes > MAX_SOURCE_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.6 hiện xử lý tối đa 5 MiB source mỗi lần.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.7 hiện xử lý tối đa 5 MiB source mỗi lần.' }, 413);
     }
 
     const obfuscated = obfuscateLua(source);
@@ -98,16 +98,12 @@ async function readRequestTextLimited(request, limit) {
 }
 
 function jsonResponse(data, status = 200) {
-  const payload = data && typeof data === 'object'
-    ? { ...data, notice: 'STOP USING DEVTOOLS FOR SKID' }
-    : { data, notice: 'STOP USING DEVTOOLS FOR SKID' };
-  return new Response(JSON.stringify(payload), {
+  return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store, max-age=0',
       'X-Content-Type-Options': 'nosniff',
-      'X-Tdev-Notice': 'STOP USING DEVTOOLS FOR SKID',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',
       'Cross-Origin-Resource-Policy': 'same-origin',
