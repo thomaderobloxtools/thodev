@@ -1572,13 +1572,25 @@ function encodePayloadAlphabet(bytes, keys) {
   const a = keys.alphabet;
   const sbox = keys.payloadSBox;
   let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    const pos = i + 1;
-    const m1 = (keys.payloadFirstKey + pos * 31) % 256;
-    const m2 = xorByte(keys.payloadSecondKey, (i * 17) % 256);
-    const mixed = xorByte(xorByte(bytes[i], m1), m2);
-    const enc = sbox[mixed];
-    out += a[Math.floor(enc / 94)] + a[enc % 94];
+  for (let base = 0; base < bytes.length; base += 8192) {
+    const count = Math.min(8192, bytes.length - base);
+    const randomWords = new Uint32Array(count);
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+      globalThis.crypto.getRandomValues(randomWords);
+    } else {
+      for (let j = 0; j < count; j++) randomWords[j] = Math.floor(Math.random() * 0x100000000);
+    }
+    for (let j = 0; j < count; j++) {
+      const i = base + j;
+      const pos = i + 1;
+      const m1 = (keys.payloadFirstKey + pos * 31) % 256;
+      const m2 = xorByte(keys.payloadSecondKey, (i * 17) % 256);
+      const mixed = xorByte(xorByte(bytes[i], m1), m2);
+      const enc = sbox[mixed];
+      const maxPad = Math.floor((94 * 94 - 1 - enc) / 256);
+      const packed = enc + (randomWords[j] % (maxPad + 1)) * 256;
+      out += a[Math.floor(packed / 94)] + a[packed % 94];
+    }
   }
   return out;
 }
@@ -1624,7 +1636,7 @@ function encodeNumberExpression(n) {
   if (value > 0xffffffff) return String(n);
   const bytes = [Math.floor(value / 16777216) % 256, Math.floor(value / 65536) % 256, Math.floor(value / 256) % 256, value % 256];
   const literal = luaByteStringLiteral(bytes);
-  const expression = '((string.byte(' + literal + ',1)*16777216)+(string.byte(' + literal + ',2)*65536)+(string.byte(' + literal + ',3)*256)+string.byte(' + literal + ',4))';
+  const expression = '((__byte(' + literal + ',1)*16777216)+(__byte(' + literal + ',2)*65536)+(__byte(' + literal + ',3)*256)+__byte(' + literal + ',4))';
   return negative ? '(-' + expression + ')' : expression;
 }
 
@@ -1815,7 +1827,7 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'local __lookup={};for __i=1,#__alphabet do __lookup[string.sub(__alphabet,__i,__i)]=__i-1 end',
     'local __payload=' + luaQuotedStringLiteral(encodedPayload),
     'local __dec={};local __pi=0',
-    'for __i=1,#__payload,2 do local __h=__lookup[string.sub(__payload,__i,__i)];local __l=__lookup[string.sub(__payload,__i+1,__i+1)];if __h==nil or __l==nil then error(string.char(80,97,121,108,111,97,100,32,105,110,116,101,103,114,105,116,121,32,102,97,105,108,101,100),0) end;local __v=string.byte(__SBOX_INV,__h*94+__l+1);if __v==nil then error(string.char(73,110,118,97,108,105,100,32,115,98,111,120),0) end;__pi=__pi+1;local __mA=(__PAYLOAD_A+__pi*31)%256;local __mB=__bxor(__PAYLOAD_B,((__pi-1)*17)%256);__v=__bxor(__bxor(__v,__mB),__mA);__dec[__pi]=string.char(__v) end',
+    'for __i=1,#__payload,2 do local __h=__lookup[string.sub(__payload,__i,__i)];local __l=__lookup[string.sub(__payload,__i+1,__i+1)];if __h==nil or __l==nil then error(string.char(80,97,121,108,111,97,100,32,105,110,116,101,103,114,105,116,121,32,102,97,105,108,101,100),0) end;local __v=__byte(__SBOX_INV,((__h*94+__l)%256)+1);if __v==nil then error(string.char(73,110,118,97,108,105,100,32,115,98,111,120),0) end;__pi=__pi+1;local __mA=(__PAYLOAD_A+__pi*31)%256;local __mB=__bxor(__PAYLOAD_B,((__pi-1)*17)%256);__v=__bxor(__bxor(__v,__mB),__mA);__dec[__pi]=string.char(__v) end',
     'local __raw=table.concat(__dec);local __cur=1',
     'local function __rv()local __v=0;local __s=1;while true do local __b=string.byte(__raw,__cur);if not __b then error(string.char(84,114,117,110,99,97,116,101,100,32,112,97,121,108,111,97,100),0) end;__cur=__cur+1;__v=__v+(__b%128)*__s;if __b<128 then return __v end;__s=__s*128;if __s>9007199254740992 then error(string.char(73,110,118,97,108,105,100,32,105,110,116),0) end end end',
     'local function __rb()local __n=__rv();if __n>#__raw-__cur+1 then error(string.char(73,110,118,97,108,105,100,32,115,116,114),0) end;local __v=string.sub(__raw,__cur,__cur+__n-1);__cur=__cur+__n;return __v end',
@@ -1848,7 +1860,8 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
   ].join(' ');
 
   const runtimeSrc = [
-    '-- Obfuscator by tdev v1.9 [thodev.site]',
+    '-- Obfuscator by tdev v1.9.5 [thodev.site]',
+    'local __STR=string;local __ALPHA="abcdefghijklmnopqrstuvwxyz";local __K=function(t)local z={};for i=1,#t do z[i]=__STR.sub(__ALPHA,t[i],t[i]) end;return table.concat(z) end;local __byte=__STR[__K({2,25,20,5})];local __char=__STR[__K({3,8,1,18})];local __G=(getfenv and getfenv(1)) or _G or {};local __fail=__G[__K({5,18,18,15,18})]',
     'local __math=math;local __floor=(__math and __math["fl".."oor"]) or function(v)v=tonumber(v) or 0;return v-(v%1) end',
     'local __bitlib=bit32 or bit;local __u32=function(v)return __floor(tonumber(v) or 0)%4294967296 end',
     'local __fallbackBit=function(mode,a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;local z;if mode==1 then z=x~=y elseif mode==2 then z=x==1 and y==1 else z=x==1 or y==1 end;if z then r=r+p end;a=__floor(a/2);b=__floor(b/2);p=p*2 end;return r end',
@@ -1887,9 +1900,14 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     guardRuntime,
     '__selfGuard(__PROGRAM)',
     'return __VM(__PROGRAM,{}, {}, ...)'
-  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.9 [thodev.site] ', '-- Obfuscator by tdev v1.9 [thodev.site]\n');
+  ].join('\n').replace(/\r?\n/g, ' ').replace('-- Obfuscator by tdev v1.9.5 [thodev.site] ', '-- Obfuscator by tdev v1.9.5 [thodev.site]\n');
 
-  return hideMessages(renameSymbols(runtimeSrc));
+  const hiddenRuntime = runtimeSrc
+    .replace(/\bstring\.byte\b/g, '__byte')
+    .replace(/\bstring\.char\b/g, '__char')
+    .replace(/\berror\s*\(/g, '__fail(');
+  const renamedRuntime = hideMessages(renameSymbols(hiddenRuntime));
+  return 'return (function(...) ' + renamedRuntime + ' end)(...)';
 }
 
 function hideMessages(src) {
