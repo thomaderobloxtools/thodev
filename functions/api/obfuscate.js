@@ -98,7 +98,10 @@ async function readRequestTextLimited(request, limit) {
 }
 
 function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
+  const payload = data && typeof data === 'object'
+    ? { ...data, notice: 'STOP USING DEVTOOLS FOR SKID' }
+    : { data, notice: 'STOP USING DEVTOOLS FOR SKID' };
+  return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
