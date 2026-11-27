@@ -1,5 +1,5 @@
 const COOKIE_NAME = 'tdev_captcha_session';
-const SESSION_TTL_SECONDS = 5 * 60;
+const SESSION_TTL_SECONDS = 60 * 60;
 const encoder = new TextEncoder();
 function base64Url(bytes) { let binary = ''; for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte); return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''); }
 async function sign(payload, secret) { const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); return base64Url(await crypto.subtle.sign('HMAC', key, encoder.encode(payload))); }
