@@ -1,17 +1,21 @@
 // functions/api/obfuscate.js
 import { obfuscateLua } from '../_lib/obfuscator.js';
+import { hasValidCaptchaSession } from '../_lib/captcha.js';
 
 const MAX_SOURCE_BYTES = 6 * 1024 * 1024;
 const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 7 + 8192;
 
 export async function onRequestPost(context) {
-  const { request } = context;
+  const { request, env } = context;
   try {
     const requestUrl = new URL(request.url);
     const origin = request.headers.get('origin');
     const fetchSite = request.headers.get('sec-fetch-site');
     if ((origin && origin !== requestUrl.origin) || fetchSite === 'cross-site') {
       return jsonResponse({ error: 'Request origin rejected.' }, 403);
+    }
+    if (!(await hasValidCaptchaSession(request, env))) {
+      return jsonResponse({ error: 'Bạn chưa hoàn thành captcha, vui lòng xác minh lại.' }, 403);
     }
     const contentType = request.headers.get('content-type') || '';
     if (!contentType.toLowerCase().includes('application/json')) {
@@ -20,7 +24,7 @@ export async function onRequestPost(context) {
 
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > MAX_REQUEST_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.7 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
     }
 
     let bodyText;
@@ -28,7 +32,7 @@ export async function onRequestPost(context) {
       bodyText = await readRequestTextLimited(request, MAX_REQUEST_BYTES);
     } catch (error) {
       if (error && error.name === 'PayloadTooLargeError') {
-        return jsonResponse({ error: 'Compiler Tdev VM v1.9.7 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+        return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
       }
       return jsonResponse({ error: 'Không thể đọc nội dung request.' }, 400);
     }
@@ -46,7 +50,7 @@ export async function onRequestPost(context) {
 
     const sourceBytes = new TextEncoder().encode(source).byteLength;
     if (sourceBytes > MAX_SOURCE_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.7 hiện xử lý tối đa 6 MiB source mỗi lần.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 hiện xử lý tối đa 6 MiB source mỗi lần.' }, 413);
     }
 
     const obfuscated = obfuscateLua(source);
