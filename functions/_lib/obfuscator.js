@@ -1279,15 +1279,12 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'Assignment') {
       const ts = s.targets.map(t => this.compileLValue(t));
-      const vs = this.compileExpressionList(s.values, ts.length);
+      const staged = this.allocBlock(ts.length);
+      const filledThrough = this.compileExpressionListInto(s.values || [], ts.length, Array.from({ length: ts.length }, (_, i) => staged + i));
       for (let i = 0; i < ts.length; i++) {
-        if (i < vs.length) this.assignLValue(ts[i], vs[i]);
-        else {
-          const nr = this.alloc();
-          this.emit('LOADNIL', nr);
-          this.assignLValue(ts[i], nr);
-        }
+        if (i > filledThrough) this.emit('LOADNIL', staged + i);
       }
+      for (let i = 0; i < ts.length; i++) this.assignLValue(ts[i], staged + i);
       return;
     }
     if (s.type === 'CompoundAssignment') {
@@ -1811,7 +1808,7 @@ function injectJunkCode(p) {
 
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
-  const maxJunk = Math.min(Math.floor(n * 0.18) + 6, 4000);
+  const maxJunk = Math.min(Math.floor(n * 0.22) + 8, 5000);
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
@@ -1842,7 +1839,7 @@ function injectJunkPrototype(p) {
   const junkBefore = new Array(n + 1).fill(0);
   let inserted = 0;
   for (let i = 0; i < n; i++) {
-    if (inserted < maxJunk && randomInteger(0, 99) < 11) {
+    if (inserted < maxJunk && randomInteger(0, 99) < 13) {
       const j = makeJunk();
       // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
       // tránh nil arithmetic khi register chưa từng được ghi
@@ -1935,8 +1932,10 @@ function serializePrototype(p, opcodeMap, keys) {
         for (const byte of all) if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
         const len = all.length;
         let chunkCount = 1;
-        if (len >= 3) chunkCount = randomInteger(1, 3);
-        else if (len === 2) chunkCount = randomInteger(1, 2);
+        if (len >= 24) chunkCount = randomInteger(3, Math.min(7, len));
+        else if (len >= 8) chunkCount = randomInteger(2, Math.min(5, len));
+        else if (len >= 4) chunkCount = randomInteger(2, Math.min(3, len));
+        else if (len === 2 || len === 3) chunkCount = randomInteger(1, 2);
         const bounds = [];
         if (chunkCount === 1) bounds.push(len);
         else {
@@ -2191,17 +2190,32 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     `[${opcodeMap[name]}]={${fields.map(f => fieldIndex[f]).join(',')}}`
   ).join(',') + '}';
 
+  let runtimeAlphabetMultiplier;
+  do { runtimeAlphabetMultiplier = randomInteger(1, 25); }
+  while (runtimeAlphabetMultiplier % 2 === 0 || runtimeAlphabetMultiplier === 13);
+  const runtimeAlphabetOffset = randomInteger(0, 25);
+  const runtimeAlphabetChars = Array.from({ length: 26 }, (_, i) =>
+    String.fromCharCode(97 + ((i * runtimeAlphabetMultiplier + runtimeAlphabetOffset) % 26))
+  );
+  const runtimeAlphabet = runtimeAlphabetChars.join('');
+  const runtimeAlphabetIndex = new Map(runtimeAlphabetChars.map((ch, i) => [ch, i + 1]));
+  const runtimeName = value => '__K({' + Array.from(value, ch => {
+    const index = runtimeAlphabetIndex.get(ch);
+    if (!index) throw new Error('Runtime key alphabet mismatch.');
+    return index;
+  }).join(',') + '})';
+
   const seedExpr = `(${keys.bytecodeKey}*257+${keys.operandKey}*17+${keys.payloadFirstKey}*31+${keys.payloadSecondKey})`;
 
   const layer0 = [
     'local __STR=string',
-    'local __ALPHA="abcdefghijklmnopqrstuvwxyz"',
+    `local __AA={};for __i=0,25 do __AA[__i+1]=__STR["c".."h".."a".."r"]((__i*${runtimeAlphabetMultiplier}+${runtimeAlphabetOffset})%26+97) end;local __ALPHA=table.concat(__AA)`,
     'local __K=function(t)local z={}for i=1,#t do z[i]=__STR.sub(__ALPHA,t[i],t[i])end return table.concat(z) end',
-    'local __byte=__STR[__K({2,25,20,5})]',
-    'local __char=__STR[__K({3,8,1,18})]',
+    `local __byte=__STR[${runtimeName('byte')}]`,
+    `local __char=__STR[${runtimeName('char')}]`,
     'local __sub=__STR.sub',
     'local __G=(getfenv and getfenv(1)) or _G or {}',
-    'local __fail=__G[__K({5,18,18,15,18})]',
+    `local __fail=__G[${runtimeName('error')}]`,
     `local __cA=${luaQuotedStringLiteral(canaries[0])}`,
     `local __cB=${luaQuotedStringLiteral(canaries[1])}`,
     `local __cC=${luaQuotedStringLiteral(canaries[2])}`,
@@ -2235,6 +2249,7 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'local __KC={}for __i=1,9 do __KC[__i]=__byte(__KM,__i) end',
     `local __capm=function(idx)local w0,w1,w2,w3=__half(__sA*1.0,__sB*1.0,(__sC+idx*1.0)%4294967296.0,__sD*1.0,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,(w2+idx*1.0)%4294967296.0,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);return __floor(w0+__floor(w1)*3.0+__floor(w2)*5.0+__floor(w3)*7.0)%256 end`,
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `local __K${i}=__x32(__KC[${i}],__capm(${i}))`),
+    `local __q1=(__K1*257.0+__K2*17.0+__K3*31.0+__K4)%65521.0;local __q2=((__K1*257.0)%65521.0+(__K2*17.0)%65521.0+(__K3*31.0)%65521.0+__K4)%65521.0;if __q1~=__q2 then ${luaErrBytes('Key predicate failed')} end`,
     // debug removed,
     `local __W0=(__K5+__K6*7919.0+13.0)%4294967296.0`,
     `local __W1=(__K4*104729.0+__K5*227.0+5.0)%4294967296.0`,
@@ -2321,8 +2336,8 @@ function generateLuaRuntime(prototype, opcodeMap, keys) {
     'for i=1,#p[12] do __selfGuard(p[12][i],d,p[2],#p[5]) end',
     'end',
     '__selfGuard(__PROGRAM)',
-    'local __dbg=__env[__K({4,5,2,21,7})]',
-    'if type(__dbg)=="table" then local __gh=__dbg[__K({7,5,20,8,15,15,11})];if type(__gh)=="function" then local __ok,__hook=pcall(__gh);if __ok and __hook~=nil then return nil end end end',
+    `local __dbg=__env[${runtimeName('debug')}]`,
+    `if type(__dbg)=="table" then local __gh=__dbg[${runtimeName('gethook')}];if type(__gh)=="function" then local __ok,__hook=pcall(__gh);if __ok and __hook~=nil then return nil end end end`,
     `local __route=${routeLiteral}`,
     'local function __VM(__p,__arguments,__up,...)',
     'local __r={};local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
