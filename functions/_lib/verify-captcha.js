@@ -1,4 +1,4 @@
-import { clearCaptchaSessionCookie, createCaptchaSessionCookie } from '../_lib/captcha.js';
+import { clearCaptchaSessionCookie, createCaptchaSessionCookie, hasValidCaptchaSession } from '../_lib/captcha.js';
 export async function onRequestPost(context) {
   const { request, env } = context, url = new URL(request.url);
   const origin = request.headers.get('Origin'), fetchSite = request.headers.get('sec-fetch-site');
@@ -6,6 +6,10 @@ export async function onRequestPost(context) {
   if (!(request.headers.get('content-type') || '').toLowerCase().includes('application/json')) return json({ error: 'Content-Type phải là application/json.' }, 415);
   let body; try { body = await request.json(); } catch { return json({ error: 'Dữ liệu xác minh không hợp lệ.' }, 400); }
   if (body && body.action === 'end') return json({ success: true }, 200, { 'Set-Cookie': clearCaptchaSessionCookie() });
+  if (body && body.action === 'status') {
+    const valid = await hasValidCaptchaSession(request, env);
+    return json({ success: valid, expiresIn: valid ? 3600 : 0 }, valid ? 200 : 401);
+  }
   const secret = env && env.TURNSTILE_SECRET_KEY, sessionSecret = env && env.TURNSTILE_SESSION_SECRET;
   if (typeof secret !== 'string' || !secret || typeof sessionSecret !== 'string' || sessionSecret.length < 32) return json({ error: 'CAPTCHA chưa được cấu hình đầy đủ trên máy chủ.' }, 503);
   const token = body && body.token;
@@ -17,7 +21,7 @@ export async function onRequestPost(context) {
     const result = await verifyResponse.json(), hostname = String(result && result.hostname || '').toLowerCase(), action = String(result && result.action || '');
     if (!verifyResponse.ok || result.success !== true || hostname !== url.hostname.toLowerCase() || action !== 'tdev_app') return json({ error: 'Bạn chưa hoàn thành captcha, vui lòng xác minh lại.' }, 403);
     const cookie = await createCaptchaSessionCookie(request, env);
-    return json({ success: true, expiresIn: 300 }, 200, { 'Set-Cookie': cookie });
+    return json({ success: true, expiresIn: 3600 }, 200, { 'Set-Cookie': cookie });
   } catch (_) { return json({ error: 'Không thể xác minh CAPTCHA lúc này. Vui lòng thử lại.' }, 502); }
 }
 export async function onRequestGet() { return json({ error: 'Request method not available.' }, 405); }
