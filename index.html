@@ -7,12 +7,11 @@
     <meta name="description" content="Tdev VM — Obfuscator VM cho Lua 5.1 và Luau. Biến mã nguồn thành bytecode khó đọc, khó đảo ngược, xử lý nhanh trên edge.">
     <meta name="theme-color" content="#050b18">
     <meta name="cf-turnstile-site-key" content="0x4AAAAAAGVkdLbD-oqZAcr2">
-    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- CSS homologous obfuscator.io -->
-    <link rel="stylesheet" href="/assets/css/style.css?v=20261127-tools-settings">
+    <link rel="stylesheet" href="/assets/css/style.css?v=20261127-captcha-fix">
     <!-- IMAGE -->
     <link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg?v=20261126">
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/image/favicon-32.png?v=1.8.0">
@@ -455,6 +454,17 @@ print("Counter result: " .. recentTotal)</textarea></div>
                             <button id="search-down" title="Sau (Enter)" data-i18n-attr="title:searchNext">↓</button>
                             <button id="search-close" title="Đóng (Esc)" data-i18n-attr="title:searchClose">✕</button>
                         </div>
+                        <div class="input-captcha-overlay" id="app-captcha-overlay" hidden aria-hidden="true">
+                            <section class="input-captcha-card" role="group" aria-labelledby="app-captcha-title" aria-describedby="app-captcha-description">
+                                <span class="captcha-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.8 19.5 6v5.3c0 4.5-3 7.8-7.5 9.9-4.5-2.1-7.5-5.4-7.5-9.9V6L12 2.8Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg></span>
+                                <span class="captcha-kicker">THODEV.SITE · SECURITY CHECK</span>
+                                <h2 id="app-captcha-title">Xác minh bảo mật</h2>
+                                <p id="app-captcha-description">Vui lòng hoàn thành Cloudflare Turnstile để mở khóa khung nhập mã nguồn.</p>
+                                <div class="captcha-widget-frame"><div id="app-turnstile-widget"></div></div>
+                                <p class="captcha-feedback" id="app-captcha-feedback" role="status" aria-live="polite">Đang tải xác minh Cloudflare…</p>
+                                <button class="captcha-retry" id="app-captcha-retry" type="button" hidden>Thử tải lại CAPTCHA</button>
+                            </section>
+                        </div>
                     </div>
                 </section>
                             <div class="action-row">
@@ -533,18 +543,6 @@ print("Counter result: " .. recentTotal)</textarea></div>
         <footer class="app-footer" data-i18n="appFooter">Tdev · Máy ảo trạng thái · thodev.site</footer>
     </div>
 
-        <div class="app-captcha-overlay" id="app-captcha-overlay" hidden aria-hidden="true">
-        <section class="app-captcha-card" role="dialog" aria-modal="true" aria-labelledby="app-captcha-title" aria-describedby="app-captcha-description">
-            <span class="captcha-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.8 19.5 6v5.3c0 4.5-3 7.8-7.5 9.9-4.5-2.1-7.5-5.4-7.5-9.9V6L12 2.8Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg></span>
-            <span class="captcha-kicker">THODEV.SITE · SECURITY CHECK</span>
-            <h2 id="app-captcha-title">Xác minh bảo mật</h2>
-            <p id="app-captcha-description">Vui lòng hoàn thành xác minh Cloudflare để tiếp tục vào Tdev VM. Mỗi lần quay lại ứng dụng sẽ cần xác minh lại.</p>
-            <div class="captcha-widget-frame"><div id="app-turnstile-widget"></div></div>
-            <p class="captcha-feedback" id="app-captcha-feedback" role="status" aria-live="polite">Đang tải xác minh Cloudflare…</p>
-            <button class="captcha-retry" id="app-captcha-retry" type="button" hidden>Thử tải lại CAPTCHA</button>
-            <a class="captcha-back" href="#home">Quay lại trang chủ</a>
-        </section>
-    </div>
     <div class="toast" id="toast" role="status" aria-live="polite" data-i18n-auto></div>
     <div class="confirm-overlay" id="clear-modal" hidden aria-hidden="true">
         <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-modal-title" aria-describedby="clear-modal-description">
@@ -570,7 +568,6 @@ print("Counter result: " .. recentTotal)</textarea></div>
 
     <script src="/assets/js/i18n.js?v=20261127-tools-settings"></script>
     <script src="/assets/js/base.js"></script>
-    <script src="/assets/js/enhancements.js?v=20261127-tools-settings"></script>
-    <script src="/assets/js/workspace-features.js?v=20261127-tools-settings"></script>
+    <script src="/assets/js/enhancements.js?v=20261127-captcha-fix"></script>
 </body>
 </html>
