@@ -53,7 +53,7 @@ export async function onRequestPost(context) {
       return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 hiện xử lý tối đa 6 MiB source mỗi lần.' }, 413);
     }
 
-    const obfuscated = obfuscateLua(source);
+    const obfuscated = obfuscateLua(source, { runtimeProtection: true });
     if (typeof obfuscated !== 'string' || !obfuscated.length) {
       return jsonResponse({ error: 'Không tạo được output.' }, 500);
     }
