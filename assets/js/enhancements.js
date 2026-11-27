@@ -162,14 +162,14 @@
     function renderTurnstile(run) {
         if (!overlay || overlay.hidden || run !== captchaRun || appUnlocked) return;
         if (!siteKey || siteKey === "PASTE_TURNSTILE_SITE_KEY_HERE") {
-            setFeedback("Chưa cấu hình Turnstile Site Key trong index.html.", "error");
+            setFeedback("CONFIGS SITE KEY NOT FOUND", "error");
             if (retryButton) retryButton.hidden = false;
             return;
         }
         if (!window.turnstile || !widgetContainer) {
             renderAttempt += 1;
             if (renderAttempt <= 40) {
-                setFeedback("Đang kết nối Cloudflare Turnstile…");
+                setFeedback("Đang kết nối…");
                 renderTimer = window.setTimeout(() => renderTurnstile(run), 300);
             } else {
                 setFeedback("Không tải được CAPTCHA. Kiểm tra mạng hoặc tiện ích chặn script rồi thử lại.", "error");
