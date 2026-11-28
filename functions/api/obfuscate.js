@@ -24,7 +24,7 @@ export async function onRequestPost(context) {
 
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > MAX_REQUEST_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.9 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
     }
 
     let bodyText;
@@ -32,7 +32,7 @@ export async function onRequestPost(context) {
       bodyText = await readRequestTextLimited(request, MAX_REQUEST_BYTES);
     } catch (error) {
       if (error && error.name === 'PayloadTooLargeError') {
-        return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
+        return jsonResponse({ error: 'Compiler Tdev VM v1.9.9 xử lý tối đa 6 MiB source mỗi lần. Bạn vẫn có thể nạp file lớn hơn vào editor, nhưng chưa thể obfuscate file lớn hơn giới hạn này.' }, 413);
       }
       return jsonResponse({ error: 'Không thể đọc nội dung request.' }, 400);
     }
@@ -48,13 +48,13 @@ export async function onRequestPost(context) {
       return jsonResponse({ error: 'Source không hợp lệ hoặc đang trống.' }, 400);
     }
     const requestedLanguage = body && body.language !== undefined ? String(body.language).trim().toLowerCase() : 'auto';
-    if (!['auto', 'lua', 'lua51', 'lua5.1', '5.1', 'luau', 'roblox'].includes(requestedLanguage)) {
-      return jsonResponse({ error: 'language chỉ nhận auto, lua51 hoặc luau.' }, 400);
+    if (!['auto', 'lua', 'lua51', 'lua5.1', '5.1', 'lua5x', 'lua5.x', '5.x', 'lua5', 'luau', 'roblox'].includes(requestedLanguage)) {
+      return jsonResponse({ error: 'language chỉ nhận auto, lua5.x hoặc luau.' }, 400);
     }
 
     const sourceBytes = new TextEncoder().encode(source).byteLength;
     if (sourceBytes > MAX_SOURCE_BYTES) {
-      return jsonResponse({ error: 'Compiler Tdev VM v1.9.8 hiện xử lý tối đa 6 MiB source mỗi lần.' }, 413);
+      return jsonResponse({ error: 'Compiler Tdev VM v1.9.9 hiện xử lý tối đa 6 MiB source mỗi lần.' }, 413);
     }
 
     const obfuscated = obfuscateLua(source, { runtimeProtection: true, language: requestedLanguage });
