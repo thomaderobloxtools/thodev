@@ -1,11 +1,12 @@
 {
   "name": "tdev-obfuscator-v2",
-  "version": "1.9.8",
+  "version": "1.9.9",
   "description": "Tdev Obfuscator V2 - VM-based Lua/Luau protection",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "npx --yes wrangler pages dev .",
+    "start": "npx --yes wrangler pages dev .",
+    "deploy": "npx --yes wrangler pages deploy ."
   },
   "dependencies": {
     "express": "^4.21.0",
