@@ -984,7 +984,8 @@ class LuaBytecodeCompiler {
   emit(name, a = 0, b = 0, c = 0, d = 0) { this.code.push({ name, a, b, c, d }); return this.code.length; }
   patch(idx, field, val) { this.code[idx - 1][field] = val; }
   addConstant(type, value) {
-    const key = type + ':' + (type === 'String' ? value : String(value));
+    const keyValue = type === 'Number' && Object.is(value, -0) ? '-0' : (type === 'String' ? value : String(value));
+    const key = type + ':' + keyValue;
     if (this.constantMap.has(key)) return this.constantMap.get(key);
     const i = this.constants.length + 1;
     this.constants.push({ type, value });
@@ -1744,27 +1745,40 @@ function createPayloadSBox() {
   return box;
 }
 
-function luaByteStringLiteral(value) {
-  const bytes = typeof value === 'string' ? Array.from(new TextEncoder().encode(value)) : Array.from(value || []);
-  let out = '"';
-  for (const b of bytes) {
-    if (b === 34) out += '\\"';
-    else if (b === 92) out += '\\\\';
-    else if (b === 10) out += '\\n';
-    else if (b === 13) out += '\\r';
-    else if (b === 9) out += '\\t';
-    else if (b >= 32 && b <= 126) out += String.fromCharCode(b);
-    else out += '\\' + String(b).padStart(3, '0');
-  }
-  return out + '"';
-}
 function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
+function encodeRuntimeByteStream(bytes) {
+  const key = randomInteger(17, 239);
+  const nonce = randomInteger(19, 241);
+  let state = (key * 257 + nonce * 811) % 65521;
+  let previous = (key + nonce) % 256;
+  const hex = Array.from(bytes || [], (byte, index) => {
+    const pos = index + 1;
+    const p = pos % 251;
+    state = (state * 109 + nonce * 37 + pos * 97 + previous * 53 + p * p) % 65521;
+    const cipher = (byte + (state % 256) + previous) % 256;
+    previous = cipher;
+    return cipher.toString(16).padStart(2, '0');
+  }).join('');
+  return { key, nonce, hex };
+}
+
+function encodeBootstrapLiteral(value) {
+  const bytes = typeof value === 'string'
+    ? Array.from(new TextEncoder().encode(value))
+    : Array.from(value || []);
+  const encoded = encodeRuntimeByteStream(bytes);
+  return `__BDEC(${luaQuotedStringLiteral(encoded.hex)},${encoded.key},${encoded.nonce})`;
+}
+
+function luaByteStringLiteral(value) {
+  return encodeBootstrapLiteral(value);
+}
+
 function luaEncodedIdentifierLiteral(value) {
-  const bytes = new TextEncoder().encode(String(value));
-  return '"' + Array.from(bytes, b => '\\' + String(b).padStart(3, '0')).join('') + '"';
+  return encodeBootstrapLiteral(String(value));
 }
 
 // Mã hoá payload: raw -> diffusion -> ARX stream -> sbox -> base94 packing
@@ -1835,42 +1849,15 @@ function createKeyCapsule(keys, seeds) {
 function createCanaryPuzzles() {
   const pool = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   const strings = [];
+  const values = [];
   for (let s = 0; s < 4; s++) {
     const len = randomInteger(28, 44);
     let str = '';
     for (let i = 0; i < len; i++) str += pool[randomInteger(0, pool.length - 1)];
     strings.push(str);
+    values.push(randomInteger(1, 255));
   }
-  const names = ['__cA', '__cB', '__cC', '__cD'];
-  const exprs = [];
-  const values = [];
-  for (let s = 0; s < 4; s++) {
-    const str = strings[s];
-    const termCount = randomInteger(2, 3);
-    const terms = [];
-    let sum = 0;
-    for (let t = 0; t < termCount; t++) {
-      const idx = randomInteger(1, str.length);
-      const byteVal = str.charCodeAt(idx - 1);
-      if (randomInteger(0, 1) === 0) {
-        const mul = randomInteger(1, 13) * 2 + 1;
-        terms.push(`__byte(${names[s]},${idx})*${mul}`);
-        sum += byteVal * mul;
-      } else {
-        terms.push(`__byte(${names[s]},${idx})`);
-        sum += byteVal;
-      }
-    }
-    if (randomInteger(0, 1) === 0) {
-      const c = randomInteger(1, 4000);
-      terms.push(String(c));
-      sum += c;
-    }
-    const value = (sum % 255) + 1;
-    exprs.push(`((${terms.join('+')})%255+1)`);
-    values.push(value);
-  }
-  return { strings, exprs, values };
+  return { strings, values };
 }
 
 function createRandomOpcodeMap() {
@@ -1886,28 +1873,19 @@ function createRandomOpcodeMap() {
 
 function encodeNumberExpression(n, runtimeProtection = true) {
   if (!Number.isSafeInteger(n)) return String(n);
-  const negative = n < 0;
+  const negative = n < 0 || Object.is(n, -0);
   const value = Math.abs(n);
   if (value > 0xffffffff) return String(n);
+  if (!runtimeProtection) return String(n);
   const bytes = [
-    Math.floor(value / 16777216) % 256,
-    Math.floor(value / 65536) % 256,
+    value % 256,
     Math.floor(value / 256) % 256,
-    value % 256
+    Math.floor(value / 65536) % 256,
+    Math.floor(value / 16777216) % 256
   ];
-  const weights = [16777216, 65536, 256, 1];
-  const terms = bytes.map((part, index) => `(${part}*${weights[index]})`);
-  for (let i = terms.length - 1; i > 0; i--) {
-    const j = randomInteger(0, i);
-    [terms[i], terms[j]] = [terms[j], terms[i]];
-  }
-  const expression = '(' + terms.join('+') + ')';
-  if (!runtimeProtection) return negative ? '(-' + expression + ')' : expression;
-  const multiplier = randomInteger(19, 113);
-  const offset = randomInteger(7, 241);
-  const dynamic = `(((__byte(__char(__runtimeSeed),1)*${multiplier}+${offset})%256)-((__runtimeSeed*${multiplier}+${offset})%256))`;
-  const protectedExpression = `((${expression})+${dynamic})`;
-  return negative ? '(-' + protectedExpression + ')' : protectedExpression;
+  const encoded = encodeRuntimeByteStream(bytes);
+  const expression = `__NUM(${luaQuotedStringLiteral(encoded.hex)},${encoded.key},${encoded.nonce})`;
+  return negative ? `(-${expression})` : expression;
 }
 
 // ============================================================
@@ -2073,7 +2051,7 @@ function serializePrototype(p, opcodeMap, keys) {
         }
       } else if (k.type === 'Number') {
         appendVarint(out, 2);
-        appendBytes(out, stringToUtf8Bytes(Object.is(k.value, -0) ? '-0' : String(k.value)).map((b, bi) => encodeConstantByte(b, keys, ci + 1, bi + 1)));
+        appendBytes(out, stringToUtf8Bytes(Object.is(k.value, -0) ? '-0.0' : String(k.value)).map((b, bi) => encodeConstantByte(b, keys, ci + 1, bi + 1)));
       } else if (k.type === 'Boolean') {
         appendVarint(out, 3);
         appendVarint(out, encodeConstantByte(k.value ? 1 : 0, keys, ci + 1, 1));
@@ -2153,12 +2131,6 @@ function luaErrBytes(s) {
     return xorByte(value, mask);
   });
   return '__fail(__err({' + encoded.join(',') + '},' + key + '),0)';
-}
-
-function buildRuntimePaddingBlock(runtimeProtection = true) {
-  const names = Array.from({ length: 3 }, () => '__pad' + randomInteger(10000, 99999999));
-  const values = Array.from({ length: 3 }, () => randomInteger(1000, 999999));
-  return 'do local ' + names[0] + '=' + encodeNumberExpression(values[0], runtimeProtection) + ';local ' + names[1] + '=' + encodeNumberExpression(values[1], runtimeProtection) + ';local ' + names[2] + '=' + encodeNumberExpression(values[2], runtimeProtection) + ';' + names[0] + '=('+names[0]+'*17+'+names[1]+'*31+'+names[2]+')%1000003;if '+names[0]+'=='+names[1]+' then '+names[0]+'='+names[0]+'+1 end end';
 }
 
 function splitPayloadString(value, count) {
@@ -2345,7 +2317,7 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
   const [payloadChecksumA, payloadChecksumB] = calculatePayloadChecksum(packed, keys);
   const { W0, W1, W2, W3, dseed } = keys.stream;
   const { sA, sB, sC, sD } = keys.seeds;
-  const { strings: canaries, exprs: puzzleExprs, values: puzzleValues } = keys.puzzles;
+  const { strings: canaries, values: puzzleValues } = keys.puzzles;
 
   // checksum canary (kiểm tra tính nguyên vẹn của string.byte/char)
   const canaryStr = canaries[0];
@@ -2378,26 +2350,25 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
     return index;
   }).join(',') + '})';
 
-  const seedExpr = `(${keys.bytecodeKey}*257+${keys.operandKey}*17+${keys.payloadFirstKey}*31+${keys.payloadSecondKey})`;
+  const seedExpr = `(${encodeNumberExpression(keys.bytecodeKey, runtimeProtection)}*257+${encodeNumberExpression(keys.operandKey, runtimeProtection)}*17+${encodeNumberExpression(keys.payloadFirstKey, runtimeProtection)}*31+${encodeNumberExpression(keys.payloadSecondKey, runtimeProtection)})`;
 
   const layer0 = [
-    `local __G=_G or {};local __GETFENV=__G[${luaEncodedIdentifierLiteral('getfenv')}];__G=(__GETFENV and __GETFENV(1)) or __G;local __STR=string;local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __concat=__TAB.concat;local __byte=__STR.byte;local __char=__STR.char;local __sub=__STR.sub;local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
+    `local __G=_G or {};local __STR=string;local __BYTE=__STR.byte;local __CHAR=__STR.char;local __HX=function(b)if b>=48 and b<=57 then return b-48 end;return b-87 end;local __BDEC=function(s,k,n)local o='';local st=(k*257+n*811)%65521;local pr=(k+n)%256;for i=1,#s,2 do local p=(i+1)/2;local v=__HX(__BYTE(s,i))*16+__HX(__BYTE(s,i+1));local q=p%251;st=(st*109+n*37+p*97+pr*53+q*q)%65521;local m=st%256;o=o..__CHAR((v-m-pr)%256);pr=v end;return o end;local __NUM=function(s,k,n)local r=__BDEC(s,k,n);local v,p=0,1;for i=1,#r do v=v+__BYTE(r,i)*p;p=p*256 end;return v end;local __GETFENV=__G[${luaEncodedIdentifierLiteral('getfenv')}];__G=(__GETFENV and __GETFENV(1)) or __G;local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __concat=__TAB.concat;local __byte=__BYTE;local __char=__CHAR;local __sub=__STR.sub;local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
-    `local __cA=${luaQuotedStringLiteral(canaries[0])}`,
-    `local __cB=${luaQuotedStringLiteral(canaries[1])}`,
-    `local __cC=${luaQuotedStringLiteral(canaries[2])}`,
-    `local __cD=${luaQuotedStringLiteral(canaries[3])}`,
-    `local __sA=${puzzleExprs[0]}`,
-    `local __sB=${puzzleExprs[1]}`,
-    `local __sC=${puzzleExprs[2]}`,
-    `local __sD=${puzzleExprs[3]}`,
+    `local __cA=${luaByteStringLiteral(canaries[0])}`,
+    `local __cB=${luaByteStringLiteral(canaries[1])}`,
+    `local __cC=${luaByteStringLiteral(canaries[2])}`,
+    `local __cD=${luaByteStringLiteral(canaries[3])}`,
+    `local __sA=${encodeNumberExpression(puzzleValues[0], runtimeProtection)}`,
+    `local __sB=${encodeNumberExpression(puzzleValues[1], runtimeProtection)}`,
+    `local __sC=${encodeNumberExpression(puzzleValues[2], runtimeProtection)}`,
+    `local __sD=${encodeNumberExpression(puzzleValues[3], runtimeProtection)}`,
     `local __KM=${luaByteStringLiteral(keys.capsule)}`,
     'return (function(...)'
   ];
   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 0)) {
     layer0.splice(randomInteger(2, layer0.length - 1), 0, assignment);
   }
-  layer0.splice(1, 0, buildRuntimePaddingBlock(runtimeProtection));
 
   const layer1 = [
     'local __floor=function(v)v=__tonumber(v) or 0;return v-(v%1) end',
@@ -2406,7 +2377,7 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
     'local __u32=function(v)return __floor(v)%4294967296 end',
     'local __fb=function(mode,a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;local z;if mode==1 then z=x~=y elseif mode==2 then z=x==1 and y==1 else z=x==1 or y==1 end;if z then r=r+p end;a=__floor(a/2);b=__floor(b/2);p=p*2 end;return r end',
     'local __x32=function(a,b)if __bitlib and __bitlib.bxor then return __bitlib.bxor(__u32(a),__u32(b)) end;return __fb(1,a,b) end',
-    `local __AE={${runtimeAlphabetEncoded.join(',')}};local __AC={};for __i=1,#__AE do __AC[__i]=__char((__AE[__i]-${runtimeAlphabetShift}-__i*${runtimeAlphabetStep})%256) end;local __ALPHA=__concat(__AC);__AE=nil;__AC=nil`,
+    `local __RASH=${encodeNumberExpression(runtimeAlphabetShift, runtimeProtection)};local __RAST=${encodeNumberExpression(runtimeAlphabetStep, runtimeProtection)};local __AE={${runtimeAlphabetEncoded.join(',')}};local __AC={};for __i=1,#__AE do __AC[__i]=__char((__AE[__i]-__RASH-__i*__RAST)%256) end;local __ALPHA=__concat(__AC);__AE=nil;__AC=nil;__RASH=nil;__RAST=nil`,
     'local __K=function(t)local z={}for i=1,#t do z[i]=__sub(__ALPHA,t[i],t[i])end return __concat(z) end',
     `local __fail=__G[__K({${Array.from('error', ch => runtimeAlphabetIndex.get(ch)).join(',')}})]`,
     `local __mf=__G[__K({${Array.from('math', ch => runtimeAlphabetIndex.get(ch)).join(',')}})]`,
@@ -2423,12 +2394,11 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
     'local __rotl=function(v,n)n=n%32;v=__u32(v);if n==0 then return v end;local p=__POW[33-n];local hi=__floor(v/p);local lo=v-hi*p;return lo*__POW[n+1]+hi end',
     'local __half=function(w0,w1,w2,w3,rc1,rc2)w0=(w0+w1+rc1)%4294967296.0;w3=__rotl(__x32(w3,w0),16);w2=(w2+w3+rc2)%4294967296.0;w1=__rotl(__x32(w1,w2),12);return w0,w1,w2,w3 end',
     // canary: kiểm tra tính nguyên vẹn của string.byte trước khi giải mật
-    `local __cs=0;for __i=1,#__cA do __cs=(__cs+__byte(__cA,__i)*__i)%99991 end;if __cs~=${canSum} then ${luaErrBytes('Canary mismatch')} end`,
+    `local __cs=0;for __i=1,#__cA do __cs=(__cs+__byte(__cA,__i)*__i)%99991 end;if __cs~=${encodeNumberExpression(canSum, runtimeProtection)} then ${luaErrBytes('Canary mismatch')} end`,
     'local __KC={}for __i=1,9 do __KC[__i]=__byte(__KM,__i) end',
     `local __capm=function(idx)local w0,w1,w2,w3=__half(__sA*1.0,__sB*1.0,(__sC+idx*1.0)%4294967296.0,__sD*1.0,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,(w2+idx*1.0)%4294967296.0,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);return __floor(w0+__floor(w1)*3.0+__floor(w2)*5.0+__floor(w3)*7.0)%256 end`,
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `local __K${i}=__x32(__KC[${i}],__capm(${i}))`),
     '__KC=nil;__KM=nil;__capm=nil',
-    `local __q1=(__K1*257.0+__K2*17.0+__K3*31.0+__K4)%65521.0;local __q2=((__K1*257.0)%65521.0+(__K2*17.0)%65521.0+(__K3*31.0)%65521.0+__K4)%65521.0;if __q1~=__q2 then ${luaErrBytes('Key predicate failed')} end`,
     // debug removed,
     `local __W0=(__K5+__K6*7919.0+13.0)%4294967296.0`,
     `local __W1=(__K4*104729.0+__K5*227.0+5.0)%4294967296.0`,
@@ -2441,7 +2411,6 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 1)) {
     layer1.splice(randomInteger(8, layer1.length - 1), 0, assignment);
   }
-  layer1.splice(randomInteger(5, 8), 0, buildRuntimePaddingBlock(runtimeProtection));
 
   const layer2 = [
     `local __unpack=(__TAB and __TAB[${runtimeName('unpack')}]) or __G[${luaEncodedIdentifierLiteral('unpack')}]`,
@@ -2455,8 +2424,8 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
     'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
     'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
     'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
-    `local __SINV={};local __SI={${inverseSBoxEncoded.join(',')}};for __i=1,256 do local __m=(${inverseSBoxKey}+__i*37+__i*__i*11)%256;__SINV[__i]=__x32(__SI[__i],__m) end;__SI=nil`,
-    `local __PA={${payloadAlphaEncoded.join(',')}};local __AP={};for __i=1,#__PA do local __m=(${payloadAlphaKey}+__i*31+__i*__i*7)%256;__AP[__i]=__char(__x32(__PA[__i],__m)) end;local __ALPH=__concat(__AP);__PA=nil;__AP=nil`,
+    `local __SIK=${encodeNumberExpression(inverseSBoxKey, runtimeProtection)};local __SINV={};local __SI={${inverseSBoxEncoded.join(',')}};for __i=1,256 do local __m=(__SIK+__i*37+__i*__i*11)%256;__SINV[__i]=__x32(__SI[__i],__m) end;__SI=nil;__SIK=nil`,
+    `local __PAK=${encodeNumberExpression(payloadAlphaKey, runtimeProtection)};local __PA={${payloadAlphaEncoded.join(',')}};local __AP={};for __i=1,#__PA do local __m=(__PAK+__i*31+__i*__i*7)%256;__AP[__i]=__char(__x32(__PA[__i],__m)) end;local __ALPH=__concat(__AP);__PA=nil;__AP=nil;__PAK=nil`,
     'local __ALOOK={}for __i=1,#__ALPH do __ALOOK[__sub(__ALPH,__i,__i)]=__i-1 end',
     ...payloadAssignments.filter((_, index) => index % 3 === 2),
     'local __PAYL=__concat(__BLOB);__BLOB=nil',
@@ -2540,10 +2509,9 @@ function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
     'end end',
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
-  layer2.splice(layer2.length - 1, 0, buildRuntimePaddingBlock(runtimeProtection));
   if (runtimeProtection) {
     const vmPrologueIndex = layer2.indexOf('local __r={};local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end');
-    if (vmPrologueIndex >= 0) layer2.splice(vmPrologueIndex + 1, 0, `local __rp=((__K1*17+__K4*31+__K7+__runtimeSeed)%255)+1;local __rb=__byte(__char(__rp),1);if __rb~=__rp or type(__char(__rp))~=\"string\" then ${luaErrBytes('Runtime predicate mismatch')} end`);
+    if (vmPrologueIndex >= 0) layer2.splice(vmPrologueIndex + 1, 0, `local __env2=__to(__G);local __seed2=0;for __si2=1,#__env2 do __seed2=(__seed2+__byte(__env2,__si2)*__si2)%255 end;if __seed2+1~=__runtimeSeed then ${luaErrBytes('Runtime environment changed')} end;local __rp=((__K1*17+__K4*31+__K7+__runtimeSeed)%255)+1;local __rb=__byte(__char(__rp),1);if __rb~=__rp or type(__char(__rp))~=\"string\" then ${luaErrBytes('Runtime string probe failed')} end`);
   }
 
   const runtimeSrc = [
@@ -2695,6 +2663,6 @@ export function obfuscateLua(source, options = {}) {
     puzzles
   };
   keys.capsule = createKeyCapsule(keys, seeds);
-  const dbgMasks=[];for(let i=1;i<=9;i++){let [w0,w1,w2,w3]=arxHalf(seeds.sA,seeds.sB,(seeds.sC+i)%4294967296,seeds.sD,ARX_RC_A1,ARX_RC_A2);[w0,w1,w2,w3]=arxHalf(w0,w1,(w2+i)%4294967296,w3,ARX_RC_B1,ARX_RC_B2);dbgMasks.push((w0+w1*3+w2*5+w3*7)%256);}   keys.stream = computeStreamKeys(keys);
+  keys.stream = computeStreamKeys(keys);
   return generateLuaRuntime(prototype, opcodeMap, keys, { runtimeProtection: !(options && options.runtimeProtection === false) });
 }
