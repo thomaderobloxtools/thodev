@@ -2884,7 +2884,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
 // ============================================================
 function renameSymbols(src) {
   const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
-  const gl = new Set(['_G','string','type']);
+  const gl = new Set(['_G','string','table','math','type']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {
