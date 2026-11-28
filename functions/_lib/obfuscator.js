@@ -70,7 +70,7 @@ const LUA_KEYWORDS = new Set([
 const LUA_OPERATORS = [
   '...','//=','..=','+=','-=','*=','/=','%=','^=','//','..','==','~=','<=','>=',
   '<<','>>','::','->','+','-','*','/','%','^','#','<','>','=','(',')','{','}',
-  '[',']',';',':',',','.','&','|','~','?','!','@'
+  '[',']',';',':',',','.','&','|','~','?','!','@','@'
 ];
 
 function decodeQuotedLuaString(raw, token) {
@@ -132,7 +132,7 @@ function parseLuaNumber(raw, token) {
 function normalizeLuaLanguage(value) {
   const mode = String(value == null ? 'auto' : value).trim().toLowerCase();
   if (mode === 'luau' || mode === 'roblox') return 'luau';
-  if (mode === 'lua' || mode === 'lua51' || mode === 'lua5.1' || mode === '5.1') return 'lua51';
+  if (['lua', 'lua51', 'lua5.1', '5.1', 'lua5x', 'lua5.x', '5.x', 'lua5'].includes(mode)) return 'lua51';
   return 'auto';
 }
 
@@ -144,6 +144,7 @@ function detectLuauSyntax(tokens) {
 
   for (let i = 0; i < sig.length; i++) {
     const t = sig[i], next = sig[i + 1], after = sig[i + 2];
+    if (t.value === '@') return t;
     if (compound.has(t.value) || t.value === '::' || t.value === '->' || t.value === '@' || t.type === 'INTERPOLATED') return t;
 
     if (isValue(t, 'local') && isId(next) && isValue(after, ':')) return after;
@@ -2864,7 +2865,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   ].join('\n');
 
   const renamedRuntime = renameSymbols(runtimeSrc);
-  return '-- Obfuscator by tdev v1.9.8 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  return '-- Obfuscator by tdev v1.9.9 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
 }
 
 // ============================================================
