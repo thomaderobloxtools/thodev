@@ -63,7 +63,7 @@ function raiseTokenError(tok, msg) {
 // LEXER
 // ============================================================
 const LUA_KEYWORDS = new Set([
-  'and','break','continue','do','else','elseif','end','false','for','function',
+  'and','break','do','else','elseif','end','false','for','function',
   'if','in','local','nil','not','or','repeat','return','then','true','until','while'
 ]);
 
@@ -129,7 +129,76 @@ function parseLuaNumber(raw, token) {
   return v;
 }
 
-function tokenizeLua(source) {
+function normalizeLuaLanguage(value) {
+  const mode = String(value == null ? 'auto' : value).trim().toLowerCase();
+  if (mode === 'luau' || mode === 'roblox') return 'luau';
+  if (mode === 'lua' || mode === 'lua51' || mode === 'lua5.1' || mode === '5.1') return 'lua51';
+  return 'auto';
+}
+
+function detectLuauSyntax(tokens) {
+  const sig = tokens.filter(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF');
+  const compound = new Set(['+=','-=','*=','/=','%=','^=','..=','//=']);
+  const isId = t => !!t && t.type === 'IDENTIFIER';
+  const isValue = (t, value) => !!t && t.value === value;
+
+  for (let i = 0; i < sig.length; i++) {
+    const t = sig[i], next = sig[i + 1], after = sig[i + 2];
+    if (compound.has(t.value) || t.value === '::' || t.value === '->') return t;
+
+    if (isValue(t, 'local') && isId(next) && isValue(after, ':')) return after;
+    if (isValue(t, 'for') && isId(next) && isValue(after, ':')) return after;
+
+    if (isValue(t, 'type') && isId(next) && (isValue(after, '=') || isValue(after, '<'))) return t;
+    if (isValue(t, 'export') && isValue(next, 'type') && isId(after)) {
+      const aliasEnd = sig[i + 3];
+      if (isValue(aliasEnd, '=') || isValue(aliasEnd, '<')) return t;
+    }
+
+    if (isValue(t, 'function')) {
+      let j = i + 1;
+      while (j < sig.length && !isValue(sig[j], '(') && !isValue(sig[j], ';') && sig[j].line === t.line) {
+        if (isValue(sig[j], '<')) return sig[j];
+        if (sig[j].type === 'KEYWORD' && !['end'].includes(sig[j].value)) break;
+        j++;
+      }
+      if (isValue(sig[j], '(')) {
+        let depth = 0, close = -1;
+        for (let k = j; k < sig.length; k++) {
+          if (isValue(sig[k], '(')) depth++;
+          else if (isValue(sig[k], ')')) {
+            depth--;
+            if (depth === 0) { close = k; break; }
+          }
+          if (isValue(sig[k], ';') && depth === 0) break;
+        }
+        if (close > j) {
+          for (let k = j + 1; k < close; k++) {
+            if (isValue(sig[k], ':') && isId(sig[k - 1])) return sig[k];
+          }
+          if (isValue(sig[close + 1], ':')) return sig[close + 1];
+        }
+      }
+    }
+
+    if (isValue(t, 'if') && next) {
+      const prev = sig[i - 1];
+      if (!prev || ['=', 'return', '(', '{', '[', ','].includes(prev.value)) return t;
+    }
+
+    if (isValue(t, 'continue')) {
+      const prev = sig[i - 1], afterContinue = next;
+      const atStatementStart = !prev ||
+        [';', 'then', 'do', 'else', 'elseif', 'end', 'repeat'].includes(prev.value) ||
+        (t.line > prev.line);
+      const looksLikeIdentifier = afterContinue && ['(', '=', '.', ':', ',', '['].includes(afterContinue.value);
+      if (atStatementStart && !looksLikeIdentifier) return t;
+    }
+  }
+  return null;
+}
+
+function tokenizeLua(source, options = {}) {
   const tokens = [];
   let pos = 0, line = 1, col = 1;
   function adv() {
@@ -244,6 +313,20 @@ function tokenizeLua(source) {
     throw new LuaToolError('Ký tự không hợp lệ: ' + JSON.stringify(ch), sl, sc);
   }
   tokens.push({ type: 'EOF', value: '<eof>', raw: '', line, col: pos });
+  const requestedLanguage = normalizeLuaLanguage(options && options.language);
+  const luauMarker = detectLuauSyntax(tokens);
+  if (requestedLanguage === 'lua51' && luauMarker) {
+    raiseTokenError(luauMarker, 'Đã phát hiện cú pháp Luau. Hãy dùng chế độ auto hoặc Luau.');
+  }
+  const dialect = requestedLanguage === 'auto'
+    ? (luauMarker ? 'luau' : 'lua51')
+    : requestedLanguage;
+  if (dialect === 'luau') {
+    for (const token of tokens) {
+      if (token.type === 'IDENTIFIER' && token.value === 'continue') token.type = 'KEYWORD';
+    }
+  }
+  Object.defineProperty(tokens, 'dialect', { value: dialect, enumerable: false });
   return tokens;
 }
 
@@ -323,7 +406,6 @@ class LuaParser {
     const start = this.index;
     let depth = 0;
     let count = 0;
-    let prevLine = this.current().line;
     const open = ['(', '[', '{', '<'];
     const close = [')', ']', '}', '>'];
 
@@ -335,25 +417,17 @@ class LuaParser {
       if (depth === 0) {
         if (token.type === 'OP' && [',', ')', '=', ';'].includes(value)) break;
         if (token.type === 'KEYWORD' && !['nil', 'true', 'false'].includes(value)) break;
-        // FIX bản cũ: annotation kiểu trả về nuốt cả câu lệnh kế tiếp khi lệ dòng
-        // (vd "local f(): number\n  self.hp -= x"). Identifier/number/string mở
-        // đầu dòng mới = ranh giới kiểu; toán tử nối kiểu ('->','|','&','?','.')
-        // trên dòng mới thì kiểu vẫn tiếp tục.
-        if (token.line > prevLine && ['IDENTIFIER', 'STRING', 'NUMBER'].includes(token.type)
-            && !['|', '&', '?', '->', '.'].includes(value)) break;
       }
 
       if (token.type === 'OP' && open.includes(value)) {
         depth++;
         this.advance();
-        prevLine = token.line;
         continue;
       }
 
       if (token.type === 'OP' && value === '>>' && depth >= 2) {
         depth -= 2;
         this.advance();
-        prevLine = token.line;
         continue;
       }
 
@@ -361,12 +435,10 @@ class LuaParser {
         if (depth === 0) break;
         depth--;
         this.advance();
-        prevLine = token.line;
         continue;
       }
 
       this.advance();
-      prevLine = token.line;
     }
 
     if (this.index === start) {
@@ -808,11 +880,6 @@ class LuaParser {
 // ============================================================
 // CONSTANT FOLDER
 // ============================================================
-function isExactIntOp(lv, rv) {
-  return typeof lv === 'number' && typeof rv === 'number' &&
-    Number.isSafeInteger(lv) && Number.isSafeInteger(rv);
-}
-
 function foldConstant(node) {
   if (!node || typeof node !== 'object') return node;
   if (node.type === 'Unary') {
@@ -847,13 +914,9 @@ function foldConstant(node) {
       case '-': if (typeof lv === 'number' && typeof rv === 'number') res = lv - rv; break;
       case '*': if (typeof lv === 'number' && typeof rv === 'number') res = lv * rv; break;
       case '/': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = lv / rv; break;
-      // FIX bản cũ: fold '//', '%', '^' cho số lớn hơn 2^53 sai khác Lua (thì
-      // phần nguyên/thương mất chính xác double). Chỉ fold khi toán hạng safe-integer,
-      // thương trung gian và kết quả vẫn nằm trong vùng chính xác — nếu không
-      // giữ lại cho runtime.
-      case '//': if (isExactIntOp(lv, rv) && rv !== 0) { const q = Math.floor(lv / rv); if (Math.abs(q) <= 9007199254740991) res = q; } break;
-      case '%': if (isExactIntOp(lv, rv) && rv !== 0) { const q = Math.floor(lv / rv); if (Math.abs(q) <= 9007199254740991 && Math.abs(q * rv) <= 9007199254740991) { const m = lv - q * rv; if (Math.abs(m) <= 9007199254740991) res = m; } } break;
-      case '^': if (isExactIntOp(lv, rv) && Math.abs(rv) <= 62) { const p = Math.pow(lv, rv); if (Math.abs(p) <= 9007199254740991) res = p; } break;
+      case '//': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = Math.floor(lv / rv); break;
+      case '%': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = lv - Math.floor(lv / rv) * rv; break;
+      case '^': if (typeof lv === 'number' && typeof rv === 'number') res = Math.pow(lv, rv); break;
       case '..': if (['string','number'].includes(typeof lv) && ['string','number'].includes(typeof rv)) res = String(lv) + String(rv); break;
       case '==': res = lv === rv; break;
       case '~=': res = lv !== rv; break;
@@ -880,7 +943,7 @@ const VM_OPCODE_NAMES = [
   'RETURN','RETURNVAR','RETURNMULTI','GETGLOBAL','SETGLOBAL','GETTABLE','SETTABLE','NEWTABLE','SELF','CLOSURE',
   'VARARG','VARARGTABLE','FORPREP','FORLOOP','TFORLOOP','TFORPREP','NOP','HALT','GETUPVAL',
   'SETUPVAL','JMPIF','JMPIFNOT','BAND','BOR','BXOR','SHL','SHR','BNOT','SETLIST',
-  'GHOST_MIX','GHOST_FOLD','GHOST_ROUTE','NEWBOX'
+  'GHOST_MIX','GHOST_FOLD','GHOST_ROUTE'
 ];
 
 const OP_FIELD_MAP = {
@@ -894,7 +957,7 @@ const OP_FIELD_MAP = {
   GETGLOBAL:['a'], SETGLOBAL:['a'], GETTABLE:['a','b','c'], SETTABLE:['a','b','c'],
   NEWTABLE:['a'], SELF:['a','b','c'], CLOSURE:['a'], VARARG:['a'], VARARGTABLE:['a'],
   FORPREP:['a','b','c'], FORLOOP:['a','b','c'], TFORLOOP:['a'],
-  GETUPVAL:['a'], SETUPVAL:['a'], SETLIST:['a','c'], NEWBOX:['a'],
+  GETUPVAL:['a'], SETUPVAL:['a'], SETLIST:['a','c'],
   GHOST_MIX:['a','b','c'], GHOST_FOLD:['a','b','c'], GHOST_ROUTE:['a','b']
 };
 
@@ -1220,23 +1283,14 @@ class LuaBytecodeCompiler {
   compileLValue(target) {
     if (target.type === 'Identifier') return { kind: 'name', storage: this.resolveName(target.name) };
     if (target.type === 'Member') {
-      // FIX bản cũ: chụp ảnh (snapshot) object vào register riêng TRƯỚC khi phần
-      // gán bắt đầu chạy — nhiều lệnh gán trên một dòng dùng lại tên biến thì
-      // bảng/key phải giữ giá trị cũ như Lua thật, không đọc lại register sống.
-      const rawObject = this.compileExpr(target.object);
-      const o = this.alloc();
-      this.emit('MOVE', o, rawObject);
+      const o = this.compileExpr(target.object);
       const k = this.alloc();
       this.emit('LOADK', k, this.addConstant('String', target.key));
       return { kind: 'table', objectRegister: o, keyRegister: k };
     }
     if (target.type === 'Index') {
-      const rawObject = this.compileExpr(target.object);
-      const o = this.alloc();
-      this.emit('MOVE', o, rawObject);
-      const rawKey = this.compileExpr(target.key);
-      const k = this.alloc();
-      this.emit('MOVE', k, rawKey);
+      const o = this.compileExpr(target.object);
+      const k = this.compileExpr(target.key);
       return { kind: 'table', objectRegister: o, keyRegister: k };
     }
     raiseTokenError(target.token || { line: 1, col: 1 }, 'Lvalue không hợp lệ.');
@@ -1283,7 +1337,7 @@ class LuaBytecodeCompiler {
       // ghi đè kết quả thứ 2+ trước khi local kế tiếp kịp đọc.
       const lrs = s.names.map(() => {
         const r = this.alloc();
-        if (this.loopStack.length > 0) this.freshRegs.add(r); // local trong thân loop → fresh capture (copy tại closure)
+        if (this.loopStack.length > 0) this.freshRegs.add(r); // local trong thân loop → fresh capture
         return r;
       });
       const filledThrough = this.compileExpressionListInto(s.values || [], s.names.length, lrs);
@@ -1427,7 +1481,7 @@ class LuaBytecodeCompiler {
       const st = this.compileExpr(s.step);
       this.beginScope();
       const ctrl = this.declareLocal(s.name);
-      this.freshRegs.add(ctrl); // biến điều khiển lặp lại mỗi vòng → fresh capture (copy tại closure)
+      this.freshRegs.add(ctrl); // biến điều khiển lặp lại mỗi vòng → fresh capture
       this.emit('MOVE', ctrl, init);
       this.emit('FORPREP', ctrl, lim, st);
       const loopIns = this.emit('FORLOOP', ctrl, lim, st, 0);
@@ -1460,7 +1514,7 @@ class LuaBytecodeCompiler {
         const reg = base + 3 + i;
         this.locals.push({ name: s.names[i], register: reg, depth: this.scopeDepth });
         if (reg >= this.nextRegister) this.nextRegister = reg + 1;
-        this.freshRegs.add(reg); // biến điều khiển generic-for → fresh capture (copy tại closure)
+        this.freshRegs.add(reg); // biến điều khiển generic-for → fresh capture
       }
       const ctx = { breaks: [], continues: [] };
       this.loopStack.push(ctx);
@@ -1500,17 +1554,13 @@ class LuaBytecodeCompiler {
       this.endScope();
     }
     if (!this.code.length || this.code[this.code.length - 1].name !== 'RETURN') this.emit('RETURN', 0, 0);
-    const soa = { opcodes: [], regA: [], regB: [], regC: [], regD: [], regE: [], regF: [], regG: [], regH: [] };
+    const soa = { opcodes: [], regA: [], regB: [], regC: [], regD: [] };
     for (const ins of this.code) {
       soa.opcodes.push(ins.name);
       soa.regA.push(ins.a);
       soa.regB.push(ins.b);
       soa.regC.push(ins.c);
       soa.regD.push(ins.d);
-      soa.regE.push(0);
-      soa.regF.push(0);
-      soa.regG.push(0);
-      soa.regH.push(0);
     }
     this.prototype = {
       parameterCount: this.parameterCount,
@@ -1526,27 +1576,6 @@ class LuaBytecodeCompiler {
     return this.prototype;
   }
 }
-// ============================================================
-// PASS: REGISTER LAYOUT SHUFFLE — đổi số hiệu mọi register qua union-find,
-// param pinned, khối di động xáo trộn vị trí. Mở rộng cho 8 trường SoA
-// (regA..regH) phục vụ lệnh ghép (superoperator).
-// ============================================================
-const PC_MODIFYING_OPS = new Set([
-  'JMP', 'JMPIF', 'JMPIFNOT', 'TEST', 'TESTSET',
-  'FORLOOP', 'TFORLOOP', 'RETURN', 'RETURNVAR', 'RETURNMULTI', 'HALT'
-]);
-
-// Không được làm THÀNH PHẦN THỨ 2 của cặp ghép: nhảy LÙI bỏ qua phần tử 2
-// (sai vòng lặp). Nhảy tới/TEST vẫn an toàn ở vị trí 2.
-const BACKWARD_JUMP_OPS = new Set(['JMP', 'JMPIF', 'JMPIFNOT', 'FORLOOP', 'TFORLOOP']);
-
-const FUSABLE_OPS = new Set([
-  'LOADK', 'MOVE', 'LOADNIL', 'LOADBOOL', 'ADD', 'SUB', 'MUL', 'DIV', 'IDIV', 'MOD', 'POW',
-  'UNM', 'CONCAT', 'LEN', 'NOT', 'EQ', 'NEQ', 'LT', 'LE', 'GT', 'GE',
-  'BAND', 'BOR', 'BXOR', 'SHL', 'SHR', 'BNOT', 'GETGLOBAL', 'SETGLOBAL', 'GETTABLE', 'SETTABLE',
-  'NEWTABLE', 'SELF', 'VARARG', 'VARARGTABLE', 'SETLIST', 'FORPREP', 'GETUPVAL', 'SETUPVAL',
-  'GHOST_MIX', 'GHOST_FOLD'
-]);
 
 function randomizeRegisterLayout(p) {
   const oldMax = p.maxRegister;
@@ -1642,358 +1671,18 @@ function randomizeRegisterLayout(p) {
 }
 
 // ============================================================
-// PASS: SUPEROPERATOR FUSION — ghép cặp lệnh liền kề thành MỘT opcode mới
-// với 8 trường (A..D của lệnh 1, E..H của lệnh 2). Bytecode không còn
-// tương ứng 1:1 với ngữ nghĩa; dispatch giảm nửa; mọi bảng deobf viết
-// theo opcode chuẩn của các obfuscator khác đều vô dụng.
-// Chạy TRƯỚC junk-injection để junk không chèn giữa cặp đã ghép.
+// ENCRYPTOR CORE v2 — ARX stream cipher + chained diffusion
+// Toàn bộ toán học dùng float-anchor (số .0) để mọi build Lua
+// (5.1 / 5.3-32bit / 5.3-64bit / Luau / LuaJIT) cho kết quả giống nhau.
 // ============================================================
-function buildJumpTargetSet(p) {
-  const targets = new Set([1]);
-  const soa = p.soa;
-  for (let i = 0; i < soa.opcodes.length; i++) {
-    const name = soa.opcodes[i];
-    if (name === 'JMP') targets.add(soa.regA[i]);
-    else if (name === 'JMPIF' || name === 'JMPIFNOT') targets.add(soa.regB[i]);
-    else if (name === 'FORLOOP') targets.add(soa.regD[i]);
-    else if (name === 'TFORLOOP') targets.add(soa.regC[i]);
-  }
-  return targets;
-}
 
-function createFusionRegistry() {
-  return { types: [], pairCache: new Map(), fieldMap: {} };
-}
+// Hằng số round của cipher ARX tự chế (định nghĩa 1 lần, nhúng dưới dạng DECIMAL
+// để tương thích Lua 5.1 vốn không có literal 0x)
+const ARX_RC_A1 = 2654435769;
+const ARX_RC_A2 = 2246822519;
+const ARX_RC_B1 = 3040145981;
+const ARX_RC_B2 = 2722418392;
 
-function fuseSuperops(p, registry, options = {}) {
-  const density = options.density !== undefined ? options.density : 0.28;
-  const maxTypes = options.maxTypes !== undefined ? options.maxTypes : 88;
-  fusePrototype(p, registry, density, maxTypes);
-  return registry;
-}
-
-function fusePrototype(p, registry, density, maxTypes) {
-  const soa = p.soa;
-  const n = soa.opcodes.length;
-  if (n >= 2) {
-    const targets = buildJumpTargetSet(p);
-    const opcodes = [], rA = [], rB = [], rC = [], rD = [], rE = [], rF = [], rG = [], rH = [];
-    const oldToNew = new Map();
-    let fusedCount = 0;
-    const fusionBudget = Math.max(2, Math.floor(n * 0.3));
-    let i = 0;
-    while (i < n) {
-      const oldIdx = i + 1;
-      const canFuse =
-        i + 1 < n &&
-        fusedCount < fusionBudget &&
-        !targets.has(oldIdx + 1) &&
-        FUSABLE_OPS.has(soa.opcodes[i]) &&
-        FUSABLE_OPS.has(soa.opcodes[i + 1]) &&
-        !BACKWARD_JUMP_OPS.has(soa.opcodes[i + 1]) &&
-        randomInteger(1, 100) <= Math.round(density * 100);
-
-      if (canFuse) {
-        const op1 = soa.opcodes[i], op2 = soa.opcodes[i + 1];
-        const pairKey = op1 + '|' + op2;
-        let typeName = registry.pairCache.get(pairKey);
-        if (!typeName && registry.types.length < maxTypes) {
-          typeName = 'FUSE' + registry.types.length;
-          const slotOf = f => 'efgh'['abcd'.indexOf(f)];
-          // fieldMap[type] = danh sách slot của FUSE mang GIÁ TRỊ REGISTER — dùng
-          // cho kiểm tra biên register ở runtime. Trường đặc biệt (index hằng số,
-          // đích nhảy) được kiểm riêng theo op1/op2.
-          const fm = [
-            ...(OP_FIELD_MAP[op1] || []),
-            ...(OP_FIELD_MAP[op2] || []).map(slotOf)
-          ];
-          registry.types.push({ name: typeName, first: op1, second: op2, fieldMap: fm });
-          registry.pairCache.set(pairKey, typeName);
-          if (!registry.fuseByName) registry.fuseByName = {};
-          registry.fuseByName[typeName] = registry.types[registry.types.length - 1];
-        }
-        if (typeName) {
-          const t = registry.types.find(x => x.name === typeName);
-          registry.fieldMap[typeName] = t.fieldMap;
-          // A..D giữ nguyên 4 trường lệnh 1; E..H giữ nguyên 4 trường lệnh 2.
-          opcodes.push(typeName);
-          rA.push(soa.regA[i]); rB.push(soa.regB[i]);
-          rC.push(soa.regC[i]); rD.push(soa.regD[i]);
-          rE.push(soa.regA[i + 1]); rF.push(soa.regB[i + 1]);
-          rG.push(soa.regC[i + 1]); rH.push(soa.regD[i + 1]);
-          oldToNew.set(oldIdx, opcodes.length);
-          oldToNew.set(oldIdx + 1, opcodes.length);
-          fusedCount++;
-          i += 2;
-          continue;
-        }
-      }
-      opcodes.push(soa.opcodes[i]);
-      rA.push(soa.regA[i]); rB.push(soa.regB[i]); rC.push(soa.regC[i]); rD.push(soa.regD[i]);
-      rE.push(0); rF.push(0); rG.push(0); rH.push(0);
-      oldToNew.set(oldIdx, opcodes.length);
-      i += 1;
-    }
-    soa.opcodes = opcodes;
-    soa.regA = rA; soa.regB = rB; soa.regC = rC; soa.regD = rD;
-    soa.regE = rE; soa.regF = rF; soa.regG = rG; soa.regH = rH;
-    remapJumpTargets(soa, oldToNew, opcodes.length + 1);
-  }
-  for (const child of p.functions) fusePrototype(child, registry, density, maxTypes);
-}
-
-// Đích nhảy cũ (đánh số trên dãy lệnh trước fusion) → chỉ số mới.
-// Đích trỏ vào thành phần thứ 2 của cặp ghép thì không tồn tại (đã loại khi ghép).
-function remapJumpTargets(soa, oldToNew, sentinel) {
-  for (let i = 0; i < soa.opcodes.length; i++) {
-    const name = soa.opcodes[i];
-    const hit = f => {
-      const t = soa[f][i];
-      if (!t) return;
-      soa[f][i] = oldToNew.get(t) !== undefined ? oldToNew.get(t) : sentinel;
-    };
-    if (name === 'JMP') hit('regA');
-    else if (name === 'JMPIF' || name === 'JMPIFNOT') hit('regB');
-    else if (name === 'FORLOOP') hit('regD');
-    else if (name === 'TFORLOOP') hit('regC');
-  }
-}
-
-// ============================================================
-// JUNK CODE v2 — 18 họ rác, chuỗi phụ thuộc (reg rác nuôi reg rác khác),
-// bảng rác dùng chung, khối chết sau vị từ mờ (opaque predicate),
-// global rác riêng mỗi prototype. Voxel rác khó lọc hơn hẳn bản 5 loại.
-// Chạy SAU fusion (nhận biết cặp FUSE để không chèn giữa) và sau layout.
-// ============================================================
-function injectJunkCode(p) {
-  injectJunkPrototype(p, null);
-  return p;
-}
-
-function injectJunkPrototype(p, sharedState) {
-  const state = sharedState || { decoyGlobals: 0 };
-  const soa = p.soa;
-  const n = soa.opcodes.length;
-  const maxJunk = Math.min(Math.floor(n * 0.34) + 18, 12000);
-
-  // Cấp phát toàn bộ register rác MỘT LẦN, không chồng lấn:
-  // bảng rác + 2 register key + 1 base cho SELF, rồi mới tới pool chung.
-  const jtReg = p.maxRegister + 1;
-  const keyReg1 = p.maxRegister + 2;
-  const keyReg2 = p.maxRegister + 3;
-  p.maxRegister += 3;
-  const rj = [];
-  const junkRegCount = randomInteger(3, 5);
-  for (let k = 0; k < junkRegCount; k++) rj.push(p.maxRegister + 1 + k);
-  p.maxRegister += junkRegCount;
-  const R = () => rj[randomInteger(0, rj.length - 1)];
-
-  // Hằng số rác: số + chuỗi + bool, thêm vào pool constants của prototype
-  const junkNumIdx = [], junkStrIdx = [], junkBoolIdx = [];
-  const junkNumCount = Math.min(24, Math.max(4, Math.floor(n / 24)) + randomInteger(3, 8));
-  for (let k = 0; k < junkNumCount; k++) {
-    p.constants.push({ type: 'Number', value: randomInteger(1, 999983) });
-    junkNumIdx.push(p.constants.length);
-  }
-  const junkStrCount = randomInteger(2, 6);
-  const junkStrPool = ['aux', 'buf', 'tmp', 'ix', 'seg', 'vec', 'node', 'link', 'path', 'stat', 'cnt', 'tag'];
-  for (let k = 0; k < junkStrCount; k++) {
-    let s = '';
-    const len = randomInteger(3, 10);
-    for (let z = 0; z < len; z++) s += junkStrPool[randomInteger(0, junkStrPool.length - 1)] + randomInteger(0, 9);
-    p.constants.push({ type: 'String', value: s });
-    junkStrIdx.push(p.constants.length);
-  }
-  for (let k = 0; k < randomInteger(1, 3); k++) {
-    p.constants.push({ type: 'Boolean', value: randomInteger(0, 1) === 1 });
-    junkBoolIdx.push(p.constants.length);
-  }
-  const pickNum = () => junkNumIdx[randomInteger(0, junkNumIdx.length - 1)];
-  const pickStr = () => junkStrIdx[randomInteger(0, junkStrIdx.length - 1)];
-
-  const I = (name, a, b, c, d) => ({ name, a: a || 0, b: b || 0, c: c || 0, d: d || 0 });
-
-  const jtKeyIdx = [];
-  for (let k = 0; k < randomInteger(3, 5); k++) {
-    p.constants.push({ type: 'Number', value: randomInteger(3, 96) });
-    jtKeyIdx.push(p.constants.length);
-  }
-  const prologue = [I('NEWTABLE', jtReg)];
-  for (let k = 0; k < jtKeyIdx.length; k++) {
-    prologue.push(I('LOADK', keyReg1, jtKeyIdx[k]));
-    prologue.push(I('LOADK', R(), pickNum()));
-    prologue.push(I('SETTABLE', jtReg, keyReg1, R()));
-  }
-
-  // Global rác riêng cho prototype này
-  state.decoyGlobals += 1;
-  const decoyName = '__tdx_' + randomInteger(100000, 999999) + '_' + state.decoyGlobals;
-  p.constants.push({ type: 'String', value: decoyName });
-  const decoyIdx = p.constants.length;
-
-  // Sinh MỘT khối rác — trả về mảng lệnh. Mọi nhóm đều tự init register trước
-  // khi đọc, và nhiều nhóm đọc kết quả nhóm trước (chuỗi phụ thuộc).
-  const makeJunk = () => {
-    const kind = randomInteger(0, 17);
-    const a1 = R(), a2 = R();
-    switch (kind) {
-      case 0: return [I('NOP')];
-      case 1: return [I('LOADNIL', a1)];
-      case 2: return randomInteger(0, 1) === 0
-        ? [I('MOVE', a1, a2)]
-        : [I('MOVE', a2, a1)];
-      case 3: return [I('LOADK', a1, pickNum())];
-      case 4: return [I('LOADK', a1, pickNum()), I('LOADK', a2, pickNum()),
-        randomInteger(0, 1) === 0 ? I('ADD', a1, a1, a2) : I('SUB', a2, a2, a1)];
-      case 5: return [I('LOADK', a1, pickNum()), I('LOADK', a2, pickNum()),
-        randomInteger(0, 1) === 0 ? I('MUL', a2, a2, a1) : I('DIV', a2, a2, a1)];
-      case 6: return [I('LOADK', a1, pickStr()), I('LOADK', a2, pickStr()), I('CONCAT', a1, a1, a2)];
-      case 7: return [I('LOADK', a2, pickStr()), I('LEN', a1, a2)];
-      case 8: return [I('LOADBOOL', a1, randomInteger(0, 1)), I('NOT', a2, a1)];
-      case 9: return [I('LOADK', a1, pickNum()), I('UNM', a1, a1), randomInteger(0, 1) === 0 ? I('UNM', a1, a1) : I('NOT', a1, a1)];
-      case 10: return [I('GETTABLE', a1, jtReg, keyReg1),
-        I('LOADK', keyReg2, jtKeyIdx[randomInteger(0, jtKeyIdx.length - 1)]),
-        I('SETTABLE', jtReg, keyReg2, a1)];
-      case 11: return [I('LOADK', a1, pickNum()), I('LOADK', a2, pickNum()),
-        randomInteger(0, 2) === 0 ? I('BAND', a2, a2, a1) : randomInteger(0, 1) === 0 ? I('BOR', a2, a2, a1) : I('BXOR', a2, a2, a1)];
-      case 12: return [I('LOADK', a1, pickNum()), I('LOADK', a2, randomInteger(1, 3)),
-        randomInteger(0, 1) === 0 ? I('SHL', a2, a1, a2) : I('SHR', a2, a1, a2)];
-      case 13: return [I('LOADK', a1, pickNum()), I('LOADK', a2, pickNum()),
-        randomInteger(0, 1) === 0 ? I('GHOST_MIX', a1, a1, a2) : I('GHOST_FOLD', a1, a1, a2)];
-      case 14: {
-        // vị từ mờ đọc từ bảng rác → mọi phép toán đều nil-safe (không compare)
-        const key = keyReg1;
-        const blk = [];
-        const bodyLen = randomInteger(1, 3);
-        blk.push(I('GETTABLE', a1, jtReg, key));
-        blk.push(I('LOADK', a2, pickNum()));
-        blk.push(I('NOT', a2, a1)); // nil-safe
-        blk.push(I('NOT', a1, a1));
-        for (let z = 0; z < bodyLen; z++) blk.push(I('LOADK', R(), pickNum()));
-        blk.push(I('MOVE', a1, a2));
-        return blk;
-      }
-      case 15: return [I('GETGLOBAL', a1, decoyIdx), randomInteger(0, 1) === 0 ? I('SETGLOBAL', a1, decoyIdx) : I('MOVE', a2, a1)];
-      case 16: return [I('LOADK', a1, pickStr()), I('SELF', keyReg1, jtReg, a1), I('LOADK', a1, pickNum()), I('SETTABLE', jtReg, keyReg2, a1)];
-      default: return [I('LOADBOOL', a1, randomInteger(0, 1)),
-        randomInteger(0, 1) === 0 ? I('EQ', a2, a1, a1) : I('NEQ', a2, a1, a1)];
-    }
-  };
-
-  // Đếm số slot FUSE (không chèn vào slot đầu của cặp ghép)
-  const fusedNames = new Set();
-  for (let i = 0; i < n; i++) if (soa.opcodes[i].indexOf('FUSE') === 0) fusedNames.add(i);
-
-  const opcodes = [], rA = [], rB = [], rC = [], rD = [], rE = [], rF = [], rG = [], rH = [];
-  const junkBefore = new Array(n + 1).fill(0);
-  const push = inst => {
-    opcodes.push(inst.name); rA.push(inst.a); rB.push(inst.b); rC.push(inst.c); rD.push(inst.d);
-    rE.push(0); rF.push(0); rG.push(0); rH.push(0);
-  };
-  const pushReal = i => {
-    opcodes.push(soa.opcodes[i]);
-    rA.push(soa.regA[i]); rB.push(soa.regB[i]); rC.push(soa.regC[i]); rD.push(soa.regD[i]);
-    rE.push(soa.regE[i] || 0); rF.push(soa.regF[i] || 0); rG.push(soa.regG[i] || 0); rH.push(soa.regH[i] || 0);
-  };
-
-  const leading = randomInteger(2, 5);
-  let inserted = leading;
-  for (let z = 0; z < leading; z++) push(I('NOP'));
-  for (const inst of prologue) { push(inst); inserted++; }
-  junkBefore[0] = inserted;
-
-  // pending chèn sau slot i (không chèn trước slot 0 vì prologue phải chạy đầu)
-  for (let i = 0; i < n; i++) {
-    if (i > 0 && inserted < maxJunk && !fusedNames.has(i) && randomInteger(0, 99) < 18) {
-      const j = makeJunk();
-      const group = Array.isArray(j) ? j : j.blk;
-      for (const inst of group) { push(inst); inserted++; }
-    }
-    junkBefore[i] = inserted;
-    pushReal(i);
-  }
-  junkBefore[n] = inserted;
-  const trailing = randomInteger(2, 4);
-  for (let z = 0; z < trailing; z++) push(I('NOP'));
-  const totalSlots = opcodes.length;
-
-  soa.opcodes = opcodes;
-  soa.regA = rA; soa.regB = rB; soa.regC = rC; soa.regD = rD;
-  soa.regE = rE; soa.regF = rF; soa.regG = rG; soa.regH = rH;
-
-  // Remap đích nhảy: lệnh thật thứ i (0-based, dãy cũ) giờ ở slot 1-based
-  // = junkBefore[i] + 1 (junkBefore tính cả junk đầu + prologue).
-  const sentinel = totalSlots + 1;
-  for (let i = 0; i < n; i++) {
-    const newIdx = i + junkBefore[i];
-    const name = soa.opcodes[newIdx];
-    const hit = f => {
-      const t = soa[f][newIdx];
-      if (t === undefined || t === 0) return;
-      soa[f][newIdx] = (t >= 1 && t <= n) ? t + junkBefore[t - 1] : sentinel;
-    };
-    if (name === 'JMP') hit('regA');
-    else if (name === 'JMPIF' || name === 'JMPIFNOT') hit('regB');
-    else if (name === 'FORLOOP') hit('regD');
-    else if (name === 'TFORLOOP') hit('regC');
-  }
-
-  for (const child of p.functions) injectJunkPrototype(child, state);
-}
-
-// ============================================================
-// DECOY PROTOTYPES — hàm con giả được biên dịch THẬT từ snippet rác
-// (có logic nội bộ hợp lệ) rồi gắn vào cây con. Không CLOSURE nào tham
-// chiếu nên không bao giờ parse lúc chạy: bloat payload, đánh lạc hướng
-// phân tích tĩnh, vẫn qua mọi bước kiểm tra cấu trúc của runtime.
-// ============================================================
-const DECOY_SNIPPETS = [
-  { tpl: 'local _buf = {};local _n = 0;for _i = 1, 8 do _n = (_n + _i * __SEED) % 251;_buf[_i] = _n;end;local _acc = 0;for _i = 1, 8 do _acc = _acc + _buf[_i];end;return _acc % 97', vars: [] },
-  { tpl: 'local function _mix(_a, _b)local _r = (_a * 31 + _b * 17) % 65521;return _r;end;local _v = _mix(__SEED, 7919);local _w = {};for _i = 1, 5 do _w[_i] = _mix(_v, _i);_v = _w[_i];end;return #tostring(_v)', vars: [] },
-  { tpl: 'local _t = {mode = "aux", level = __SEED % 9};local _out = "";for _k, _val in pairs(_t) do _out = _out .. tostring(_val);end;return #_out', vars: [] },
-  { tpl: 'local _s = "payload-segment";local _sum = 0;for _i = 1, #_s do _sum = (_sum + string.byte(_s, _i) * _i) % 100003;end;local _m = {};setmetatable(_m, {__index = _t2});return _sum', vars: [] },
-  { tpl: 'local _q = {4, 2, 7, 1, 9};table.sort(_q);local _med = _q[3];local _f = function(_x) return _x * _med - 3;end;return _f(__SEED) % 41', vars: [] },
-  { tpl: 'local _c = 0;local _i = 1;while _i < 24 do _i = _i * 2;_c = _c + 1;end;if _c > 3 then return _c * __SEED % 13 else return _c end', vars: [] }
-];
-
-function buildDecoyPrototypes(root, count) {
-  let built = 0;
-  const attachTo = p => {
-    const extra = randomInteger(0, 2);
-    for (let k = 0; k < extra && built < count; k++) {
-      const snip = DECOY_SNIPPETS[randomInteger(0, DECOY_SNIPPETS.length - 1)];
-      const src = snip.tpl
-        .replace(/__SEED/g, () => String(randomInteger(11, 997)))
-        .replace(/_t2/g, () => randomInteger(0, 1) === 0 ? '{}' : 'nil');
-      try {
-        const tokens = tokenizeLua(src);
-        const parser = new LuaParser(tokens);
-        const ast = parser.parse();
-        const comp = new LuaBytecodeCompiler();
-        for (const stmt of ast.body) comp.compileStmt(stmt);
-        const proto = comp.compileFunction();
-        randomizeRegisterLayout(proto);
-        injectJunkPrototype(proto, null);
-        p.functions.push(proto);
-        built++;
-      } catch (e) { /* snippet nào lỗi thì bỏ qua, không ảnh hưởng build chính */ }
-    }
-    for (const child of p.functions) {
-      if (built < count) attachTo(child);
-    }
-  };
-  attachTo(root);
-  return built;
-}
-// ============================================================
-// CIPHER CORE v3 — ARX-4W
-// Vá lỗ hỏng số 1 của bản cũ: keystream chỉ 2 half-round. Bản v3 chạy
-// 12 half-round (6 vòng đôi) + feed-forward whitening + counter/nonce
-// trộn sâu vào trạng thái + hoán vị quay (rotation) và hằng số vòng
-// SINH NGẪU NHIÊN THEO TỪNG BUILD → không còn fingerprint cố định.
-// Mọi phép tính đều Neo-float (giá trị nguyên < 2^53) để JS và Lua cho
-// kết quả bit-đúng giống nhau trên mọi build (Luau/LuaJIT/5.1-5.4).
-// ============================================================
 function u32(x) { return x >>> 0; }
 function bx32(a, b) { return (u32(a) ^ u32(b)) >>> 0; }
 function add32(a, b) { return (a + b) >>> 0; }
@@ -2002,88 +1691,39 @@ function rotl32(x, n) {
   if (n === 0) return x;
   return u32((x << n) | (x >>> (32 - n)));
 }
-function mod32(x) { return ((x % 4294967296) + 4294967296) % 4294967296; }
 
-// Lịch khóa: 12 byte Capsule → trạng thái 512-bit (K, RC, rotations, hệ số
-// diffusion). Đối tác Lua sinh code tương ứng nằm ở phần runtime-generator.
-function makeStreamKeys(keys) {
-  const k = keys;
-  const M = 4294967296;
-  const K0 = mod32(k.payloadFirstKey + k.payloadSecondKey * 7919 + 13);
-  const K1 = mod32(k.operandKey * 104729 + k.payloadFirstKey * 227 + 5);
-  const K2 = mod32(k.payloadSecondKey * 3571 + k.rollSeed * 101 + 3);
-  const K3 = mod32(k.payloadFirstKey * k.payloadSecondKey + k.rollSeed * k.rollSeed + 9973);
-  const RC = [
-    mod32(k.firstKey * 40503 + k.kTen * 60737 + 1013904223),
-    mod32(k.secondKey * 2246822519 % M + k.kEleven * 461817 + 1997),
-    mod32(k.bytecodeKey * 3266489917 % M + k.kTwelve * 69069 + 668265263),
-    mod32(k.flowKeyA * 597399067 + k.flowKeyB * 234521 + 951274213)
-  ];
-  const r1 = 4 + (k.kTen % 26);
-  const r2 = 4 + (k.kEleven % 26);
-  const r3 = 4 + (k.kTwelve % 26);
-  const dseed = (k.firstKey * 131 + k.secondKey * 61 + k.bytecodeKey * 29 + k.operandKey * 17 + 7) % 65537;
-  return {
-    K0, K1, K2, K3, RC, r1, r2, r3, dseed,
-    keyA: k.firstKey,
-    keyB: k.secondKey,
-    c1: 3 + 2 * (k.rollSeed % 4),          // 3,5,7,9
-    c2: 29 + 2 * (k.kTen % 28),            // 29..83 lẻ
-    P1: 11 + 2 * (k.kEleven % 7),          // hệ số chain, lẻ
-    P2: 13 + 2 * (k.kTwelve % 9),
-    P3: 17 + 2 * (k.kTen % 11),
-    counterMul: 65579,
-    nonceMul: 2654435761 % M
-  };
+// Nửa vòng ARX (JS) — bản Lua tương ứng nằm trong runtime
+function arxHalf(w0, w1, w2, w3, rc1, rc2) {
+  w0 = (w0 + w1 + rc1) >>> 0;
+  w3 = rotl32(bx32(w3, w0), 16);
+  w2 = (w2 + w3 + rc2) >>> 0;
+  w1 = rotl32(bx32(w1, w2), 12);
+  return [w0, w1, w2, w3];
 }
 
-// Một nửa vòng ARX (4 từ, 2 phép quay) — đối xứng với __arxhalf phía Lua
-function arxHalfJS(x, rcA, rcB, rotA, rotB) {
-  x[0] = add32(x[0], add32(x[1], rcA));
-  x[3] = rotl32(bx32(x[3], x[0]), rotA);
-  x[2] = add32(x[2], add32(x[3], rcB));
-  x[1] = rotl32(bx32(x[1], x[2]), rotB);
-}
-
-// 16 byte keystream cho block thứ `blockIndex` (poison bắt đầu = 0, chỉ bị
-// dịch chuyển khi probe mềm phát hiện can thiệp lúc runtime)
-function arxKeystreamBlock(stream, blockIndex, poison) {
-  const M = 4294967296;
-  const mix = mod32(blockIndex * stream.counterMul + poison * 7919);
-  const nonce = mod32(blockIndex * stream.nonceMul);
-  const x = [
-    stream.K0,
-    stream.K1,
-    (stream.K2 + mix) % M,
-    bx32(stream.K3, nonce)
-  ];
-  const y = [x[0], x[1], x[2], x[3]];
-  for (let round = 0; round < 6; round++) {
-    arxHalfJS(x, stream.RC[0], stream.RC[1], stream.r1, stream.r2);
-    arxHalfJS(x, stream.RC[2], stream.RC[3], stream.r3, stream.r1);
+function arxBytesLE(words) {
+  const out = [];
+  for (const w of words) {
+    out.push(w % 256, Math.floor(w / 256) % 256, Math.floor(w / 65536) % 256, Math.floor(w / 16777216) % 256);
   }
-  const out = [
-    (x[0] + y[0]) % M, (x[1] + y[1]) % M, (x[2] + y[2]) % M, (x[3] + y[3]) % M
-  ];
-  const bytes = new Array(16);
-  for (let w = 0; w < 4; w++) {
-    bytes[w * 4] = out[w] % 256;
-    bytes[w * 4 + 1] = Math.floor(out[w] / 256) % 256;
-    bytes[w * 4 + 2] = Math.floor(out[w] / 65536) % 256;
-    bytes[w * 4 + 3] = Math.floor(out[w] / 16777216) % 256;
-  }
-  return bytes;
+  return out;
 }
 
-// Mask diffusion theo vị trí (1-based) — hệ số c1/c2 sinh theo build
-function diffusionMask(stream, p1) {
-  return (stream.keyA * stream.c1
-    + ((p1 % 65536) * stream.c2) % 256
-    + (((p1 % 251) * (p1 % 251)) % 251) * stream.keyB) % 256;
+// Keystream 16 byte cho block thứ b
+function streamBlock(W0, W1, W2, W3, b) {
+  let w0 = W0, w1 = W1, w2 = add32(W2, (b * 65579) % 4294967296), w3 = W3;
+  [w0, w1, w2, w3] = arxHalf(w0, w1, w2, w3, ARX_RC_A1, ARX_RC_A2);
+  [w0, w1, w2, w3] = arxHalf(w0, w1, w2, w3, ARX_RC_B1, ARX_RC_B2);
+  return arxBytesLE([w0, w1, w2, w3]);
+}
+
+// Mask diffusion theo vị trí (p1 = vị trí 1-based)
+function diffusionMask(keyA, keyB, p1) {
+  return (keyA + ((p1 % 65536) * 31) % 256 + (((p1 % 251) * (p1 % 251)) % 251 * keyB) % 251) % 256;
 }
 
 // ============================================================
-// PAYLOAD ALPHABET / SBOX / CHUỖI BASE94
+// PAYLOAD ALPHABET / SBOX / LITERALS
 // ============================================================
 function createPayloadAlphabet() {
   const src = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{}\\|;:'\",.<>/?~`";
@@ -2127,21 +1767,15 @@ function luaEncodedIdentifierLiteral(value) {
   return '"' + Array.from(bytes, b => '\\' + String(b).padStart(3, '0')).join('') + '"';
 }
 
-// ============================================================
-// ENCODE PAYLOAD — pipeline đầy đủ:
-// plain → chuỗi diffusion (feedback mã hóa) → cộng keystream ARX-4W
-// → S-Box hoán vị → đóng gói base94 + byte đệm ngẫu nhiên.
-// Decrypt phía Lua chạy đúng chiều ngược với cùng keystream.
-// ============================================================
+// Mã hoá payload: raw -> diffusion -> ARX stream -> sbox -> base94 packing
 function encodePayloadAlphabet(bytes, keys) {
   const a = keys.alphabet;
   const sbox = keys.payloadSBox;
-  const stream = keys.stream;
+  const { W0, W1, W2, W3, dseed, keyA, keyB } = keys.stream;
   let out = '';
-  let prev = stream.dseed;
+  let prev = dseed;
   let ksCache = null;
   let ksBlockIdx = -1;
-  const M = 4294967296;
   for (let base = 0; base < bytes.length; base += 8192) {
     const count = Math.min(8192, bytes.length - base);
     const randomWords = new Uint32Array(count);
@@ -2153,91 +1787,51 @@ function encodePayloadAlphabet(bytes, keys) {
     for (let j = 0; j < count; j++) {
       const i = base + j;
       const p1 = i + 1;
-      const mm = diffusionMask(stream, p1);
+      const mm = diffusionMask(keyA, keyB, p1);
       const d = ((bytes[i] + mm + prev) % 256 + 256) % 256;
+      prev = (prev + d * 31 + (p1 % 251) * 17 + dseed * 7) % 65537;
       const bIdx = Math.floor(i / 16);
-      if (bIdx !== ksBlockIdx) { ksCache = arxKeystreamBlock(stream, bIdx, 0); ksBlockIdx = bIdx; }
-      const s = (d + ksCache[i % 16]) % 256;
+      if (bIdx !== ksBlockIdx) { ksCache = streamBlock(W0, W1, W2, W3, bIdx); ksBlockIdx = bIdx; }
+      const s = (d + ksCache[i % 16]) % 256; // additive stream (mạnh tương đương XOR, decode không cần bit-op)
       const enc = sbox[s];
       const maxPad = Math.floor((94 * 94 - 1 - enc) / 256);
       const packed = enc + (randomWords[j] % (maxPad + 1)) * 256;
       out += a[Math.floor(packed / 94)] + a[packed % 94];
-      // feedback MÃ HÓA (không phải plain) → diffuser tự đồng bộ, chèn/cắt
-      // 1 byte anywhere làm toàn bộ phía sau sai lệch ngay lập tức
-      prev = (prev * 3 + d * stream.P1 + s * stream.P2 + p1 * stream.P3) % 65537;
     }
   }
   return out;
 }
 
-function calculatePayloadChecksum(bytes, keys) {
-  const M1 = 2147483647;
-  const M2 = 2147483629;
-  const stream = keys.stream;
-  let h1 = (keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % M1;
-  let h2 = (keys.firstKey * 4099 + keys.secondKey * 131 + stream.K1 % 1000003 + keys.flowKeyA) % M2;
-  for (let i = 0; i < bytes.length; i++) {
-    const pos = i + 1;
-    h1 = (h1 * 65599 + bytes[i] + keys.firstKey + ((pos % 251) * keys.secondKey)) % M1;
-    h2 = (h2 * 131071 + (bytes[i] + 1) * ((pos % 65521) + 1) + keys.flowKeyB + ((pos % 251) * keys.payloadSecondKey)) % M2;
-  }
-  return [h1, h2];
+// Mã hoá byte hằng số — 3 vòng mask phụ thuộc (ci, bi)
+function constantByteMask(keys, constantIndex, byteIndex) {
+  const ci = constantIndex, bi = byteIndex;
+  const m1 = (keys.firstKey + ((ci % 256) * 43) % 256 + ((bi % 256) * 29) % 256) % 256;
+  const m2 = xorByte(keys.secondKey, (((ci % 128) * 19 + (bi % 128) * 71)) % 256);
+  const m3 = (keys.firstKey + keys.secondKey + ((((ci % 251) * (bi % 251)) % 251) * 13) % 251 + (ci % 97)) % 256;
+  return [m1, m2, m3];
 }
 
-// MAC từng segment: kiểm tính toàn vẹn LAZY — segment nào bị phá chỉ chết
-// đúng lúc được parse, không lộ tổng thể cho phân tích tĩnh.
-function calculateSegmentMac(bytes, segId, segKey) {
-  let h = (segKey * 95279 + segId * 63689 + 5501) % 2147483647;
-  const n = bytes.length;
-  for (let i = 0; i < n; i++) {
-    h = (h * 6367 + bytes[i] + ((i + 1) * 131) % 65521) % 2147483647;
-  }
-  return (h + n * 17) % 2147483647;
+function encodeConstantByte(value, keys, constantIndex, byteIndex) {
+  const [m1, m2, m3] = constantByteMask(keys, constantIndex, byteIndex);
+  return xorByte(xorByte(xorByte(value, m1), m2), m3);
 }
 
-// Luồng XOR per-segment (dùng cho lazy segments — byte at-rest luôn mã hóa)
-function segmentStreamByte(segKey, segId, offset) {
-  return (segKey * ((segId % 251) + 7) + offset * 61 + segId * 13 + ((offset * offset) % 251) * 7) % 256;
-}
-
-// ============================================================
-// CAPSULE v2 — 12 byte khóa chở qua kênh puzzle-canary. Mask giải phủ
-// xuất phát từ 4 seed puzzle qua ARX-4W 12 half-round (bản cũ 2 half-round
-// đã bị chỉ ra là điểm yếu). JS và Lua dùng cùng công thức.
-// ============================================================
-function capsuleMaskJS(seeds, idx) {
-  const M = 4294967296;
-  const x = [
-    seeds.sA % M,
-    seeds.sB % M,
-    (seeds.sC + idx) % M,
-    seeds.sD % M
-  ];
-  for (let round = 0; round < 6; round++) {
-    arxHalfJS(x, STREAM_RC_TEMPLATE[0], STREAM_RC_TEMPLATE[1], 16, 12);
-    arxHalfJS(x, STREAM_RC_TEMPLATE[2], STREAM_RC_TEMPLATE[3], 7, 16);
-  }
-  return (x[0] + x[1] * 3 + x[2] * 5 + x[3] * 7) % 256;
-}
-
-// Hằng số mask capsule dùng HẰNG (không per-build) để JS và Lua khớp nhau
-// tuyệt đối — độ mạnh nằm ở 12 half-round + seed puzzle 8-bit mỗi bên.
-const STREAM_RC_TEMPLATE = [0x9E3779B9, 0x85EBCA77, 0xC2B2AE3D, 0x27D4EB2F];
-
+// Capsule: 9 byte key XOR với mask ARX phái sinh từ 4 seed puzzle (2 half-round
+// để mask phụ thuộc thực sự vào idx)
 function createKeyCapsule(keys, seeds) {
-  const values = [
-    keys.firstKey, keys.secondKey, keys.bytecodeKey, keys.operandKey,
-    keys.payloadFirstKey, keys.payloadSecondKey, keys.rollSeed, keys.flowKeyA,
-    keys.flowKeyB, keys.kTen, keys.kEleven, keys.kTwelve
-  ];
+  const values = [keys.firstKey, keys.secondKey, keys.bytecodeKey, keys.operandKey, keys.payloadFirstKey, keys.payloadSecondKey, keys.rollSeed, keys.flowKeyA, keys.flowKeyB];
   const capsule = [];
-  for (let i = 1; i <= values.length; i++) {
-    capsule.push(bx32(values[i - 1], capsuleMaskJS(seeds, i)));
+  for (let i = 1; i <= 9; i++) {
+    let [w0, w1, w2, w3] = arxHalf(seeds.sA, seeds.sB, (seeds.sC + i) % 4294967296, seeds.sD, ARX_RC_A1, ARX_RC_A2);
+    [w0, w1, w2, w3] = arxHalf(w0, w1, (w2 + i) % 4294967296, w3, ARX_RC_B1, ARX_RC_B2);
+    // mask lấy từ TOÀN BỘ 4 từ trạng thái để mọi bit của idx đều tham gia
+    const mask = (w0 + w1 * 3 + w2 * 5 + w3 * 7) % 256;
+    capsule.push(xorByte(values[i - 1], mask));
   }
   return capsule;
 }
 
-// Chuỗi canary + puzzle tính seed (giữ cơ chế của bản cũ — proven)
+// Chuỗi canary + chuỗi puzzle → 4 seed (giá trị tính cả 2 bên giống nhau)
 function createCanaryPuzzles() {
   const pool = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   const strings = [];
@@ -2278,348 +1872,17 @@ function createCanaryPuzzles() {
   }
   return { strings, exprs, values };
 }
-// ============================================================
-// CONSTANT CODEC v3 — vá lỗ hỏng số 4: 3-layer XOR cố định.
-// Mỗi build sinh 5-8 "công thức codec" gồm 2-4 lớp trộn ngẫu nhiên
-// (xor/add/sub/rot8/sbox/feedback), recipe áp dụng cho hằng số được suy
-// ra từ chỉ số hằng số → không byte nào tiết lộ công thức, hai build
-// liên tiếp có bộ codec hoàn toàn khác nhau. Bộ giải Lua được SINH CODE
-// theo đúng recipe của build.
-// ============================================================
-function createCodecRecipes() {
-  const recipes = [];
-  const count = randomInteger(5, 8);
-  for (let r = 0; r < count; r++) {
-    const ops = [];
-    const len = randomInteger(2, 4);
-    for (let j = 0; j < len; j++) {
-      const pick = randomInteger(0, 5);
-      if (pick === 0) ops.push({ t: 'xor', k: randomInteger(1, 255) });
-      else if (pick === 1) ops.push({ t: 'add', k: randomInteger(1, 255) });
-      else if (pick === 2) ops.push({ t: 'sub', k: randomInteger(1, 255) });
-      else if (pick === 3) ops.push({ t: 'rol' });
-      else if (pick === 4) ops.push({ t: 'sbox' });
-      else ops.push({ t: 'pos', m1: randomInteger(29, 227), m2: randomInteger(17, 199), m3: randomInteger(1, 255) });
-    }
-    recipes.push(ops);
+
+function createRandomOpcodeMap() {
+  const avail = Array.from({ length: 256 }, (_, i) => i);
+  for (let i = avail.length - 1; i > 0; i--) {
+    const j = randomInteger(0, i);
+    [avail[i], avail[j]] = [avail[j], avail[i]];
   }
-  // đảm bảo không có recipe nào toàn lớp yếu giống nhau
-  for (const ops of recipes) {
-    const kinds = new Set(ops.map(o => o.t));
-    if (kinds.size === 1 && ops[0].t === 'xor') ops.push({ t: 'rol' }, { t: 'pos', m1: 73, m2: 41, m3: randomInteger(1, 255) });
-  }
-  return {
-    recipes,
-    step: randomInteger(3, 61),
-    off: randomInteger(0, 60),
-    fbInit: 41,
-    fbSeed: randomInteger(7, 233)
-  };
+  const m = {};
+  VM_OPCODE_NAMES.forEach((n, i) => { m[n] = avail[i]; });
+  return m;
 }
-
-function rol8(v, r) {
-  v %= 256; r %= 8;
-  if (r === 0) return v;
-  return ((v * Math.pow(2, r)) % 256) + Math.floor(v / Math.pow(2, 8 - r));
-}
-
-function codecEncodeByte(codec, recipeId, b, ci, bi, prevEnc) {
-  let v = b;
-  const ops = codec.recipes[recipeId];
-  for (const op of ops) {
-    if (op.t === 'xor') v = v ^ op.k;
-    else if (op.t === 'add') v = (v + op.k) % 256;
-    else if (op.t === 'sub') v = (v - op.k + 256) % 256;
-    else if (op.t === 'rol') v = rol8(v, 1 + (ci + bi) % 7);
-    else if (op.t === 'sbox') v = codec.sbox[v];
-    else v = v ^ ((ci * op.m1 + bi * op.m2 + op.m3) % 256);
-  }
-  v = (v ^ ((prevEnc + codec.fbSeed) % 256)) % 256;
-  return (v + 256) % 256;
-}
-
-function codecRecipeIndex(codec, ci) {
-  return (ci * codec.step + codec.off) % codec.recipes.length;
-}
-
-// Sinh chuỗi Lua giải mã cho recipe (áp dụng ngược thứ tự lớp:
-// fb-inverse chạy ĐẦU vì fb được áp dụng CUỐI cùng lúc encode)
-const CI_VAR = '__ci', BI_VAR = '__bi';
-
-function codecDecodeChainLua(codec, recipeId) {
-  const ops = codec.recipes[recipeId];
-  const parts = [`__v=__x32(__v,(__pe+${codec.fbSeed})%256);`];
-  for (let j = ops.length - 1; j >= 0; j--) {
-    const op = ops[j];
-    if (op.t === 'xor') parts.push(`__v=__x32(__v,${op.k});`);
-    else if (op.t === 'add') parts.push(`__v=(__v-${op.k})%256;`);
-    else if (op.t === 'sub') parts.push(`__v=(__v+${op.k})%256;`);
-    else if (op.t === 'rol') parts.push(`__v=__ror8(__v,1+(${CI_VAR}+${BI_VAR})%7);`);
-    else if (op.t === 'sbox') parts.push(`__v=__SINV_C[__v+1];`);
-    else parts.push(`__v=__x32(__v,(${CI_VAR}*${op.m1}+${BI_VAR}*${op.m2}+${op.m3})%256);`);
-  }
-  return parts.join('');
-}
-
-// Sinh toàn bộ khối __decode Lua cho codec của build này
-function codecDecoderLua(codec) {
-  const branches = codec.recipes.map((ops, r) =>
-    `if __rid==${r} then ${codecDecodeChainLua(codec, r).replace(/__v=/g, '__v=')}end;`);
-  return [
-    'local __POW8={}do local p=1.0 for i=1,9 do __POW8[i]=p;p=p*2.0 end end',
-    'local __rol8=function(v,r)v=v%256;r=r%8;if r==0 then return v end;return (v*__POW8[r+1])%256+__floor(v/__POW8[9-r]) end',
-    'local __ror8=function(v,r)return __rol8(v,(8-r)%8) end',
-    // __pe nạp poison — probe mềm phát hiện can thiệp thì mọi hằng số giải
-    // SAU ĐÓ bị lệch ngầm (script vẫn "chạy" nhưng dữ liệu sai dần)
-    '__DEC=function(chunks,__ci)',
-    'local __o={};local __bi=0;local __pe=(' + codec.fbInit + '*__ci+' + codec.fbSeed + '+__poison*197)%256;local __rid=(' + CI_VAR + '*' + codec.step + '+' + codec.off + ')%' + codec.recipes.length + ';',
-    'for __pi=1,#chunks do local __pt=chunks[__pi];for __j=1,#__pt do __bi=__bi+1;local __enc=__BYTE(__pt,__j);local __v=__enc;' + branches.join('') + '__o[#__o+1]=__CHAR(__v);__pe=__enc end end;',
-    'return __CONCAT(__o) end'
-  ].join('\n');
-}
-
-// ============================================================
-// SERIALIZER v3 — payload phẳng chia segment:
-//   [segCount][len+mac từng seg][xoredLen][vùng XOR][ckA][ckB]
-// Byte của TỪNG segment con luôn ở trạng thái mã hóa lúc nghỉ; chỉ giải
-// phóng plaintext nhất thoáng khi parse (lazy). Mỗi seg có MAC riêng nên
-// phá chỗ nào chết chỗ đó, không có bản vá cục bộ.
-// ============================================================
-function appendVarint(t, v) {
-  if (!Number.isSafeInteger(v) || v < 0) throw new Error('Varint không hợp lệ.');
-  do {
-    let b = v % 128;
-    v = Math.floor(v / 128);
-    if (v > 0) b += 128;
-    t.push(b);
-  } while (v > 0);
-}
-
-// Ghi 1 prototype (KHÔNG đệ quy con — con thành tham chiếu segment)
-function writeProtoBytes(p, opcodeMap, keys, childSegIds) {
-  const out = [];
-  appendVarint(out, p.parameterCount);
-  appendVarint(out, p.maxRegister);
-  appendVarint(out, p.registerOffset);
-  appendVarint(out, p.isVararg ? 1 : 0);
-  appendVarint(out, p.upvalues.length);
-  for (const d of p.upvalues) { appendVarint(out, d[0]); appendVarint(out, d[1]); }
-  const fresh = [...(p.freshRegs || [])].sort((a, b) => a - b);
-  appendVarint(out, fresh.length);
-  for (const r of fresh) appendVarint(out, r);
-  const n = p.soa.opcodes.length;
-  appendVarint(out, n);
-  const flowGuards = [];
-  let roll = keys.rollSeed;
-  const FPRIMES = [17, 23, 43, 59, 61, 67, 71, 73];
-  for (let i = 0; i < n; i++) {
-    const pos = i + 1;
-    const opName = p.soa.opcodes[i];
-    const opNum = opcodeMap[opName];
-    if (opNum === undefined) throw new LuaToolError('Opcode lạ khi serialize: ' + opName, 1, 1);
-    const opcodeKey = (keys.bytecodeKey + pos * 31 + keys.operandKey * 7 + roll) % 256;
-    const encOp = opNum ^ opcodeKey;
-    appendVarint(out, encOp);
-    roll = (encOp + roll * 17 + pos) % 256;
-    const fields = [
-      p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i],
-      p.soa.regE[i] || 0, p.soa.regF[i] || 0, p.soa.regG[i] || 0, p.soa.regH[i] || 0
-    ];
-    let guard = (encOp * 31 + pos * 79 + keys.flowKeyA * 97 + keys.flowKeyB * 101) % 65521;
-    for (let j = 0; j < 8; j++) {
-      guard = (guard + (fields[j] % 65521) * FPRIMES[j]) % 65521;
-      const mask = (keys.bytecodeKey + pos * 37 + keys.operandKey + (j + 1) * 53 + pos * j * 7) % 256;
-      appendVarint(out, fields[j] ^ mask);
-    }
-    flowGuards.push(guard);
-  }
-  appendVarint(out, p.constants.length);
-  const codec = keys.codec;
-  for (let ci = 0; ci < p.constants.length; ci++) {
-    const k = p.constants[ci];
-    const recipeId = codecRecipeIndex(codec, ci + 1);
-    if (k.type === 'String') {
-      appendVarint(out, 1);
-      // k.value là byte-string từ lexer (char 0-255), không encode UTF-8 lần nữa
-      const all = Array.from(k.value, c => c.charCodeAt(0));
-      for (const byte of all) if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa byte không hợp lệ.', 1, 1);
-      let prevEnc = (codec.fbInit * (ci + 1) + codec.fbSeed) % 256;
-      let bi = 0;
-      const len = all.length;
-      let chunkCount = 1;
-      if (len >= 24) chunkCount = randomInteger(3, Math.min(7, len));
-      else if (len >= 8) chunkCount = randomInteger(2, Math.min(5, len));
-      else if (len >= 4) chunkCount = randomInteger(2, Math.min(3, len));
-      else if (len === 2 || len === 3) chunkCount = randomInteger(1, 2);
-      const bounds = [];
-      if (chunkCount === 1) bounds.push(len);
-      else {
-        const cuts = new Set();
-        while (cuts.size < chunkCount - 1) cuts.add(randomInteger(1, len - 1));
-        const sorted = Array.from(cuts).sort((x, y) => x - y);
-        let prevCut = 0;
-        for (const c of sorted) { bounds.push(c - prevCut); prevCut = c; }
-        bounds.push(len - prevCut);
-      }
-      appendVarint(out, bounds.length);
-      for (const blen of bounds) {
-        const chunk = [];
-        for (let z = 0; z < blen; z++, bi++) {
-          const enc = codecEncodeByte(codec, recipeId, all[bi], ci + 1, bi + 1, prevEnc);
-          prevEnc = enc;
-          chunk.push(enc);
-        }
-        appendBytes(out, chunk);
-      }
-    } else if (k.type === 'Number') {
-      appendVarint(out, 2);
-      const text = Object.is(k.value, -0) ? '-0' : String(k.value);
-      let prevEnc = (codec.fbInit * (ci + 1) + codec.fbSeed) % 256;
-      let bi = 0;
-      const encBytes = stringToUtf8Bytes(text).map(b => {
-        bi++;
-        const enc = codecEncodeByte(codec, recipeId, b, ci + 1, bi, prevEnc);
-        prevEnc = enc;
-        return enc;
-      });
-      appendBytes(out, encBytes);
-    } else if (k.type === 'Boolean') {
-      appendVarint(out, 3);
-      let prevEnc = (codec.fbInit * (ci + 1) + codec.fbSeed) % 256;
-      appendVarint(out, codecEncodeByte(codec, recipeId, k.value ? 1 : 0, ci + 1, 1, prevEnc));
-    } else appendVarint(out, 0);
-  }
-  appendVarint(out, childSegIds.length);
-  for (const id of childSegIds) appendVarint(out, id);
-  appendVarint(out, flowGuards.length);
-  for (const g of flowGuards) appendVarint(out, g);
-  return out;
-}
-
-function appendBytes(t, bytes) {
-  appendVarint(t, bytes.length);
-  for (const b of bytes) t.push(b);
-}
-
-// Dựng toàn bộ segment: duyệt cây, gán segId (root=0), trả về metadata
-function buildSegments(root, opcodeMap, keys) {
-  const segs = []; // {bytes: plaintext byte array, children: [...]}
-  const assign = (p) => {
-    const segId = segs.length;
-    segs.push({ proto: p, childIds: null, bytes: null });
-    return segId;
-  };
-  const walk = (p) => {
-    const segId = assign(p);
-    const childIds = p.functions.map(walk);
-    segs[segId].childIds = childIds;
-    return segId;
-  };
-  walk(root);
-  for (const seg of segs) {
-    seg.bytes = writeProtoBytes(seg.proto, opcodeMap, keys, seg.childIds);
-  }
-  return segs;
-}
-
-// Ghép thành byte-stream hoàn chỉnh trước khi qua lớp mã hóa payload.
-// Trả metadata để runtime nhúng giá trị checksum kỳ vọng.
-// Layout: [segCount][len+mac từng seg][xoredLen][ckA][ckB][vùng XOR]
-function assemblePayloadStream(segs, keys) {
-  const segKey = keys.kTwelve;
-  const stream = [];
-  appendVarint(stream, segs.length);
-  for (let s = 0; s < segs.length; s++) {
-    appendVarint(stream, segs[s].bytes.length);
-    appendVarint(stream, calculateSegmentMac(segs[s].bytes, s, segKey));
-  }
-  appendVarint(stream, segs.reduce((n, s) => n + s.bytes.length, 0));
-  const xored = [];
-  for (let s = 0; s < segs.length; s++) {
-    const body = segs[s].bytes;
-    for (let i = 0; i < body.length; i++) {
-      xored.push(body[i] ^ segmentStreamByte(segKey, s, i));
-    }
-  }
-  const [ckA, ckB] = calculatePayloadChecksum(xored, keys);
-  appendVarint(stream, ckA);
-  appendVarint(stream, ckB);
-  const xoredStart = stream.length;
-  for (const b of xored) stream.push(b);
-  return { bytes: stream, ckA, ckB, xoredStart };
-}
-
-// Hash integrity cho root đã parse (đối chiếu lúc runtime khởi động)
-function calculateRootHash(p, opcodeMap, keys) {
-  let h = 5381;
-  const M = 2147483647;
-  const add = v => {
-    const n = ((v % M) + M) % M;
-    h = (h * 33 + n) % M;
-  };
-  add(p.parameterCount);
-  add(p.maxRegister);
-  add(p.registerOffset);
-  add(p.isVararg ? 1 : 0);
-  for (const d of p.upvalues) { add(d[0]); add(d[1]); }
-  const freshRegisters = [...(p.freshRegs || [])].sort((a, b) => a - b);
-  add(freshRegisters.length);
-  for (const r of freshRegisters) add(r);
-  let roll = keys.rollSeed;
-  for (let i = 0; i < p.soa.opcodes.length; i++) {
-    const pos = i + 1;
-    const opcodeKey = (keys.bytecodeKey + pos * 31 + keys.operandKey * 7 + roll) % 256;
-    const encOp = opcodeMap[p.soa.opcodes[i]] ^ opcodeKey;
-    add(encOp);
-    for (const arr of ['regA', 'regB', 'regC', 'regD', 'regE', 'regF', 'regG', 'regH']) {
-      add(p.soa[arr][i] || 0);
-    }
-    roll = (encOp + roll * 17 + pos) % 256;
-  }
-  for (let ci = 0; ci < p.constants.length; ci++) {
-    const k = p.constants[ci];
-    if (k.type === 'String') {
-      add(1);
-      const bytes = Array.from(k.value, c => c.charCodeAt(0));
-      const rid = codecRecipeIndex(keys.codec, ci + 1);
-      let prevEnc = (keys.codec.fbInit * (ci + 1) + keys.codec.fbSeed) % 256;
-      for (let bi = 0; bi < bytes.length; bi++) {
-        const enc = codecEncodeByte(keys.codec, rid, bytes[bi], ci + 1, bi + 1, prevEnc);
-        prevEnc = enc;
-        add(enc);
-      }
-    } else if (k.type === 'Number') { add(2); add(k.value); }
-    else if (k.type === 'Boolean') { add(3); add(k.value ? 1 : 0); }
-    else add(0);
-  }
-  add(p.functions.length);
-  return h;
-}
-// ============================================================
-// VM GENERATOR v3
-// Runtime 3 lớp IIFE: L0 (canary + puzzle + capsule + blob) →
-// L1 (ARX-4W unlock 12 khóa + probe tier-1) →
-// L2 (payload decode, lazy segment loader + MAC, selfGuard, dispatch
-// đa hình, VM loop, anti-tamper 2 lớp có poison).
-// Toàn bộ số học dùng float-anchor để JS-encode ↔ Lua-decode khớp bit.
-// Slot layout của prototype lúc runtime:
-//   p[1]=param p[2]=maxReg p[3]=regOffset p[4]=vararg p[5]=upvalues
-//   p[6]=opcode ENCODED p[7..14]=trường A..H p[15]=freshRegs p[16]=guards
-//   p[17]=constants p[18]=con (segId) p[19]=cache decode hằng số
-//   p[20]=opcode ĐÃ GIẢI MÃ (tính 1 lần lúc parse — không lặp mỗi lần gọi)
-// ============================================================
-function luaErrBytes(s) {
-  const key = randomInteger(1, 255);
-  const encoded = Array.from(new TextEncoder().encode(s), (value, index) => {
-    const position = index + 1;
-    const mask = (key + position * 73 + position * position * 19) % 256;
-    return value ^ mask;
-  });
-  return '__fail(__err({' + encoded.join(',') + '},' + key + '),0)';
-}
-
-// Lỗi câm: error("",0) — không mở bất kỳ thông tin nào cho người phân tích
-const LUA_SILENT_DIE = '__fail("",0)';
 
 function encodeNumberExpression(n, runtimeProtection = true) {
   if (!Number.isSafeInteger(n)) return String(n);
@@ -2647,29 +1910,255 @@ function encodeNumberExpression(n, runtimeProtection = true) {
   return negative ? '(-' + protectedExpression + ')' : protectedExpression;
 }
 
-function buildRuntimePaddingBlock(runtimeProtection) {
-  const variant = randomInteger(0, 2);
-  const nm = () => '__pad' + randomInteger(100000, 99999999);
-  if (variant === 0) {
-    const names = [nm(), nm(), nm()];
-    return 'do local ' + names[0] + '=' + encodeNumberExpression(randomInteger(1000, 999999), runtimeProtection) +
-      ';local ' + names[1] + '=' + encodeNumberExpression(randomInteger(1000, 999999), runtimeProtection) +
-      ';local ' + names[2] + '=' + encodeNumberExpression(randomInteger(1000, 999999), runtimeProtection) + ';' +
-      names[0] + '=(' + names[0] + '*17+' + names[1] + '*31+' + names[2] + ')%1000003;if ' +
-      names[0] + '==' + names[1] + ' then ' + names[0] + '=' + names[0] + '+1 end end';
+// ============================================================
+// JUNK CODE INJECTION — dead code + flow noise (kiểu Luraph)
+// Chèn lệnh rác không side-effect vào dòng lệnh, remap mọi jump target.
+// Chạy SAU randomizeRegisterLayout nên không đụng độ xáo trộn register.
+// ============================================================
+function injectJunkCode(p) {
+  injectJunkPrototype(p);
+  return p;
+}
+
+function injectJunkPrototype(p) {
+  const n = p.soa.opcodes.length;
+  const maxJunk = Math.min(Math.floor(n * 0.32) + 16, 9000);
+  const rj1 = p.maxRegister + 1;
+  const rj2 = p.maxRegister + 2;
+  p.maxRegister += 2;
+
+  // Hằng số rác cho LOADK (index 1-based trong constants)
+  const junkConstIdx = [];
+  const junkConstCount = Math.min(16, Math.max(3, Math.floor(n / 32)) + 3);
+  for (let k = 0; k < junkConstCount; k++) {
+    p.constants.push({ type: 'Number', value: randomInteger(1, 999983) });
+    junkConstIdx.push(p.constants.length);
   }
-  if (variant === 1) {
-    const names = [nm(), nm()];
-    return 'do local ' + names[0] + '=' + encodeNumberExpression(randomInteger(64, 4096), runtimeProtection) +
-      ';local ' + names[1] + '=' + encodeNumberExpression(randomInteger(64, 4096), runtimeProtection) + ';while ' +
-      names[0] + '>0 do ' + names[1] + '=' + names[1] + '+' + names[0] + '%7;' + names[0] + '=' + names[0] + '-3 end;if ' +
-      names[1] + '>4294967295 then ' + names[1] + '=0 end end';
+
+  const makeJunk = () => {
+    const kind = randomInteger(0, 4);
+    switch (kind) {
+      case 0: return { name: 'NOP', a: 0, b: 0, c: 0, d: 0 };
+      case 1: return { name: 'LOADNIL', a: rj1, b: 0, c: 0, d: 0 };
+      case 2: return randomInteger(0, 1) === 0
+        ? { name: 'MOVE', a: rj1, b: rj2, c: 0, d: 0 }
+        : { name: 'MOVE', a: rj2, b: rj1, c: 0, d: 0 };
+      case 3: return { name: 'LOADK', a: rj1, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 };
+      default: return randomInteger(0, 1) === 0
+        ? { name: 'ADD', a: rj1, b: rj1, c: rj2, d: 0 }
+        : { name: 'SUB', a: rj2, b: rj2, c: rj1, d: 0 };
+    }
+  };
+  const opcodes = [], regA = [], regB = [], regC = [], regD = [];
+  const junkBefore = new Array(n + 1).fill(0);
+  const leadingJunk = randomInteger(2, 4);
+  const trailingJunk = randomInteger(2, 4);
+  let inserted = leadingJunk;
+  for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
+  for (let i = 0; i < n; i++) {
+    if (inserted < maxJunk && randomInteger(0, 99) < 20) {
+      const j = makeJunk();
+      // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
+      // tránh nil arithmetic khi register chưa từng được ghi
+      const group = (j.name === 'ADD' || j.name === 'SUB') ? [
+        { name: 'LOADK', a: j.b, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 },
+        { name: 'LOADK', a: j.c, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 },
+        j
+      ] : [j];
+      for (const inst of group) {
+        opcodes.push(inst.name); regA.push(inst.a); regB.push(inst.b); regC.push(inst.c); regD.push(inst.d);
+        inserted++;
+      }
+    }
+    junkBefore[i] = inserted;
+    opcodes.push(p.soa.opcodes[i]);
+    regA.push(p.soa.regA[i]); regB.push(p.soa.regB[i]); regC.push(p.soa.regC[i]); regD.push(p.soa.regD[i]);
   }
-  const names = [nm(), nm(), nm()];
-  return 'do local ' + names[0] + '={' + encodeNumberExpression(randomInteger(5, 99), runtimeProtection) + ',' +
-    encodeNumberExpression(randomInteger(5, 99), runtimeProtection) + '};local ' + names[1] + '=0;for ' + names[2] + '=1,2 do ' +
-    names[1] + '=' + names[1] + '+' + names[0] + '[' + names[2] + ']*' + names[2] + ' end;if ' +
-    names[1] + '%2==0 then ' + names[1] + '=' + names[1] + '+1 end end';
+  junkBefore[n] = inserted;
+  for (let i = 0; i < trailingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
+
+  p.soa = { opcodes, regA, regB, regC, regD };
+
+  // Remap jump target: target t cũ (1-based trên dòng lệnh thật) sang đánh số mới.
+  // Lệnh thật thứ i (0-based) giờ nằm tại pc = i + 1 + junkBefore[i].
+  for (let i = 0; i < n; i++) {
+    const name = p.soa.opcodes[i + inserted] ? p.soa.opcodes[i + junkBefore[i]] : null;
+    const newIdx = i + junkBefore[i];
+    const name2 = p.soa.opcodes[newIdx];
+    const field = name2 === 'JMP' ? 'regA' : name2 === 'JMPIF' || name2 === 'JMPIFNOT' ? 'regB' : name2 === 'FORLOOP' ? 'regD' : name2 === 'TFORLOOP' ? 'regC' : null;
+    if (!field) continue;
+    const t = p.soa[field][newIdx];
+    if (t === undefined || t === 0) continue;
+    p.soa[field][newIdx] = (t <= n) ? t + junkBefore[t - 1] : n + inserted + trailingJunk + 1;
+  }
+
+  for (const child of p.functions) injectJunkPrototype(child);
+}
+
+// ============================================================
+// SERIALIZER v2
+// ============================================================
+function appendVarint(t, v) {
+  if (!Number.isSafeInteger(v) || v < 0) throw new Error('Varint không hợp lệ.');
+  do {
+    let b = v % 128;
+    v = Math.floor(v / 128);
+    if (v > 0) b += 128;
+    t.push(b);
+  } while (v > 0);
+}
+function appendBytes(t, bytes) {
+  appendVarint(t, bytes.length);
+  for (const b of bytes) t.push(b);
+}
+
+function serializePrototype(p, opcodeMap, keys) {
+  const out = [];
+  function write(c) {
+    appendVarint(out, c.parameterCount);
+    appendVarint(out, c.maxRegister);
+    appendVarint(out, c.registerOffset);
+    appendVarint(out, c.isVararg ? 1 : 0);
+    appendVarint(out, c.upvalues.length);
+    for (const d of c.upvalues) { appendVarint(out, d[0]); appendVarint(out, d[1]); }
+    const fresh = c.freshRegs || [];
+    appendVarint(out, fresh.length);
+    for (const r of fresh) appendVarint(out, r);
+    appendVarint(out, c.soa.opcodes.length);
+    const flowGuards = [];
+    let roll = keys.rollSeed;
+    for (let i = 0; i < c.soa.opcodes.length; i++) {
+      const pos = i + 1;
+      const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + roll) % 256);
+      const encodedOpcode = xorByte(opcodeMap[c.soa.opcodes[i]], opcodeKey);
+      appendVarint(out, encodedOpcode);
+      roll = (encodedOpcode + roll * 17 + pos) % 256;
+      const fields = [c.soa.regA[i], c.soa.regB[i], c.soa.regC[i], c.soa.regD[i]];
+      flowGuards.push((encodedOpcode * 31 + (fields[0] % 65521) * 17 + (fields[1] % 65521) * 23 + (fields[2] % 65521) * 43 + (fields[3] % 65521) * 59 + pos * 71 + keys.flowKeyA * 97 + keys.flowKeyB * 131) % 65521);
+      for (let fi = 0; fi < 4; fi++) {
+        const mask = xorByte(keys.bytecodeKey, (pos * 37 + keys.operandKey + (fi + 1) * 53 + pos * fi * 7) % 256);
+        appendVarint(out, xorInt(fields[fi], mask));
+      }
+    }
+    appendVarint(out, c.constants.length);
+    for (let ci = 0; ci < c.constants.length; ci++) {
+      const k = c.constants[ci];
+      if (k.type === 'String') {
+        appendVarint(out, 1);
+        // k.value là byte-string từ lexer (char 0-255) — KHÔNG encode UTF-8 lần nữa
+        const all = Array.from(k.value, c => c.charCodeAt(0));
+        for (const byte of all) if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
+        const len = all.length;
+        let chunkCount = 1;
+        if (len >= 24) chunkCount = randomInteger(3, Math.min(7, len));
+        else if (len >= 8) chunkCount = randomInteger(2, Math.min(5, len));
+        else if (len >= 4) chunkCount = randomInteger(2, Math.min(3, len));
+        else if (len === 2 || len === 3) chunkCount = randomInteger(1, 2);
+        const bounds = [];
+        if (chunkCount === 1) bounds.push(len);
+        else {
+          const cuts = new Set();
+          while (cuts.size < chunkCount - 1) cuts.add(randomInteger(1, len - 1));
+          const sorted = Array.from(cuts).sort((x, y) => x - y);
+          let prevCut = 0;
+          for (const c of sorted) { bounds.push(c - prevCut); prevCut = c; }
+          bounds.push(len - prevCut);
+        }
+        appendVarint(out, bounds.length);
+        let bi = 0;
+        for (const blen of bounds) {
+          const chunk = [];
+          for (let z = 0; z < blen; z++, bi++) chunk.push(encodeConstantByte(all[bi], keys, ci + 1, bi + 1));
+          appendBytes(out, chunk);
+        }
+      } else if (k.type === 'Number') {
+        appendVarint(out, 2);
+        appendBytes(out, stringToUtf8Bytes(Object.is(k.value, -0) ? '-0' : String(k.value)).map((b, bi) => encodeConstantByte(b, keys, ci + 1, bi + 1)));
+      } else if (k.type === 'Boolean') {
+        appendVarint(out, 3);
+        appendVarint(out, encodeConstantByte(k.value ? 1 : 0, keys, ci + 1, 1));
+      } else appendVarint(out, 0);
+    }
+    appendVarint(out, c.functions.length);
+    for (const f of c.functions) write(f);
+    appendVarint(out, flowGuards.length);
+    for (const guard of flowGuards) appendVarint(out, guard);
+  }
+  write(p);
+  return out;
+}
+
+function calculateHash(p, opcodeMap, keys, h = 5381) {
+  const M = 2147483647;
+  const add = v => {
+    const n = ((v % M) + M) % M;
+    h = (h * 33 + n) % M;
+  };
+  add(p.parameterCount);
+  add(p.maxRegister);
+  add(p.registerOffset);
+  add(p.isVararg ? 1 : 0);
+  for (const d of p.upvalues) { add(d[0]); add(d[1]); }
+  const freshRegisters = [...(p.freshRegs || [])].sort((a, b) => a - b);
+  add(freshRegisters.length);
+  for (const r of freshRegisters) add(r);
+  let roll = keys.rollSeed;
+  for (let i = 0; i < p.soa.opcodes.length; i++) {
+    const pos = i + 1;
+    const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + roll) % 256);
+    const encodedOpcode = xorByte(opcodeMap[p.soa.opcodes[i]], opcodeKey);
+    const fs = [encodedOpcode, p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i]];
+    for (const x of fs) add(x);
+    roll = (encodedOpcode + roll * 17 + pos) % 256;
+  }
+  for (let ci = 0; ci < p.constants.length; ci++) {
+    const k = p.constants[ci];
+    if (k.type === 'String') {
+      add(1);
+      const bytes = Array.from(k.value, c => c.charCodeAt(0));
+      for (let bi = 0; bi < bytes.length; bi++) add(encodeConstantByte(bytes[bi], keys, ci + 1, bi + 1));
+    } else if (k.type === 'Number') { add(2); add(k.value); }
+    else if (k.type === 'Boolean') { add(3); add(k.value ? 1 : 0); }
+    else add(0);
+  }
+  for (const c of p.functions) h = calculateHash(c, opcodeMap, keys, h);
+  return h;
+}
+
+function calculatePayloadChecksum(bytes, keys) {
+  const M1 = 2147483647;
+  const M2 = 2147483629;
+  let h1 = (keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % M1;
+  let h2 = (keys.firstKey * 4099 + keys.secondKey * 131 + keys.operandKey * 17 + keys.flowKeyA) % M2;
+  for (let i = 0; i < bytes.length; i++) {
+    const pos = i + 1;
+    h1 = (h1 * 65599 + bytes[i] + keys.firstKey + ((pos % 251) * keys.secondKey)) % M1;
+    h2 = (h2 * 131071 + (bytes[i] + 1) * ((pos % 65521) + 1) + keys.flowKeyB + ((pos % 251) * keys.payloadSecondKey)) % M2;
+  }
+  return [h1, h2];
+}
+// ============================================================
+// VM GENERATOR v2
+// Runtime 3 lớp IIFE: L0 (canary + puzzle -> seeds) -> L1 (ARX,
+// capsule -> 9 key) -> L2 (payload loader + guards + VM).
+// Mọi phép tính integrity dùng float-anchor (.0) để chạy giống nhau
+// trên Lua 5.1 / Luau / Lua 5.3 32-bit int / 64-bit / LuaJIT.
+// ============================================================
+
+function luaErrBytes(s) {
+  const key = randomInteger(1, 255);
+  const encoded = Array.from(new TextEncoder().encode(s), (value, index) => {
+    const position = index + 1;
+    const mask = (key + position * 73 + position * position * 19) % 256;
+    return xorByte(value, mask);
+  });
+  return '__fail(__err({' + encoded.join(',') + '},' + key + '),0)';
+}
+
+function buildRuntimePaddingBlock(runtimeProtection = true) {
+  const names = Array.from({ length: 3 }, () => '__pad' + randomInteger(10000, 99999999));
+  const values = Array.from({ length: 3 }, () => randomInteger(1000, 999999));
+  return 'do local ' + names[0] + '=' + encodeNumberExpression(values[0], runtimeProtection) + ';local ' + names[1] + '=' + encodeNumberExpression(values[1], runtimeProtection) + ';local ' + names[2] + '=' + encodeNumberExpression(values[2], runtimeProtection) + ';' + names[0] + '=('+names[0]+'*17+'+names[1]+'*31+'+names[2]+')%1000003;if '+names[0]+'=='+names[1]+' then '+names[0]+'='+names[0]+'+1 end end';
 }
 
 function splitPayloadString(value, count) {
@@ -2688,739 +2177,408 @@ function splitPayloadString(value, count) {
   return parts;
 }
 
-// ============================================================
-// HANDLER BODIES — sinh thân lệnh theo bảng slot ({a,b,c,d} → tên biến).
-// FUSE dùng 2 bảng slot (a..d cho lệnh 1, e..h cho lệnh 2).
-// ============================================================
-function createHandlerFactory() {
-  let tmpN = 0;
-  const tmp = () => '__t' + (++tmpN) + 'q';
+// ---------- biểu đồ bucket cho dispatch ----------
+function assignOpcodeBuckets(opcodeMap) {
+  const names = Object.keys(opcodeMap);
+  const buckets = {};
+  const counts = [0, 0, 0];
+  for (const n of names) {
+    const b = randomInteger(1, 3);
+    buckets[n] = b;
+    counts[b - 1]++;
+  }
+  for (let b = 0; b < 3; b++) {
+    if (counts[b] === 0) {
+      const donorIdx = [0, 1, 2].filter(i => i !== b && counts[i] > 1)[0];
+      if (donorIdx !== undefined) {
+        const donorName = names.find(n => buckets[n] === donorIdx + 1);
+        if (donorName) { buckets[donorName] = b + 1; counts[donorIdx]--; counts[b]++; }
+      }
+    }
+  }
+  return buckets;
+}
 
-  const binV = opExpr => slot => [
-    `__set(__r,${slot.a},${opExpr(`__get(__r,${slot.b})`, `__get(__r,${slot.c})`)});`,
-    () => { const x = tmp(), y = tmp(); return `local ${x}=__get(__r,${slot.b});local ${y}=__get(__r,${slot.c});__set(__r,${slot.a},${opExpr(x, y)});`; },
-    () => { const x = tmp(), y = tmp(); return `local ${y}=__get(__r,${slot.c});local ${x}=__get(__r,${slot.b});__set(__r,${slot.a},${opExpr(x, y)});`; }
+// ---------- biến thể thân lệnh (VM mutation) ----------
+function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
+  let tmpCounter = 0;
+  const tmp = () => '__t' + (++tmpCounter) + 'q';
+  const junk = () => {
+    if (randomInteger(0, 9) >= 5) return '';
+    const rr = randomInteger(1, Math.max(1, Math.min(maxRegister, 2048)));
+    const u = tmp();
+    const kind = randomInteger(0, 2);
+    if (kind === 0) return `local ${u}=__get(__r,${rr});`;
+    // type-guard: register có thể chứa table/string/boolean — chỉ tính toán khi là number
+    if (kind === 1) return `local ${u}=type(__get(__r,${rr}))=="number" and __floor(__get(__r,${rr})*1.0)%11 or 3;`;
+    return `local ${u}=__x32((__get(__r,${rr}) and 1 or 0),${randomInteger(0, 255)});`;
+  };
+
+  const binV = opExpr => [
+    `__set(__r,__a,${opExpr('__get(__r,__b)', '__get(__r,__c)')});`,
+    t => { const x = t(), y = t(); return `local ${x}=__get(__r,__b);local ${y}=__get(__r,__c);__set(__r,__a,${opExpr(x, y)});`; }
   ];
-  const unaV = opExpr => slot => [
-    `__set(__r,${slot.a},${opExpr(`__get(__r,${slot.b})`)});`,
-    () => { const x = tmp(); return `local ${x}=__get(__r,${slot.b});__set(__r,${slot.a},${opExpr(x)});`; }
+  const unaV = opExpr => [
+    `__set(__r,__a,${opExpr('__get(__r,__b)')});`,
+    t => { const x = t(); return `local ${x}=__get(__r,__b);__set(__r,__a,${opExpr(x)});`; }
   ];
+
+  const CALL_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};for __i=1,__b-1 do __args.n=__args.n+1;__args[__args.n]=__get(__r,__a+__i) end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
+  const CALLVAR_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)==__typeTable and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
+  const CLOSURE_BODY = 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then if __p[15][__d[2]] then local __bx=__r[__d[2]];__cap[__i]={__bx and __bx[1]} else __cap[__i]=__r[__d[2]] end else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end);';
+  const FORPREP_BODY = 'local __stv=__get(__r,__c);if __stv==0 then ' + luaErrBytes("'for' step is zero") + ' end;__set(__r,__a,__get(__r,__a)-__stv);';
+  const SETLIST_BODY = 'local __v=__get(__r,__c);local __t=__get(__r,__a);if __v and __v[__VARARG_TAG] then local __values=__v.values;for __i=1,__values.n do __t[__b+__i-1]=__values[__i] end else __t[__b]=__v end;';
 
   const V = {
-    LOADK: slot => [`__set(__r,${slot.a},__read(__p,${slot.b}));`, () => { const x = tmp(); return `local ${x}=__read(__p,${slot.b});__set(__r,${slot.a},${x});`; }],
-    MOVE: slot => [`__set(__r,${slot.a},__get(__r,${slot.b}));`, () => { const x = tmp(); return `local ${x}=__get(__r,${slot.b});__set(__r,${slot.a},${x});`; }],
-    LOADNIL: slot => [`__set(__r,${slot.a},nil);`, () => { const x = tmp(); return `do local ${x}=nil;__set(__r,${slot.a},${x}) end;`; }],
-    LOADBOOL: slot => [`__set(__r,${slot.a},${slot.b}~=0);`, () => `do local __lb=(${slot.b}~=0);__set(__r,${slot.a},__lb);end;`],
-    JMP: slot => [`__pc=${slot.a};`],
-    JMPIF: slot => [`if __get(__r,${slot.a}) then __pc=${slot.b} end;`],
-    JMPIFNOT: slot => [`if not __get(__r,${slot.a}) then __pc=${slot.b} end;`],
-    TEST: slot => [`if (not not __get(__r,${slot.a}))~=(${slot.b}~=0) then __pc=__pc+1 end;`],
-    TESTSET: slot => [`if (not not __get(__r,${slot.b}))==(${slot.c}~=0) then __set(__r,${slot.a},__get(__r,${slot.b})) else __pc=__pc+1 end;`],
-    RETURN: slot => [`local __vs={};for __i=0,${slot.b}-1 do __vs[__i+1]=__get(__r,${slot.a}+__i) end;return __unpack(__vs,1,${slot.b});`],
-    RETURNVAR: slot => [`local __vs={};for __i=0,${slot.b}-1 do __vs[__i+1]=__get(__r,${slot.a}+__i) end;for __i=1,__varargCount do __vs[${slot.b}+__i]=__varargs[__i] end;return __unpack(__vs,1,${slot.b}+__varargCount);`],
-    RETURNMULTI: slot => [`local __vs={};for __i=0,${slot.b}-1 do __vs[__i+1]=__get(__r,${slot.a}+__i) end;local __tail=__get(__r,${slot.c});if __tail and __tail[__VTAG] then __tail=__tail[__VBOX] end;local __cnt=__tail and (__tail[__NF] or #__tail) or 0;for __i=1,__cnt do __vs[${slot.b}+__i]=__tail[__i] end;return __unpack(__vs,1,${slot.b}+__cnt);`],
-    GETGLOBAL: slot => [`__set(__r,${slot.a},__env[__read(__p,${slot.b})]);`, () => { const x = tmp(); return `local ${x}=__read(__p,${slot.b});__set(__r,${slot.a},__env[${x}]);`; }],
-    SETGLOBAL: slot => [`__env[__read(__p,${slot.b})]=__get(__r,${slot.a});`, () => { const x = tmp(); return `local ${x}=__get(__r,${slot.a});__env[__read(__p,${slot.b})]=${x};`; }],
-    GETTABLE: slot => [`__set(__r,${slot.a},__get(__r,${slot.b})[__get(__r,${slot.c})]);`, () => { const x = tmp(), y = tmp(); return `local ${x}=__get(__r,${slot.b});local ${y}=__get(__r,${slot.c});__set(__r,${slot.a},${x}[${y}]);`; }],
-    SETTABLE: slot => [`__get(__r,${slot.a})[__get(__r,${slot.b})]=__get(__r,${slot.c});`, () => { const x = tmp(), y = tmp(), z = tmp(); return `local ${x}=__get(__r,${slot.a});local ${y}=__get(__r,${slot.b});local ${z}=__get(__r,${slot.c});${x}[${y}]=${z};`; }],
-    NEWTABLE: slot => [`__set(__r,${slot.a},{});`, () => { const x = tmp(); return `local ${x}={};__set(__r,${slot.a},${x});`; }],
-    SELF: slot => [`local __o=__get(__r,${slot.b});__set(__r,${slot.a},__o[__get(__r,${slot.c})]);__set(__r,${slot.a}+1,__o);`],
-    CLOSURE: slot => [
-      `local __ch=__rs(__p[18][${slot.b}],__p[2],#__p[5]);` +
-      `local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];` +
-      `if __d[1]==0 then if __p[15][__d[2]] then local __bx=__r[__d[2]];__cap[__i]={__bx and __bx[1]} else __cap[__i]=__r[__d[2]] end ` +
-      `else __cap[__i]=__up[__d[2]] end end;` +
-      `__set(__r,${slot.a},function(...) return __VM(__ch,{...},__cap,...) end);`
-    ],
-    VARARG: slot => [`for __i=0,${slot.b}-1 do __set(__r,${slot.a}+__i,__varargs[__i+1]) end;`],
-    VARARGTABLE: slot => [`__set(__r,${slot.a},{[__VTAG]=true,[__VBOX]=__varargs});`],
-    SETLIST: slot => [`local __v=__get(__r,${slot.c});local __t=__get(__r,${slot.a});if __v and __v[__VTAG] then local __values=__v[__VBOX];for __i=1,__values[__NF] do __t[${slot.b}+__i-1]=__values[__i] end else __t[${slot.b}]=__v end;`],
-    FORPREP: slot => [`local __stv=__get(__r,${slot.c});if __stv==0 then ${luaErrBytes("'for' step is zero")} end;__set(__r,${slot.a},__get(__r,${slot.a})-__stv);`],
-    FORLOOP: slot => [`local __s=__get(__r,${slot.c});local __n=__get(__r,${slot.a})+__s;__set(__r,${slot.a},__n);if (__s>=0 and __n<=__get(__r,${slot.b})) or (__s<0 and __n>=__get(__r,${slot.b})) then __pc=${slot.d} end;`],
-    TFORPREP: slot => [`__set(__r,${slot.a},__get(__r,${slot.a})-__get(__r,${slot.c}));`],
-    NEWBOX: slot => [`__r[${slot.a}]={__r[${slot.a}] and __r[${slot.a}][1]};`],
-    TFORLOOP: slot => [`local __it=__get(__r,${slot.a});local __st=__get(__r,${slot.a}+1);local __ct=__get(__r,${slot.a}+2);local __vs={__it(__st,__ct)};__set(__r,${slot.a}+2,__vs[1]);if __vs[1]~=nil then for __i=1,${slot.b} do __set(__r,${slot.a}+2+__i,__vs[__i]) end;__pc=${slot.c} end;`],
-    NOP: () => ['', 'do end;'],
-    HALT: () => ['return;'],
-    GETUPVAL: slot => [`__set(__r,${slot.a},__up[${slot.b}] and __up[${slot.b}][1]);`, () => { const x = tmp(); return `local ${x}=__up[${slot.b}] and __up[${slot.b}][1];__set(__r,${slot.a},${x});`; }],
-    SETUPVAL: slot => [`if __up[${slot.b}] then __up[${slot.b}][1]=__get(__r,${slot.a}) end;`],
-    GHOST_MIX: slot => [`local __gx=__get(__r,${slot.b});local __gy=__get(__r,${slot.c});if type(__gx)=="number" and type(__gy)=="number" then __set(__r,${slot.a},(__gx*257.0+__gy*17.0)%65521.0) else __set(__r,${slot.a},__gx) end;`],
-    GHOST_FOLD: slot => [`local __gx=__get(__r,${slot.b});local __gy=__get(__r,${slot.c});if type(__gx)=="number" and type(__gy)=="number" then __set(__r,${slot.a},(__gx+__gy*31.0)%65521.0) else __set(__r,${slot.a},__gy) end;`],
-    GHOST_ROUTE: slot => [`local __gx=__get(__r,${slot.a});local __gy=__get(__r,${slot.b});if type(__gx)=="number" and type(__gy)=="number" then local __gz=(__gx*3.0+__gy*5.0)%65521.0 end;`],
-    ADD: binV((x, y) => `(${x}+${y})`),
-    SUB: binV((x, y) => `(${x}-${y})`),
-    MUL: binV((x, y) => `(${x}*${y})`),
-    DIV: binV((x, y) => `(${x}/${y})`),
-    IDIV: binV((x, y) => `__floor((${x})/(${y}))`),
-    MOD: binV((x, y) => `(${x}%${y})`),
-    POW: binV((x, y) => `(${x}^${y})`),
-    CONCAT: binV((x, y) => `(${x}..${y})`),
-    EQ: binV((x, y) => `(${x}==${y})`),
-    NEQ: binV((x, y) => `(${x}~=${y})`),
-    LT: binV((x, y) => `(${x}<${y})`),
-    LE: binV((x, y) => `(${x}<=${y})`),
-    GT: binV((x, y) => `(${x}>${y})`),
-    GE: binV((x, y) => `(${x}>=${y})`),
-    BAND: binV((x, y) => `__band(${x},${y})`),
-    BOR: binV((x, y) => `__bor(${x},${y})`),
-    BXOR: binV((x, y) => `__x32(${x},${y})`),
-    SHL: binV((x, y) => `__shl(${x},${y})`),
-    SHR: binV((x, y) => `__shr(${x},${y})`),
-    UNM: unaV(x => `(-${x})`),
-    LEN: unaV(x => `(#${x})`),
-    NOT: unaV(x => `(not ${x})`),
-    BNOT: unaV(x => `__bitnot(${x})`)
+    LOADK: ['__set(__r,__a,__read(__p,__b));', t => { const x = t(); return `local ${x}=__read(__p,__b);__set(__r,__a,${x});`; }],
+    MOVE: ['__set(__r,__a,__get(__r,__b));', t => { const x = t(); return `local ${x}=__get(__r,__b);__set(__r,__a,${x});`; }],
+    LOADNIL: ['__set(__r,__a,nil);', t => { const x = t(); return `local ${x}=nil;__set(__r,__a,${x});`; }],
+    LOADBOOL: ['__set(__r,__a,__b~=0);', t => { const x = t(); return `local ${x}=(0~=__b);__set(__r,__a,${x});`; }],
+    JMP: ['__pc=__a;', t => { const x = t(); return `local ${x}=__a;__pc=${x};`; }],
+    JMPIF: ['if __get(__r,__a) then __pc=__b end;', t => { const x = t(); return `local ${x}=__get(__r,__a);if ${x} then __pc=__b end;`; }],
+    JMPIFNOT: ['if not __get(__r,__a) then __pc=__b end;', t => { const x = t(); return `local ${x}=__get(__r,__a);if not ${x} then __pc=__b end;`; }],
+    TEST: ['if (not not __get(__r,__a))~=(__b~=0) then __pc=__pc+1 end;'],
+    TESTSET: ['if (not not __get(__r,__b))==(__c~=0) then __set(__r,__a,__get(__r,__b)) else __pc=__pc+1 end;'],
+    CALL: [CALL_BODY],
+    CALLVAR: [CALLVAR_BODY],
+    RETURN: ['local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;return __unpack(__vs,1,__b);'],
+    RETURNVAR: ['local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;for __i=1,__varargCount do __vs[__b+__i]=__varargs[__i] end;return __unpack(__vs,1,__b+__varargCount);'],
+    RETURNMULTI: ['local __vs={};for __i=0,__b-1 do __vs[__i+1]=__get(__r,__a+__i) end;local __tail=__get(__r,__c);if __tail and __tail[__VARARG_TAG] then __tail=__tail.values end;local __count=__tail and (__tail.n or #__tail) or 0;for __i=1,__count do __vs[__b+__i]=__tail[__i] end;return __unpack(__vs,1,__b+__count);'],
+    GETGLOBAL: ['__set(__r,__a,__env[__read(__p,__b)]);', t => { const x = t(); return `local ${x}=__read(__p,__b);__set(__r,__a,__env[${x}]);`; }],
+    SETGLOBAL: ['__env[__read(__p,__b)]=__get(__r,__a);', t => { const x = t(); return `local ${x}=__get(__r,__a);__env[__read(__p,__b)]=${x};`; }],
+    GETTABLE: ['__set(__r,__a,__get(__r,__b)[__get(__r,__c)]);', t => { const x = t(), y = t(); return `local ${x}=__get(__r,__b);local ${y}=__get(__r,__c);__set(__r,__a,${x}[${y}]);`; }],
+    SETTABLE: ['__get(__r,__a)[__get(__r,__b)]=__get(__r,__c);', t => { const x = t(), y = t(), z = t(); return `local ${x}=__get(__r,__a);local ${y}=__get(__r,__b);local ${z}=__get(__r,__c);${x}[${y}]=${z};`; }],
+    NEWTABLE: ['__set(__r,__a,{});', t => { const x = t(); return `local ${x}={};__set(__r,__a,${x});`; }],
+    SELF: ['local __o=__get(__r,__b);__set(__r,__a,__o[__get(__r,__c)]);__set(__r,__a+1,__o);'],
+    CLOSURE: [CLOSURE_BODY],
+    VARARG: ['for __i=0,__b-1 do __set(__r,__a+__i,__varargs[__i+1]) end;'],
+    VARARGTABLE: ['__set(__r,__a,{[__VARARG_TAG]=true,["values"]=__varargs});'],
+    SETLIST: [SETLIST_BODY],
+    FORPREP: [FORPREP_BODY],
+    FORLOOP: ['local __s=__get(__r,__c);local __n=__get(__r,__a)+__s;__set(__r,__a,__n);if (__s>=0 and __n<=__get(__r,__b)) or (__s<0 and __n>=__get(__r,__b)) then __pc=__d end;'],
+    TFORPREP: ['__set(__r,__a,__get(__r,__a)-__get(__r,__c));'],
+    TFORLOOP: ['local __it=__get(__r,__a);local __st=__get(__r,__a+1);local __ct=__get(__r,__a+2);local __vs={__it(__st,__ct)};__set(__r,__a+2,__vs[1]);if __vs[1]~=nil then for __i=1,__b do __set(__r,__a+2+__i,__vs[__i]) end;__pc=__c end;'],
+    NOP: ['', 'do end;'],
+    HALT: ['return;'],
+    GETUPVAL: ['__set(__r,__a,__up[__b] and __up[__b][1]);', t => { const x = t(); return `local ${x}=__up[__b] and __up[__b][1];__set(__r,__a,${x});`; }],
+    SETUPVAL: ['if __up[__b] then __up[__b][1]=__get(__r,__a) end;'],
+    GHOST_MIX: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx*257.0+__gy*17.0)%65521.0) else __set(__r,__a,__gx) end;'],
+    GHOST_FOLD: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx+__gy*31.0)%65521.0) else __set(__r,__a,__gy) end;'],
+    GHOST_ROUTE: ['local __gx=__get(__r,__a);local __gy=__get(__r,__b);if type(__gx)=="number" and type(__gy)=="number" then local __gz=(__gx*3.0+__gy*5.0)%65521.0 end;']
   };
+  V.ADD = binV((x, y) => `(${x}+${y})`);
+  V.SUB = binV((x, y) => `(${x}-${y})`);
+  V.MUL = binV((x, y) => `(${x}*${y})`);
+  V.DIV = binV((x, y) => `(${x}/${y})`);
+  V.IDIV = binV((x, y) => `__floor((${x})/(${y}))`);
+  V.MOD = binV((x, y) => `(${x}%${y})`);
+  V.POW = binV((x, y) => `(${x}^${y})`);
+  V.CONCAT = binV((x, y) => `(${x}..${y})`);
+  V.EQ = binV((x, y) => `(${x}==${y})`);
+  V.NEQ = binV((x, y) => `(${x}~=${y})`);
+  V.LT = binV((x, y) => `(${x}<${y})`);
+  V.LE = binV((x, y) => `(${x}<=${y})`);
+  V.GT = binV((x, y) => `(${x}>${y})`);
+  V.GE = binV((x, y) => `(${x}>=${y})`);
+  V.BAND = binV((x, y) => `__band(${x},${y})`);
+  V.BOR = binV((x, y) => `__bor(${x},${y})`);
+  V.BXOR = binV((x, y) => `__x32(${x},${y})`);
+  V.SHL = binV((x, y) => `__shl(${x},${y})`);
+  V.SHR = binV((x, y) => `__shr(${x},${y})`);
+  V.UNM = unaV(x => `(-${x})`);
+  V.LEN = unaV(x => `(#${x})`);
+  V.NOT = unaV(x => `(not ${x})`);
+  V.BNOT = unaV(x => `__bitnot(${x})`);
 
-  const callBody = (slot, varargAware) => {
-    const collectArg = varargAware
-      ? `if __i==${slot.b}-1 and type(__v)=="table" and __v[__VTAG] then local __vv=__v[__VBOX];for __j=1,__vv[__NF] do __nc=__nc+1;__args[__nc]=__vv[__j] end else __nc=__nc+1;__args[__nc]=__v end`
-      : `__nc=__nc+1;__args[__nc]=__v`;
-    return `local __fn=__get(__r,${slot.a});local __args={};local __nc=0;` +
-      `for __i=1,${slot.b}-1 do local __v=__get(__r,${slot.a}+__i);${collectArg} end;` +
-      `local __res=__pack(__fn(__unpack(__args,1,__nc)));` +
-      `if ${slot.c}==65535 then __set(__r,${slot.a},{[__VTAG]=true,[__VBOX]=__res}) elseif ${slot.c}>0 then for __i=1,${slot.c} do __set(__r,${slot.a}+__i-1,__res[__i]) end end;`;
-  };
+  // Chọn biến thể + rác cho từng opcode
+  // Handler nóng: KHÔNG chèn rác (chạy mỗi iteration trong loop) + sắp theo tần suất
+  const HOT_OPS = new Set(['MOVE','JMP','JMPIF','JMPIFNOT','FORLOOP','FORPREP','TFORLOOP','CALL','CALLVAR','RETURN','RETURNVAR','RETURNMULTI','VARARG','TEST','TESTSET','GETUPVAL','SETUPVAL','ADD','SUB','MUL','EQ','NEQ','LT','LE','GT','GE']);
+  const FREQ = { MOVE: 100, ADD: 80, SUB: 70, GETGLOBAL: 75, CALL: 75, LOADK: 70, GETTABLE: 65, SETTABLE: 55, JMPIF: 55, JMPIFNOT: 55, FORLOOP: 60, MUL: 50, CONCAT: 45, EQ: 45, LT: 45, LE: 45, CLOSURE: 30, NEWTABLE: 30, SELF: 35, RETURN: 50, SETGLOBAL: 35, GETUPVAL: 40, SETLIST: 25 };
+  const handlerOf = {};
+  for (const name of VM_OPCODE_NAMES) {
+    const vs = V[name];
+    if (!vs) throw new Error('Thiếu handler: ' + name);
+    const v = vs[randomInteger(0, vs.length - 1)];
+    const text = typeof v === 'function' ? v(tmp) : v;
+    handlerOf[name] = (HOT_OPS.has(name) ? '' : junk()) + text;
+  }
 
-  return {
-    bodyFor(name, slot, opts = {}) {
-      let prefix = '';
-      if (opts.junkPrefix) prefix = opts.junkPrefix;
-      if (name === 'CALL') return prefix + callBody(slot, false);
-      if (name === 'CALLVAR') return prefix + callBody(slot, true);
-      const gen = V[name];
-      if (!gen) throw new Error('Thiếu handler: ' + name);
-      const variants = gen(slot);
-      const pick = variants[randomInteger(0, variants.length - 1)];
-      return prefix + (typeof pick === 'function' ? pick() : pick);
+  // Phân bucket và tạo chuỗi dispatch (xáo trộn trong bucket nhưng ưu tiên tần suất)
+  const byBucket = { 1: [], 2: [], 3: [] };
+  for (const name of VM_OPCODE_NAMES) byBucket[buckets[name]].push(name);
+  const chains = {};
+  for (const bk of [1, 2, 3]) {
+    const entries = byBucket[bk].map(n => ({ n, num: opcodeMap[n], body: handlerOf[n], w: FREQ[n] || 20 }));
+    entries.sort((a, b) => b.w - a.w);
+    // xáo trộn nhẹ trong các nhóm cùng tần suất để giữ tính đa hình
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0 && entries[i].w === entries[i - 1].w && randomInteger(0, 1) === 0) {
+        [entries[i], entries[i - 1]] = [entries[i - 1], entries[i]];
+      }
     }
-  };
+    chains[bk] = 'if ' + entries.map(e => `__op==${e.num} then ${e.body}`).join(' elseif ') + ` else ${luaErrBytes('Invalid virtual instruction')} end`;
+  }
+  return chains;
 }
 
-const COLD_OPS = new Set(['LOADNIL', 'LOADBOOL', 'DIV', 'IDIV', 'MOD', 'POW', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR', 'BNOT', 'NEWTABLE', 'VARARGTABLE', 'SETLIST', 'GHOST_MIX', 'GHOST_FOLD', 'GHOST_ROUTE', 'TEST', 'TESTSET', 'HALT', 'SETGLOBAL', 'TFORLOOP']);
-const HOT_OPS = new Set(['MOVE', 'JMP', 'JMPIF', 'JMPIFNOT', 'FORLOOP', 'FORPREP', 'CALL', 'CALLVAR', 'RETURN', 'RETURNVAR', 'RETURNMULTI', 'GETUPVAL', 'SETUPVAL', 'ADD', 'SUB', 'MUL', 'LOADK', 'GETTABLE', 'SETTABLE', 'EQ', 'LT', 'LE', 'CONCAT']);
+// ---------- sinh runtime hoàn chỉnh ----------
+function generateLuaRuntime(prototype, opcodeMap, keys, runtimeOptions = {}) {
+  const runtimeProtection = runtimeOptions.runtimeProtection !== false;
+  const packed = serializePrototype(prototype, opcodeMap, keys);
+  const inverseSBox = new Array(256);
+  for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
+  const encodedPayload = encodePayloadAlphabet(packed, keys);
+  const payloadFragmentCount = Math.min(12, Math.max(6, Math.ceil(encodedPayload.length / 18000)));
+  const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
+  const payloadAssignments = payloadFragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
+  const payloadAlphaKey = randomInteger(1, 255);
+  const payloadAlphaEncoded = Array.from(new TextEncoder().encode(keys.alphabet), (value, index) => {
+    const position = index + 1;
+    return xorByte(value, (payloadAlphaKey + position * 31 + position * position * 7) % 256);
+  });
+  const inverseSBoxKey = randomInteger(1, 255);
+  const inverseSBoxEncoded = inverseSBox.map((value, index) => {
+    const position = index + 1;
+    return xorByte(value, (inverseSBoxKey + position * 37 + position * position * 11) % 256);
+  });
+  const integrityHash = calculateHash(prototype, opcodeMap, keys);
+  const [payloadChecksumA, payloadChecksumB] = calculatePayloadChecksum(packed, keys);
+  const { W0, W1, W2, W3, dseed } = keys.stream;
+  const { sA, sB, sC, sD } = keys.seeds;
+  const { strings: canaries, exprs: puzzleExprs, values: puzzleValues } = keys.puzzles;
 
-function buildJunkPrefix(maxRegister) {
-  if (randomInteger(0, 9) >= 4) return '';
-  const rr = randomInteger(1, Math.max(1, Math.min(maxRegister, 2048)));
-  const u = '__jx' + randomInteger(1000, 999999);
-  const kind = randomInteger(0, 3);
-  if (kind === 0) return `local ${u}=__get(__r,${rr});`;
-  if (kind === 1) return `local ${u}=type(__get(__r,${rr}))=="number" and __floor(__get(__r,${rr})*1.0)%13 or 5;`;
-  if (kind === 2) return `local ${u}=__x32((__get(__r,${rr}) and 1 or 0),${randomInteger(0, 255)});`;
-  return `local ${u}=__TO(__get(__r,${rr}));`;
-}
-
-// ============================================================
-// DISPATCH đa hình — 3 style sinh code khác hẳn nhau mỗi build:
-//   tree   : cây so sánh nhị phân trên opnum (không còn if-chain phẳng)
-//   hybrid : một phần op chạy qua bảng closure, phần còn lại qua cây
-//   bucket : routing số học (op*A)%P rồi chia nhóm
-// Kèm ghost-opcode (handler thật nhưng không lệnh nào dùng) và chaff.
-// ============================================================
-const PRIME_POOL = [257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421, 431, 433];
-
-function pickGhostOpnums(usedNums, count) {
-  const used = new Set(usedNums);
-  const ghosts = [];
-  let guard = 0;
-  while (ghosts.length < count && guard < 5000) {
-    guard++;
-    const n = randomInteger(1, 255);
-    if (!used.has(n)) { used.add(n); ghosts.push(n); }
-  }
-  return ghosts;
-}
-
-function buildTreeDispatch(entries, failExpr, chaffNum) {
-  const sorted = [...entries].sort((x, y) => x.num - y.num);
-  const build = (lo, hi) => {
-    const size = hi - lo;
-    if (size <= 0) return failExpr;
-    if (size <= 3) {
-      let s = 'if ' + sorted[lo].num + '==__op then ' + sorted[lo].body;
-      for (let i = lo + 1; i < hi; i++) s += ' elseif ' + sorted[i].num + '==__op then ' + sorted[i].body;
-      if (chaffNum > 0 && randomInteger(0, 2) === 0) s += ' elseif __faux==' + chaffNum + ' then do end';
-      s += ' else ' + failExpr + ' end';
-      return s;
-    }
-    const mid = lo + (size >> 1);
-    const threshold = sorted[mid - 1].num;
-    const left = build(lo, mid);
-    const right = build(mid, hi);
-    return 'if __op<=' + threshold + ' then ' + left + ' else ' + right + ' end';
-  };
-  return build(0, sorted.length);
-}
-
-function buildDispatch(opEntries, ghostEntries, maxOp, style) {
-  const failExpr = LUA_SILENT_DIE;
-  const chaffNum = 900000 + randomInteger(1000, 999999);
-  const allEntries = [...opEntries, ...ghostEntries];
-  if (style === 'tree') {
-    return { prelude: 'local __zx=0', loop: buildTreeDispatch(allEntries, failExpr, chaffNum) };
-  }
-  if (style === 'hybrid') {
-    const closureCount = Math.max(3, Math.floor(opEntries.length * 0.32));
-    const coldPool = opEntries.filter(e => COLD_OPS.has(e.name) || randomInteger(0, 4) === 0);
-    const chosen = [];
-    const pool = coldPool.length >= closureCount ? coldPool : opEntries.slice();
-    for (let i = 0; i < closureCount && pool.length; i++) {
-      const idx = randomInteger(0, pool.length - 1);
-      chosen.push(pool.splice(idx, 1)[0]);
-    }
-    const chosenNums = new Set(chosen.map(e => e.num));
-    const rest = allEntries.filter(e => !chosenNums.has(e.num));
-    const declNames = chosen.map((_, i) => '__H' + i).join(',') + ',__HT';
-    const fnDefs = [];
-    for (let i = 0; i < chosen.length; i++) {
-      const e = chosen[i];
-      fnDefs.push('__H' + i + '=function()local __pI=__pc-1;local __a=__p[7][__pI] or 0;local __b=__p[8][__pI] or 0;local __c=__p[9][__pI] or 0;local __d=__p[10][__pI] or 0;local __e=__p[11][__pI] or 0;local __f=__p[12][__pI] or 0;local __g=__p[13][__pI] or 0;local __h=__p[14][__pI] or 0;' + e.body + ' end');
-    }
-    const ht = '__HT={' + chosen.map((e, i) => `[${e.num}]=__H${i}`).join(',') + '}';
-    const loop = 'do local __hf=__HT[__op];if __hf then __hf(); else ' +
-      (rest.length ? buildTreeDispatch(rest, failExpr, chaffNum) : failExpr) + ' end end';
-    return { prelude: ['local ' + declNames].concat(fnDefs, [ht]).join('\n'), loop };
-  }
-  // bucket: routing số học rồi chia nhóm if-chain
-  const P = PRIME_POOL.filter(p => p > maxOp + 8);
-  const prime = P[randomInteger(0, P.length - 1)] || 65537;
-  let mult = randomInteger(3, 61);
-  if (mult % 2 === 0) mult += 1;
-  const bucketCount = randomInteger(4, 7);
-  const buckets = new Map();
-  for (const e of allEntries) {
-    const bk = ((e.num * mult) % prime) % bucketCount;
-    if (!buckets.has(bk)) buckets.set(bk, []);
-    buckets.get(bk).push(e);
-  }
-  const bkKeys = Array.from(buckets.keys()).sort((a, b) => a - b);
-  let loop = 'local __bk=(__op*' + mult + ')%' + prime + '%' + bucketCount + ';';
-  for (let i = 0; i < bkKeys.length; i++) {
-    const members = buckets.get(bkKeys[i]);
-    let chain = 'if ' + members[0].num + '==__op then ' + members[0].body;
-    for (let m = 1; m < members.length; m++) chain += ' elseif ' + members[m].num + '==__op then ' + members[m].body;
-    chain += ' else ' + failExpr + ' end';
-    loop += (i === 0 ? 'if __bk==' + bkKeys[i] + ' then ' + chain : ' elseif __bk==' + bkKeys[i] + ' then ' + chain);
-  }
-  loop += ' else ' + failExpr + ' end';
-  return { prelude: 'local __zx=0', loop };
-}
-
-// ============================================================
-// SINH RUNTIME HOÀN CHỈNH
-// ============================================================
-const TARGET_FIELD_MAP = { JMP: 'a', JMPIF: 'b', JMPIFNOT: 'b', FORLOOP: 'd', TFORLOOP: 'c' };
-const SLOT_INDEX = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
-const SLOT_LETTERS = ['a', 'b', 'c', 'd'];
-
-function registerFieldsFor(name, registry) {
-  const fields = [];
-  if (name.indexOf('FUSE') === 0) {
-    const t = registry.fuseByName[name];
-    if (!t) return fields;
-    for (const f of OP_FIELD_MAP[t.first] || []) {
-      if (TARGET_FIELD_MAP[t.first] !== f) fields.push(SLOT_INDEX[f]);
-    }
-    for (const f of OP_FIELD_MAP[t.second] || []) {
-      if (TARGET_FIELD_MAP[t.second] !== f) fields.push(4 + SLOT_INDEX[f]);
-    }
-    return fields;
-  }
-  for (const f of OP_FIELD_MAP[name] || []) {
-    if (TARGET_FIELD_MAP[name] !== f) fields.push(SLOT_INDEX[f]);
-  }
-  return fields;
-}
-
-// Sinh kiểm tra ngữ nghĩa đặc biệt (đích nhảy / index hằng số / vùng call)
-// cho một opcode — trả về thân hàm Lua(p, i, n, m) hoặc rỗng.
-function specialCheckLua(name, registry) {
-  const die = LUA_SILENT_DIE;
-  const L = letter => 'p[' + (6 + SLOT_INDEX[letter]) + '][i]';
-  if (name.indexOf('FUSE') === 0) {
-    const t = registry.fuseByName[name];
-    if (!t) return '';
-    const firstChecks = fuseHalfChecks(t.first, l => 'p[' + (6 + SLOT_INDEX[l]) + '][i]');
-    const secondChecks = fuseHalfChecks(t.second, l => 'p[' + (10 + SLOT_INDEX[l]) + '][i]');
-    return firstChecks + secondChecks;
-  }
-  switch (name) {
-    case 'JMP': return `local t=${L('a')};if t<1 or t>n+1 then ${die} end;`;
-    case 'JMPIF': case 'JMPIFNOT': return `local t=${L('b')};if t<1 or t>n+1 then ${die} end;`;
-    case 'FORLOOP': return `local t=${L('d')};if t<1 or t>n+1 then ${die} end;`;
-    case 'TFORLOOP': {
-      const a = L('a'), b = L('b'), c = L('c');
-      return `local t=${c};if t<1 or t>n+1 then ${die} end;if ${a}+2+${b}>m then ${die} end;`;
-    }
-    case 'LOADK': return `local k=${L('b')};if k<1 or k>#p[17] then ${die} end;`;
-    case 'GETGLOBAL': case 'SETGLOBAL': return `local k=${L('b')};if k<1 or k>#p[17] or p[17][k][1]~=1 then ${die} end;`;
-    case 'CLOSURE': return `local k=${L('b')};if k<1 or k>#p[18] then ${die} end;`;
-    case 'GETUPVAL': case 'SETUPVAL': return `local k=${L('b')};if k<1 or k>#p[5] then ${die} end;`;
-    case 'CALL': case 'CALLVAR': {
-      const a = L('a'), b = L('b'), c = L('c');
-      return `local a=${a};local b=${b};local c=${c};if b<1 or a+b-1>m or (c~=65535 and c>0 and a+c-1>m) then ${die} end;`;
-    }
-    case 'RETURN': case 'RETURNVAR': case 'VARARG': {
-      const a = L('a'), b = L('b');
-      return `local a=${a};local b=${b};if b>0 and a+b-1>m then ${die} end;`;
-    }
-    case 'RETURNMULTI': {
-      const a = L('a'), b = L('b');
-      return `local a=${a};local b=${b};if b>0 and a+b-1>m then ${die} end;`;
-    }
-    case 'SELF': return `if ${L('a')}+1>m then ${die} end;`;
-    default: return '';
-  }
-}
-
-function fuseHalfChecks(opName, at) {
-  const die = LUA_SILENT_DIE;
-  switch (opName) {
-    case 'JMP': return `local t=${at('a')};if t<1 or t>n+1 then ${die} end;`;
-    case 'JMPIF': case 'JMPIFNOT': return `local t=${at('b')};if t<1 or t>n+1 then ${die} end;`;
-    case 'FORLOOP': return `local t=${at('d')};if t<1 or t>n+1 then ${die} end;`;
-    case 'TFORLOOP': return `local t=${at('c')};if t<1 or t>n+1 then ${die} end;if ${at('a')}+2+${at('b')}>m then ${die} end;`;
-    case 'LOADK': return `local k=${at('b')};if k<1 or k>#p[17] then ${die} end;`;
-    case 'GETGLOBAL': case 'SETGLOBAL': return `local k=${at('b')};if k<1 or k>#p[17] or p[17][k][1]~=1 then ${die} end;`;
-    case 'CLOSURE': return `local k=${at('b')};if k<1 or k>#p[18] then ${die} end;`;
-    case 'GETUPVAL': case 'SETUPVAL': return `local k=${at('b')};if k<1 or k>#p[5] then ${die} end;`;
-    case 'CALL': case 'CALLVAR': return `local a=${at('a')};local b=${at('b')};local c=${at('c')};if b<1 or a+b-1>m or (c~=65535 and c>0 and a+c-1>m) then ${die} end;`;
-    case 'RETURN': case 'RETURNVAR': case 'VARARG': return `local a=${at('a')};local b=${at('b')};if b>0 and a+b-1>m then ${die} end;`;
-    case 'RETURNMULTI': return `local a=${at('a')};local b=${at('b')};if b>0 and a+b-1>m then ${die} end;`;
-    case 'SELF': return `if ${at('a')}+1>m then ${die} end;`;
-    default: return '';
-  }
-}
-
-function generateLuaRuntime(prototype, opcodeMap, registry, keys, runtimeOptions = {}) {
-  const rp = runtimeOptions.runtimeProtection !== false;
-  const segs = buildSegments(prototype, opcodeMap, keys);
-  const payloadMeta = assemblePayloadStream(segs, keys);
-  const encodedPayload = encodePayloadAlphabet(payloadMeta.bytes, keys);
-  const fragmentCount = Math.min(14, Math.max(6, Math.ceil(encodedPayload.length / 16000)));
-  const fragments = splitPayloadString(encodedPayload, fragmentCount);
-  const fragmentAssignments = fragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
-
-  const enc = luaEncodedIdentifierLiteral;
-  const NF = keys.countField, VBOX = keys.boxField;
-
-  // bộ chữ cái indirection cho tên global nhạy cảm (v1 giữ nguyên cơ chế)
-  let alphaMul;
-  do { alphaMul = randomInteger(1, 25); } while (alphaMul % 2 === 0 || alphaMul === 13);
-  const alphaOff = randomInteger(0, 25);
-  const alphaChars = Array.from({ length: 26 }, (_, i) => String.fromCharCode(97 + ((i * alphaMul + alphaOff) % 26)));
-  const alphaShift = randomInteger(1, 255);
-  const alphaStep = randomInteger(17, 113);
-  const alphaEncoded = alphaChars.map((ch, index) => (ch.charCodeAt(0) + alphaShift + ((index + 1) * alphaStep)) % 256);
-  const alphaIndex = new Map(alphaChars.map((ch, i) => [ch, i + 1]));
-  const KREF = value => '__K({' + Array.from(value, ch => {
-    const idx = alphaIndex.get(ch);
-    if (!idx) throw new Error('Runtime key alphabet mismatch.');
-    return idx;
-  }).join(',') + '})';
-
-  const rcTempl = STREAM_RC_TEMPLATE;
-
-  // Sinh thân __capm Lua: 12 half-round từ template hằng — khớp capsuleMaskJS
-  let capmBody = 'local __capm=function(idx)local w0,w1,w2,w3=__sA*1.0,__sB*1.0,(__sC+idx*1.0)%4294967296.0,__sD*1.0;';
-  for (let r = 0; r < 6; r++) {
-    capmBody += `w0,w1,w2,w3=__arxhalf(w0,w1,w2,w3,${rcTempl[0]}.0,${rcTempl[1]}.0,16,12);`;
-    capmBody += `w0,w1,w2,w3=__arxhalf(w0,w1,w2,w3,${rcTempl[2]}.0,${rcTempl[3]}.0,7,16);`;
-  }
-  capmBody += 'return __floor(w0+__floor(w1)*3.0+__floor(w2)*5.0+__floor(w3)*7.0)%256 end';
-
-  // canary checksum
-  const canaryStr = keys.puzzles.strings[0];
+  // checksum canary (kiểm tra tính nguyên vẹn của string.byte/char)
+  const canaryStr = canaries[0];
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % 99991;
 
-  const integrityHash = calculateRootHash(prototype, opcodeMap, keys);
-  const [ckA, ckB] = [payloadMeta.ckA, payloadMeta.ckB];
+  const chains = buildDispatchBodies(prototype.maxRegister, keys.buckets, opcodeMap);
+  const routeLiteral = '{' + Object.entries(opcodeMap).map(([n, num]) => `[${num}]=${keys.buckets[n]}`).join(',') + '}';
+  const validOpsLua = '{' + Object.values(opcodeMap).map(v => `[${v}]=true`).join(',') + '}';
+  const fieldIndex = { a: 1, b: 2, c: 3, d: 4 };
+  const registerFieldsLua = '{' + Object.entries(OP_FIELD_MAP).map(([name, fields]) =>
+    `[${opcodeMap[name]}]={${fields.map(f => fieldIndex[f]).join(',')}}`
+  ).join(',') + '}';
 
-  // ---------- dispatch ----------
-  const factory = createHandlerFactory();
-  const entries = [];
-  for (const name of Object.keys(opcodeMap)) {
-    const num = opcodeMap[name];
-    let body;
-    if (name.indexOf('FUSE') === 0) {
-      const t = registry.fuseByName[name];
-      body = factory.bodyFor(t.first, { a: '__a', b: '__b', c: '__c', d: '__d' }) +
-        factory.bodyFor(t.second, { a: '__e', b: '__f', c: '__g', d: '__h' });
-    } else {
-      const cold = COLD_OPS.has(name);
-      const junkPrefix = cold && randomInteger(0, 9) < 6 ? buildJunkPrefix(prototype.maxRegister) : '';
-      body = factory.bodyFor(name, { a: '__a', b: '__b', c: '__c', d: '__d' }, { junkPrefix });
-    }
-    entries.push({ num, name, body });
-  }
-  const ghostNums = pickGhostOpnums(Object.values(opcodeMap), randomInteger(4, 6));
-  const ghostEntries = ghostNums.map(num => {
-    const ghostName = ['GHOST_MIX', 'GHOST_FOLD', 'GHOST_ROUTE'][randomInteger(0, 2)];
-    return { num, name: 'ghost:' + ghostName, body: factory.bodyFor(ghostName, { a: '__a', b: '__b', c: '__c', d: '__d' }) };
-  });
-  const allNums = Object.values(opcodeMap);
-  const maxOp = Math.max(...allNums, ...ghostNums);
-  const styleRoll = randomInteger(1, 100);
-  const dispatchStyle = styleRoll <= 40 ? 'tree' : styleRoll <= 65 ? 'hybrid' : 'bucket';
-  const dispatch = buildDispatch(entries, ghostEntries, maxOp, dispatchStyle);
+  let runtimeAlphabetMultiplier;
+  do { runtimeAlphabetMultiplier = randomInteger(1, 25); }
+  while (runtimeAlphabetMultiplier % 2 === 0 || runtimeAlphabetMultiplier === 13);
+  const runtimeAlphabetOffset = randomInteger(0, 25);
+  const runtimeAlphabetChars = Array.from({ length: 26 }, (_, i) =>
+    String.fromCharCode(97 + ((i * runtimeAlphabetMultiplier + runtimeAlphabetOffset) % 26))
+  );
+  const runtimeAlphabet = runtimeAlphabetChars.join('');
+  const runtimeAlphabetShift = randomInteger(1, 255);
+  const runtimeAlphabetStep = randomInteger(17, 113);
+  const runtimeAlphabetEncoded = runtimeAlphabetChars.map((ch, index) => (ch.charCodeAt(0) + runtimeAlphabetShift + ((index + 1) * runtimeAlphabetStep)) % 256);
+  const runtimeAlphabetIndex = new Map(runtimeAlphabetChars.map((ch, i) => [ch, i + 1]));
+  const runtimeName = value => '__K({' + Array.from(value, ch => {
+    const index = runtimeAlphabetIndex.get(ch);
+    if (!index) throw new Error('Runtime key alphabet mismatch.');
+    return index;
+  }).join(',') + '})';
 
-  const knownOpsLua = '{' + allNums.concat(ghostNums).map(v => `[${v}]=true`).join(',') + '}';
-  const regFields = {};
-  for (const name of Object.keys(opcodeMap)) regFields[name] = registerFieldsFor(name, registry);
-  const regFieldsLua = '{' + Object.keys(opcodeMap).map(name =>
-    `[${opcodeMap[name]}]={${regFields[name].join(',')}}`).join(',') + '}';
+  const seedExpr = `(${keys.bytecodeKey}*257+${keys.operandKey}*17+${keys.payloadFirstKey}*31+${keys.payloadSecondKey})`;
 
-  const ckLua = {};
-  for (const name of Object.keys(opcodeMap)) {
-    const checks = specialCheckLua(name, registry);
-    if (checks) ckLua[opcodeMap[name]] = checks;
-  }
-  const ckLuaText = '{' + Object.keys(ckLua).map(num =>
-    `[${num}]=function(p,i,n,m) ${ckLua[num]} end`).join(',') + '}';
-
-  const samplePrime = [61, 67, 71, 73, 79, 83, 89, 97][randomInteger(0, 7)];
-  const decLines = codecDecoderLua(keys.codec);
-  const inverseSBox = new Array(256);
-  for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
-  const codecInverseSBox = new Array(256);
-  for (let i = 0; i < 256; i++) codecInverseSBox[keys.codec.sbox[i]] = i;
-  const sboxKey = randomInteger(1, 255);
-  const codecSboxKey = randomInteger(1, 255);
-  const sboxEncoded = inverseSBox.map((v, i) => v ^ ((sboxKey + (i + 1) * 37 + (i + 1) * (i + 1) * 11) % 256));
-  const codecSboxEncoded = codecInverseSBox.map((v, i) => v ^ ((codecSboxKey + (i + 1) * 41 + (i + 1) * (i + 1) * 13) % 256));
-  const alphaKey = randomInteger(1, 255);
-  const alphabetEncoded = Array.from(new TextEncoder().encode(keys.alphabet), (v, i) =>
-    v ^ ((alphaKey + (i + 1) * 31 + (i + 1) * (i + 1) * 7) % 256));
-
-  // ---------- LAYER 0 ----------
   const layer0 = [
-    `local __G=_G or {};local __GETF=__G[${enc('getfenv')}];__G=(__GETF and __GETF(1)) or __G;local __STR=__G[${enc('string')}];local __TAB=__G[${enc('table')}];local __TN=__G[${enc('tonumber')}];local __TO=__G[${enc('tostring')}];local __CONCAT=__TAB.concat;local __BYTE=__STR.byte;local __byte=__BYTE;local __CHAR=__STR.char;local __char=__CHAR;local __SUB=__STR.sub;local __envText=__TO(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__BYTE(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
+    `local __G=_G or {};local __GETFENV=__G[${luaEncodedIdentifierLiteral('getfenv')}];__G=(__GETFENV and __GETFENV(1)) or __G;local __STR=string;local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __concat=__TAB.concat;local __byte=__STR.byte;local __char=__STR.char;local __sub=__STR.sub;local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
-    `local __cA=${luaQuotedStringLiteral(keys.puzzles.strings[0])}`,
-    `local __cB=${luaQuotedStringLiteral(keys.puzzles.strings[1])}`,
-    `local __cC=${luaQuotedStringLiteral(keys.puzzles.strings[2])}`,
-    `local __cD=${luaQuotedStringLiteral(keys.puzzles.strings[3])}`,
-    `local __sA=${keys.puzzles.exprs[0]}`,
-    `local __sB=${keys.puzzles.exprs[1]}`,
-    `local __sC=${keys.puzzles.exprs[2]}`,
-    `local __sD=${keys.puzzles.exprs[3]}`,
+    `local __cA=${luaQuotedStringLiteral(canaries[0])}`,
+    `local __cB=${luaQuotedStringLiteral(canaries[1])}`,
+    `local __cC=${luaQuotedStringLiteral(canaries[2])}`,
+    `local __cD=${luaQuotedStringLiteral(canaries[3])}`,
+    `local __sA=${puzzleExprs[0]}`,
+    `local __sB=${puzzleExprs[1]}`,
+    `local __sC=${puzzleExprs[2]}`,
+    `local __sD=${puzzleExprs[3]}`,
     `local __KM=${luaByteStringLiteral(keys.capsule)}`,
     'return (function(...)'
   ];
-  const l0frag = fragmentAssignments.filter((_, i) => i % 3 === 0);
-  for (const fa of l0frag) layer0.splice(randomInteger(2, layer0.length - 2), 0, fa);
-  layer0.splice(1, 0, buildRuntimePaddingBlock(rp));
+  for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 0)) {
+    layer0.splice(randomInteger(2, layer0.length - 1), 0, assignment);
+  }
+  layer0.splice(1, 0, buildRuntimePaddingBlock(runtimeProtection));
 
-  // ---------- LAYER 1 ----------
   const layer1 = [
-    'local __floor=function(v)v=__TN(v) or 0;return v-(v%1) end',
+    'local __floor=function(v)v=__tonumber(v) or 0;return v-(v%1) end',
     'local __max=function(a,b)if a>b then return a else return b end end',
-    `local __BIT=__G[${enc('bit32')}] or __G[${enc('bit')}]`,
+    `local __bitlib=__G[${luaEncodedIdentifierLiteral('bit32')}] or __G[${luaEncodedIdentifierLiteral('bit')}]`,
     'local __u32=function(v)return __floor(v)%4294967296 end',
-    'local __fb=function(mode,a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;local z;if mode==1 then z=x~=y elseif mode==2 then z=x==1 and y==1 else z=x==1 or y==1 end;if z then r=r+p end;a=(a-x)/2;b=(b-y)/2;p=p*2 end;return r end',
-    'local __x32=function(a,b)if __BIT and __BIT.bxor then return __BIT.bxor(__u32(a),__u32(b)) end;return __fb(1,a,b) end',
-    'local __band=function(a,b)if __BIT and __BIT.band then return __BIT.band(__u32(a),__u32(b)) end;return __fb(2,a,b) end',
-    'local __bor=function(a,b)if __BIT and __BIT.bor then return __BIT.bor(__u32(a),__u32(b)) end;return __fb(3,a,b) end',
-    'local __bitnot=function(a)return -(__floor(__TN(a) or 0)+1) end',
-    `local __POW={}do local p=1.0 for i=1,66 do __POW[i]=p;p=p*2.0 end end`,
-    'local __shl,__shr',
-    '__shl=function(a,n)n=__floor(__TN(n) or 0);if n<0 then return __shr(a,-n) end;if n>=64 then return 0 end;local v=__floor(__TN(a) or 0);return v*__POW[n+1] end',
-    '__shr=function(a,n)n=__floor(__TN(n) or 0);if n<0 then return __shl(a,-n) end;if n>=64 then return 0 end;local v=__floor(__TN(a) or 0);if v<0 then v=v%18446744073709551616 end;return __floor(v/__POW[n+1]) end',
-    `local __AE={${alphaEncoded.join(',')}};local __AC={};for __i=1,#__AE do __AC[__i]=__CHAR((__AE[__i]-${alphaShift}-__i*${alphaStep})%256) end;local __ALPHA=__CONCAT(__AC);__AE=nil;__AC=nil`,
-    'local __K=function(t)local z={}for i=1,#t do z[i]=__SUB(__ALPHA,t[i],t[i])end return __CONCAT(z) end',
-    `local __fail=__G[__K({${Array.from('error', ch => alphaIndex.get(ch)).join(',')}})]`,
-    `local __mf=__G[__K({${Array.from('math', ch => alphaIndex.get(ch)).join(',')}})]`,
-    `__floor=(__mf and __mf[__K({${Array.from('floor', ch => alphaIndex.get(ch)).join(',')}})]) or __floor`,
-    `__max=(__mf and __mf[__K({${Array.from('max', ch => alphaIndex.get(ch)).join(',')}})]) or __max`,
-    'local __err=function(t,k)local o={}for i=1,#t do local m=(k+i*73+i*i*19)%256;o[i]=__CHAR(__x32(t[i],m)) end;return __CONCAT(o) end',
+    'local __fb=function(mode,a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;local z;if mode==1 then z=x~=y elseif mode==2 then z=x==1 and y==1 else z=x==1 or y==1 end;if z then r=r+p end;a=__floor(a/2);b=__floor(b/2);p=p*2 end;return r end',
+    'local __x32=function(a,b)if __bitlib and __bitlib.bxor then return __bitlib.bxor(__u32(a),__u32(b)) end;return __fb(1,a,b) end',
+    `local __AE={${runtimeAlphabetEncoded.join(',')}};local __AC={};for __i=1,#__AE do __AC[__i]=__char((__AE[__i]-${runtimeAlphabetShift}-__i*${runtimeAlphabetStep})%256) end;local __ALPHA=__concat(__AC);__AE=nil;__AC=nil`,
+    'local __K=function(t)local z={}for i=1,#t do z[i]=__sub(__ALPHA,t[i],t[i])end return __concat(z) end',
+    `local __fail=__G[__K({${Array.from('error', ch => runtimeAlphabetIndex.get(ch)).join(',')}})]`,
+    `local __mf=__G[__K({${Array.from('math', ch => runtimeAlphabetIndex.get(ch)).join(',')}})]`,
+    `__floor=(__mf and __mf[__K({${Array.from('floor', ch => runtimeAlphabetIndex.get(ch)).join(',')}})]) or __floor`,
+    `__max=(__mf and __mf[__K({${Array.from('max', ch => runtimeAlphabetIndex.get(ch)).join(',')}})]) or __max`,
+    'local __err=function(t,k)local o={}for i=1,#t do local m=(k+i*73+i*i*19)%256;o[i]=__char(__x32(t[i],m)) end;return __concat(o) end',
+    'local __band=function(a,b)if __bitlib and __bitlib.band then return __bitlib.band(__u32(a),__u32(b)) end;return __fb(2,a,b) end',
+    'local __bor=function(a,b)if __bitlib and __bitlib.bor then return __bitlib.bor(__u32(a),__u32(b)) end;return __fb(3,a,b) end',
+    'local __bitnot=function(a)return -(__floor(__tonumber(a) or 0)+1) end',
+    'local __POW={}do local p=1.0 for i=1,33 do __POW[i]=p;p=p*2.0 end end',
+    'local __shf=function(a,b,left)local n=__floor(__tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;left=not left end;if n>=32 then return 0 end;if __bitlib then if left and __bitlib.lshift then return __u32(__bitlib.lshift(v,n)) elseif not left and __bitlib.rshift then return __u32(__bitlib.rshift(v,n)) end end;if left then for i=1,n do v=(v*2.0)%4294967296 end else for i=1,n do v=__floor(v/2) end end;return v end',
+    'local __shl=function(a,b)return __shf(a,b,true) end',
+    'local __shr=function(a,b)return __shf(a,b,false) end',
     'local __rotl=function(v,n)n=n%32;v=__u32(v);if n==0 then return v end;local p=__POW[33-n];local hi=__floor(v/p);local lo=v-hi*p;return lo*__POW[n+1]+hi end',
-    'local __arxhalf=function(w0,w1,w2,w3,rc1,rc2,rA,rB)w0=(w0+w1+rc1)%4294967296.0;w3=__rotl(__x32(w3,w0),rA);w2=(w2+w3+rc2)%4294967296.0;w1=__rotl(__x32(w1,w2),rB);return w0,w1,w2,w3 end',
-    // canary nguyên vẹn của string.byte trước khi mở khóa
-    `local __cs=0;for __i=1,#__cA do __cs=(__cs+__BYTE(__cA,__i)*__i)%99991 end;if __cs~=${canSum} then ${LUA_SILENT_DIE} end`,
-    'local __KC={}for __i=1,12 do __KC[__i]=__BYTE(__KM,__i) end',
-    capmBody,
-    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(i => `local __K${i}=__x32(__KC[${i}],__capm(${i}))`),
+    'local __half=function(w0,w1,w2,w3,rc1,rc2)w0=(w0+w1+rc1)%4294967296.0;w3=__rotl(__x32(w3,w0),16);w2=(w2+w3+rc2)%4294967296.0;w1=__rotl(__x32(w1,w2),12);return w0,w1,w2,w3 end',
+    // canary: kiểm tra tính nguyên vẹn của string.byte trước khi giải mật
+    `local __cs=0;for __i=1,#__cA do __cs=(__cs+__byte(__cA,__i)*__i)%99991 end;if __cs~=${canSum} then ${luaErrBytes('Canary mismatch')} end`,
+    'local __KC={}for __i=1,9 do __KC[__i]=__byte(__KM,__i) end',
+    `local __capm=function(idx)local w0,w1,w2,w3=__half(__sA*1.0,__sB*1.0,(__sC+idx*1.0)%4294967296.0,__sD*1.0,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,(w2+idx*1.0)%4294967296.0,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);return __floor(w0+__floor(w1)*3.0+__floor(w2)*5.0+__floor(w3)*7.0)%256 end`,
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `local __K${i}=__x32(__KC[${i}],__capm(${i}))`),
     '__KC=nil;__KM=nil;__capm=nil',
-    // 3 vị từ danh tính khóa — chênh 1 bit cũng chết im
-    'local __W0=(__K5+__K6*7919.0+13.0)%4294967296.0',
-    'local __W1=(__K4*104729.0+__K5*227.0+5.0)%4294967296.0',
-    'local __W2=(__K6*3571.0+__K7*101.0+3.0)%4294967296.0',
-    'local __W3=(__K5*__K6+__K7*__K7+9973.0)%4294967296.0',
-    `local __RC0=(__K1*40503.0+__K10*60737.0+1013904223.0)%4294967296.0`,
-    `local __RC1=(__K2*2246822519.0%4294967296.0+__K11*461817.0+1997.0)%4294967296.0`,
-    `local __RC2=(__K3*3266489917.0%4294967296.0+__K12*69069.0+668265263.0)%4294967296.0`,
-    `local __RC3=(__K8*597399067.0+__K9*234521.0+951274213.0)%4294967296.0`,
-    'local __RT1=4+__K10%26;local __RT2=4+__K11%26;local __RT3=4+__K12%26',
-    'local __DSEED=(__K1*131.0+__K2*61.0+__K3*29.0+__K4*17.0+7.0)%65537.0',
-    'local __c1A=3+2*(__K7%4);local __c2A=29+2*(__K10%28);local __P1A=11+2*(__K11%7);local __P2A=13+2*(__K12%9);local __P3A=17+2*(__K10%11)',
-    `local __q1=(__W0*257.0+__W1*17.0+__W2*31.0+__W3)%65521.0;local __q2=((__W0*257.0)%65521.0+(__W1*17.0)%65521.0+(__W2*31.0)%65521.0+__W3)%65521.0;if __q1~=__q2 then ${LUA_SILENT_DIE} end`,
-    `local __idt=(__K1*3.0+__K2)%7;if (__idt*12.0)%7~=(__idt*5.0)%7 then ${LUA_SILENT_DIE} end`,
-    `if not (__DSEED>=0 and __DSEED<65537) then ${LUA_SILENT_DIE} end`,
-    // probe tier-1: độ tin cậy của string/tonumber — hook lib = chết im
-    `if __BYTE("AZ",1)~=65 or __BYTE("AZ",2)~=90 then ${LUA_SILENT_DIE} end`,
-    `if __CHAR(72,73)~="HI" then ${LUA_SILENT_DIE} end`,
-    `if __TN("10")~=10 or __TN("0x1F")~=31 then ${LUA_SILENT_DIE} end`,
-    `for __ri=33,89,8 do if __BYTE(__CHAR(__ri),1)~=__ri then ${LUA_SILENT_DIE} end end`,
-    // fingerprint executor (getgenv/hookfunction/...) → chết im
-    `do local __XN={${['getgenv', 'getrawmetatable', 'setreadonly', 'hookfunction', 'hookmetamethod', 'newcclosure', 'checkcaller', 'getcallingscript', 'setclipboard', 'writefile', 'readfile'].map(n => enc(n)).join(',')}};for __xi=1,#__XN do if __G[__XN[__xi]]~=nil then ${LUA_SILENT_DIE} end end end`,
-    `do local __DBG=__G[${enc('debug')}];if type(__DBG)=="table" and (__DBG[${enc('getupvalue')}] or __DBG[${enc('getlocal')}] or __DBG[${enc('setupvalue')}] or __DBG[${enc('upvalueid')}] or __DBG[${enc('getupvalues')}]) then ${LUA_SILENT_DIE} end end`,
-    'local __poison=0',
-    // probe thời gian (soft — chỉ nhiễm độc keystream codec, không chết)
-    `do local __OSB=__G[${enc('os')}];local __OSC=(type(__OSB)=="table" and __OSB[${enc('clock')}]) or nil;if __OSC then local __t0=__OSC();local __acc=0;for __ti=1,1500 do __acc=(__acc+__ti*7)%991 end;if __OSC()-__t0>0.75 then __poison=(__poison+83)%256 end end end`,
-    `local __ksb=function(b)local mix=(b*65579.0)%4294967296.0;local x2=(__W2+mix)%4294967296.0;local nn=(b*2654435761.0)%4294967296.0;local x0,x1,x2,x3=__W0,__W1,x2,__x32(__W3,nn);local y0,y1,y2,y3=x0,x1,x2,x3;x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC0,__RC1,__RT1,__RT2);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC2,__RC3,__RT3,__RT1);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC0,__RC1,__RT1,__RT2);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC2,__RC3,__RT3,__RT1);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC0,__RC1,__RT1,__RT2);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC2,__RC3,__RT3,__RT1);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC0,__RC1,__RT1,__RT2);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC2,__RC3,__RT3,__RT1);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC0,__RC1,__RT1,__RT2);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC2,__RC3,__RT3,__RT1);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC0,__RC1,__RT1,__RT2);x0,x1,x2,x3=__arxhalf(x0,x1,x2,x3,__RC2,__RC3,__RT3,__RT1);x0=(x0+y0)%4294967296.0;x1=(x1+y1)%4294967296.0;x2=(x2+y2)%4294967296.0;x3=(x3+y3)%4294967296.0;local ks={};local tt={x0,x1,x2,x3};for i=1,4 do local w=tt[i];ks[(i-1)*4+1]=__floor(w)%256;ks[(i-1)*4+2]=__floor(w/256)%256;ks[(i-1)*4+3]=__floor(w/65536)%256;ks[(i-1)*4+4]=__floor(w/16777216)%256 end;return ks end`,
+    `local __q1=(__K1*257.0+__K2*17.0+__K3*31.0+__K4)%65521.0;local __q2=((__K1*257.0)%65521.0+(__K2*17.0)%65521.0+(__K3*31.0)%65521.0+__K4)%65521.0;if __q1~=__q2 then ${luaErrBytes('Key predicate failed')} end`,
+    // debug removed,
+    `local __W0=(__K5+__K6*7919.0+13.0)%4294967296.0`,
+    `local __W1=(__K4*104729.0+__K5*227.0+5.0)%4294967296.0`,
+    `local __W2=(__K6*3571.0+__K7*101.0+3.0)%4294967296.0`,
+    `local __W3=(__K5*__K6+__K7*__K7+9973.0)%4294967296.0`,
+    `local __DSEED=(__K1*131.0+__K2*61.0+__K3*29.0+__K4*17.0+7.0)%65537.0`,
+    `local __ksb=function(b)local w0,w1,w2,w3=__half(__W0,__W1,(__W2+__floor(b)*65579.0)%4294967296.0,__W3,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,w2,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);local ks={};local tt={w0,w1,w2,w3};for i=1,4 do local w=tt[i];ks[(i-1)*4+1]=__floor(w)%256;ks[(i-1)*4+2]=__floor(w/256)%256;ks[(i-1)*4+3]=__floor(w/65536)%256;ks[(i-1)*4+4]=__floor(w/16777216)%256 end;return ks end`,
     'return (function(...)'
   ];
-  const l1frag = fragmentAssignments.filter((_, i) => i % 3 === 1);
-  for (const fa of l1frag) layer1.splice(randomInteger(10, layer1.length - 2), 0, fa);
-  layer1.splice(randomInteger(6, 10), 0, buildRuntimePaddingBlock(rp));
+  for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 1)) {
+    layer1.splice(randomInteger(8, layer1.length - 1), 0, assignment);
+  }
+  layer1.splice(randomInteger(5, 8), 0, buildRuntimePaddingBlock(runtimeProtection));
 
-  // ---------- LAYER 2 ----------
   const layer2 = [
-    `local __unpack=(__TAB and __TAB[${enc('unpack')}]) or __G[${enc('unpack')}]`,
-    `local __select=__G[${enc('select')}];local __pairs=__G[${enc('pairs')}]`,
-    `local __typeTable=${enc('table')}`,
-    `local __NF=${luaQuotedStringLiteral(NF)};local __VBOX=${luaQuotedStringLiteral(VBOX)};local __VTAG={}`,
-    `local __pack=function(...)return {[__NF]=__select('#',...),...} end`,
+    `local __unpack=(__TAB and __TAB[${runtimeName('unpack')}]) or __G[${luaEncodedIdentifierLiteral('unpack')}]`,
+    '__K=nil;__ALPHA=nil;__AE=nil;__AC=nil',
+    `local __select=__G[${luaEncodedIdentifierLiteral('select')}];local __pairs=__G[${luaEncodedIdentifierLiteral('pairs')}];local __typeTable=${luaEncodedIdentifierLiteral('table')}`, 
+    'local __pack=function(...)return {["n"]=__select(\'#\',...),...} end',
+    'local __VARARG_TAG={}',
     'local __env=__G',
-    `if type(__env)~="table" then ${LUA_SILENT_DIE} end`,
-    'local __K=nil;__ALPHA=nil',
-    // sbox inverse + alphabet cho lớp base94
-    `local __SINV={};local __SI={${sboxEncoded.join(',')}};for __i=1,256 do local __m=(${sboxKey}+__i*37+__i*__i*11)%256;__SINV[__i]=__x32(__SI[__i],__m) end;__SI=nil`,
-    `local __PA={${alphabetEncoded.join(',')}};local __AP={};for __i=1,#__PA do local __m=(${alphaKey}+__i*31+__i*__i*7)%256;__AP[__i]=__CHAR(__x32(__PA[__i],__m)) end;local __ALPH=__CONCAT(__AP);__PA=nil;__AP=nil`,
-    'local __ALOOK={}for __i=1,#__ALPH do __ALOOK[__SUB(__ALPH,__i,__i)]=__i-1 end',
-    // codec inverse sbox (__SINV_C) + bộ giải codec của build
-    `local __SINV_C={};local __SCI={${codecSboxEncoded.join(',')}};for __i=1,256 do local __m=(${codecSboxKey}+__i*41+__i*__i*13)%256;__SINV_C[__i]=__x32(__SCI[__i],__m) end;__SCI=nil`,
-    decLines,
-    // giải payload → __RAW (byte string, từng segment vẫn còn mã hóa XOR)
-    'local __PAYL=__CONCAT(__BLOB);__BLOB=nil',
+    `if type(__G)~=__typeTable then ${luaErrBytes('Global env error')} end`,
+    'local __decode=function(chunks,ci)local o={};local bi=0;for pi=1,#chunks do local pt=chunks[pi];for j=1,#pt do bi=bi+1;local b=__byte(pt,j);local m1=(__K1+((ci%256)*43)%256+((bi%256)*29)%256)%256;local m2=__x32(__K2,(((ci%128)*19+(bi%128)*71))%256);local m3=(__K1+__K2+((((ci%251)*(bi%251))%251)*13)%251+ci%97)%256;o[#o+1]=__char(__x32(__x32(__x32(b,m1),m2),m3)) end end;local value=__concat(o);for i=#o,1,-1 do o[i]=nil end;return value end',
+    'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
+    'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
+    'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
+    `local __SINV={};local __SI={${inverseSBoxEncoded.join(',')}};for __i=1,256 do local __m=(${inverseSBoxKey}+__i*37+__i*__i*11)%256;__SINV[__i]=__x32(__SI[__i],__m) end;__SI=nil`,
+    `local __PA={${payloadAlphaEncoded.join(',')}};local __AP={};for __i=1,#__PA do local __m=(${payloadAlphaKey}+__i*31+__i*__i*7)%256;__AP[__i]=__char(__x32(__PA[__i],__m)) end;local __ALPH=__concat(__AP);__PA=nil;__AP=nil`,
+    'local __ALOOK={}for __i=1,#__ALPH do __ALOOK[__sub(__ALPH,__i,__i)]=__i-1 end',
+    ...payloadAssignments.filter((_, index) => index % 3 === 2),
+    'local __PAYL=__concat(__BLOB);__BLOB=nil',
     'local __dec={};local __pi=0;local __dprev=__DSEED;local __ksCache=nil;local __ksBIdx=-1',
     'for __i=1,#__PAYL,2 do',
-    'local __hc=__ALOOK[__SUB(__PAYL,__i,__i)];local __lc=__ALOOK[__SUB(__PAYL,__i+1,__i+1)]',
-    `if __hc==nil or __lc==nil then ${LUA_SILENT_DIE} end`,
-    'local __packed=__hc*94+__lc;local __s=__SINV[(__packed%256)+1]',
-    `if __s==nil then ${LUA_SILENT_DIE} end`,
+    'local __hc=__ALOOK[__sub(__PAYL,__i,__i)];local __lc=__ALOOK[__sub(__PAYL,__i+1,__i+1)]',
+    `if __hc==nil or __lc==nil then ${luaErrBytes('Payload integrity failed')} end`,
+    'local __packed=__hc*94+__lc;local __e=__SINV[(__packed%256)+1]',
+    `if __e==nil then ${luaErrBytes('Invalid sbox')} end`,
     '__pi=__pi+1',
     'local __bIdx=__floor((__pi-1)/16)',
     'if __bIdx~=__ksBIdx then __ksCache=__ksb(__bIdx);__ksBIdx=__bIdx end',
-    'local __d=(__s-__ksCache[((__pi-1)%16)+1])%256',
-    'local __p1=__pi',
-    'local __mm=(__K1*__c1A+((__p1%65536)*__c2A)%256+((__p1%251)*(__p1%251))%251*__K2)%256',
+    'local __d=(__e-__ksCache[((__pi-1)%16)+1])%256',
+    'local __mm=(__K1+((__pi%65536)*31.0)%256+((((__pi%251)*(__pi%251))%251)*__K2)%251)%256',
     'local __plain=(__d-__mm-__dprev)%256',
-    '__dprev=(__dprev*3.0+__d*__P1A+__s*__P2A+__p1*__P3A)%65537.0',
-    '__dec[__pi]=__CHAR(__plain)',
+    '__dprev=(__dprev+__d*31.0+(__pi%251)*17.0+__DSEED*7.0)%65537.0',
+    '__dec[__pi]=__char(__plain)',
     'end',
-    'local __RAW=__CONCAT(__dec);__dec=nil;__PAYL=nil;__SINV=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil',
-    // header: segCount, len+mac từng seg, xoredLen, ckA, ckB
-    'local __cur=1',
-    'local function __rv()local v=0;local s=1;while true do local b=__BYTE(__RAW,__cur);if not b then ' + LUA_SILENT_DIE + ' end;__cur=__cur+1;v=v+(b%128)*s;if b<128 then return v end;s=s*128;if s>9007199254740992 then ' + LUA_SILENT_DIE + ' end end end',
-    `local segCount=__rv()`,
-    'local __lens={};local __macs={}',
-    'for __i=1,segCount do __lens[__i]=__rv();__macs[__i]=__rv() end',
-    'local __xoredLen=__rv()',
-    'local __ckA=__rv();local __ckB=__rv()',
-    'local __xorStart=__cur',
-    // checksum toàn vùng XOR (khóa theo 12 byte capsule; W1 = K1 của lịch khóa)
-    `local __ph1=(__K3*257.0+__K4*17.0+__K5*31.0+__K6)%2147483647.0;local __ph2=(__K1*4099.0+__K2*131.0+__W1%1000003.0+__K8)%2147483629.0`,
-    'for __i=1,__xoredLen do local __v=__BYTE(__RAW,__xorStart+__i-1);__ph1=(__ph1*65599.0+__v+__K1+((__i%251)*__K2))%2147483647.0;__ph2=(__ph2*131071.0+(__v+1.0)*((__i%65521)+1.0)+__K9+((__i%251)*__K6))%2147483629.0 end',
-    `if __ph1~=${encodeNumberExpression(ckA, rp)} or __ph2~=${encodeNumberExpression(ckB, rp)} then ${LUA_SILENT_DIE} end`,
-    'local __SEGOFF={};__SEGOFF[1]=0',
-    'for __i=2,segCount do __SEGOFF[__i]=__SEGOFF[__i-1]+__lens[__i-1] end',
-    // parser prototype từ text đã giải XOR
-    'local function __rp(text)',
-    'local cur=1',
-    'local function rv()local v=0;local s=1;while true do local b=__BYTE(text,cur);if not b then ' + LUA_SILENT_DIE + ' end;cur=cur+1;v=v+(b%128)*s;if b<128 then return v end;s=s*128;if s>9007199254740992 then ' + LUA_SILENT_DIE + ' end end end',
-    'local function rb()local n=rv();if n>cur and n-cur+1>#text then ' + LUA_SILENT_DIE + ' end;local v=__SUB(text,cur,cur+n-1);cur=cur+n;return v end',
-    'local p={rv(),rv(),rv(),rv()~=0,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}}',
-    'local uc=rv();if uc>65535 then ' + LUA_SILENT_DIE + ' end',
-    'for i=1,uc do p[5][i]={rv(),rv()} end',
-    'local fr=rv();if fr>65535 then ' + LUA_SILENT_DIE + ' end',
-    'for i=1,fr do p[15][rv()]=true end',
-    'local ic=rv();if ic>1000000 then ' + LUA_SILENT_DIE + ' end',
-    'local roll=__K7',
-    'for i=1,ic do',
-    'local pos=i;local raw=rv()',
-    'local key=(__K3+pos*31+__K4*7+roll)%256',
-    'local op=__x32(raw,key);roll=(raw+roll*17+pos)%256',
-    'p[6][i]=raw;p[20][i]=op',
-    'for j=1,8 do local mask=(__K3+pos*37+__K4+j*53+pos*(j-1)*7)%256;p[6+j][i]=__x32(rv(),mask) end',
-    'end',
-    `local cc=rv();if cc>1000000 then ${LUA_SILENT_DIE} end`,
-    'for i=1,cc do local k=rv()',
-    'if k==1 then local nc=rv();if nc>9007199254740992 then ' + LUA_SILENT_DIE + ' end;local chs={}for z=1,nc do chs[z]=rb() end;p[17][i]={1,chs}',
-    `elseif k==2 then local nb=rb();local num=__TN(__DEC({nb},i));if num==nil then ${LUA_SILENT_DIE} end;p[17][i]={2,num}`,
-    `elseif k==3 then local bv=rv();local dec=__DEC({__CHAR(bv)},i);p[17][i]={3,__BYTE(dec,1)==1}`,
-    'elseif k==0 then p[17][i]={0}',
-    `else ${LUA_SILENT_DIE} end end`,
-    `local fch=rv();if fch>65535 then ${LUA_SILENT_DIE} end`,
-    'for i=1,fch do p[18][i]=rv() end',
-    `local gc=rv();if gc~=ic then ${LUA_SILENT_DIE} end`,
-    'for i=1,gc do p[16][i]=rv() end',
+    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
+    `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<128 then return v end;s=s*128;if s>9007199254740992 then ${luaErrBytes('Invalid integer')} end end end`,
+    `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=string.sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
+    'local function __rp()',
+    'local p={__rv(),__rv(),__rv(),__rv()~=0,{},{},{},{},{},{},{},{},{},{},{}}',
+    `local uc=__rv();if uc>65535 then ${luaErrBytes('Invalid upvalue count')} end`,
+    'for i=1,uc do p[5][i]={__rv(),__rv()} end',
+    `local fr=__rv();if fr>65535 then ${luaErrBytes('Invalid fresh register')} end`,
+    'for i=1,fr do p[15][__rv()]=true end',
+    `local ic=__rv();if ic>1000000 then ${luaErrBytes('Invalid instruction count')} end`,
+    'for i=1,ic do local op=__rv();p[6][i]=op',
+    'local ma=__x32(__K3,((i*37+__K4+53)%256));local mb=__x32(__K3,((i*37+__K4+106+i*7)%256));local mc=__x32(__K3,((i*37+__K4+159+i*14)%256));local md=__x32(__K3,((i*37+__K4+212+i*21)%256))',
+    'p[7][i]=__x32(__rv(),ma);p[8][i]=__x32(__rv(),mb);p[9][i]=__x32(__rv(),mc);p[10][i]=__x32(__rv(),md) end',
+    `local cc=__rv();if cc>1000000 then ${luaErrBytes('Invalid constant count')} end`,
+    'for i=1,cc do local k=__rv()',
+    'if k==1 then local nc=__rv();local chs={}for z=1,nc do chs[z]=__rb() end;p[11][i]={1,chs}',
+    `elseif k==2 then local nb=__rb();local num=__tonumber(__decode({nb},i));if num==nil then ${luaErrBytes('Invalid number')} end;p[11][i]={2,num}`,
+    'elseif k==3 then local bv=__rv();local ci=i;local bi=1;local m1=(__K1+((ci%256)*43)%256+((bi%256)*29)%256)%256;local m2=__x32(__K2,(((ci%128)*19+(bi%128)*71))%256);local m3=(__K1+__K2+((((ci%251)*(bi%251))%251)*13)%251+ci%97)%256;p[11][i]={3,__x32(__x32(__x32(bv,m1),m2),m3)~=0}',
+    'elseif k==0 then p[11][i]={0}',
+    `else ${luaErrBytes('Invalid constant type')} end end`,
+    `local fc=__rv();if fc>65535 then ${luaErrBytes('Invalid function count')} end`,
+    'for i=1,fc do p[12][i]=__rp() end',
+    `local gc=__rv();if gc~=#p[6] then ${luaErrBytes('Invalid flow guard count')} end`,
+    'for i=1,gc do p[13][i]=__rv() end',
     'return p end',
-    // selfGuard — kiểm tra cấu trúc + guards + per-op check lúc parse
-    `local __knownVMOps=${knownOpsLua}`,
-    `local __vmRegisterFields=${regFieldsLua}`,
-    `local __CK=${ckLuaText}`,
+    'local __PROGRAM=__rp()',
+    `if __cur<=#__raw then ${luaErrBytes('Trailing data')} end`,
+    'local function __hash(p,h)local function add(v)h=(h*33.0+((v%2147483647.0)+2147483647.0)%2147483647.0)%2147483647.0 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
+    `if __hash(__PROGRAM,5381.0)~=${encodeNumberExpression(integrityHash, runtimeProtection)} then ${luaErrBytes('Bytecode integrity failed')} end`,
+    `local __ph1=${seedExpr};local __ph2=((__K1*4099.0+__K2*131.0+__K4*17.0+__K8)%2147483629.0);for __i=1,#__raw do local __v=__byte(__raw,__i);__ph1=(__ph1*65599.0+__v+__K1+((__i%251)*__K2))%2147483647.0;__ph2=(__ph2*131071.0+(__v+1.0)*((__i%65521)+1.0)+__K9+((__i%251)*__K6))%2147483629.0 end;if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
+    '__K6=nil',
+    `local __knownVMOps=${validOpsLua}`,
+    `local __vmRegisterFields=${registerFieldsLua}`,
     'local function __validInteger(v,lo,hi)return type(v)=="number" and v%1==0 and v>=lo and v<=hi end',
-    'local __SMP=' + samplePrime,
-    'local __pcycle=0',
-    'local function __selfGuard(p,d,parentMax,parentUpv)',
-    'd=(d or 0)+1;if d>128 or type(p)~="table" or not __validInteger(p[1],0,65535) or not __validInteger(p[2],0,1000000) or not __validInteger(p[3],0,p[2]) or p[2]<p[3]+p[1] or type(p[4])~="boolean" then ' + LUA_SILENT_DIE + ' end',
-    'for j=5,20 do if type(p[j])~="table" then ' + LUA_SILENT_DIE + ' end end',
-    'local n=#p[6];if n>1000000 then ' + LUA_SILENT_DIE + ' end',
-    'for j=7,14 do if #p[j]~=n then ' + LUA_SILENT_DIE + ' end end',
-    'if #p[16]~=n or #p[20]~=n or #p[5]>65535 or #p[17]>1000000 or #p[18]>65535 then ' + LUA_SILENT_DIE + ' end',
-    'for i=1,#p[5] do local u=p[5][i];if type(u)~="table" or not __validInteger(u[1],0,1) or not __validInteger(u[2],1,9007199254740991) then ' + LUA_SILENT_DIE + ' end;if u[1]==0 and parentMax and u[2]>parentMax then ' + LUA_SILENT_DIE + ' end;if u[1]==1 and parentUpv and u[2]>parentUpv then ' + LUA_SILENT_DIE + ' end end',
-    'for reg,flag in __pairs(p[15]) do if not __validInteger(reg,1,p[2]) or flag~=true then ' + LUA_SILENT_DIE + ' end end',
-    'for i=1,#p[17] do local c=p[17][i];if type(c)~="table" or not __validInteger(c[1],0,3) then ' + LUA_SILENT_DIE + ' end;if c[1]==1 then if type(c[2])~="table" then ' + LUA_SILENT_DIE + ' end;for z=1,#c[2] do if type(c[2][z])~="string" then ' + LUA_SILENT_DIE + ' end end elseif c[1]==2 and type(c[2])~="number" then ' + LUA_SILENT_DIE + ' elseif c[1]==3 and type(c[2])~="boolean" then ' + LUA_SILENT_DIE + ' end end',
-    'local roll=__K7',
-    'for i=1,n do',
-    'local raw=p[6][i];if not __validInteger(raw,0,255) then ' + LUA_SILENT_DIE + ' end',
-    'for j=7,14 do if not __validInteger(p[j][i],0,9007199254740991) then ' + LUA_SILENT_DIE + ' end end',
-    'local key=(__K3+(i*31+__K4*7+roll)%256);key=key%256',
-    'local op=__x32(raw,key);roll=(raw+roll*17+i)%256',
-    'if p[20][i]~=op or not __knownVMOps[op] then ' + LUA_SILENT_DIE + ' end',
-    'local guard=(raw*31+i*79+__K8*97+__K9*101+(p[7][i]%65521)*17+(p[8][i]%65521)*23+(p[9][i]%65521)*43+(p[10][i]%65521)*59+(p[11][i]%65521)*61+(p[12][i]%65521)*67+(p[13][i]%65521)*71+(p[14][i]%65521)*73)%65521',
-    'if p[16][i]~=guard then ' + LUA_SILENT_DIE + ' end',
-    'local rf=__vmRegisterFields[op]',
-    'if rf then for z=1,#rf do local idx=rf[z];local v=p[6+idx][i];if v>p[2] then ' + LUA_SILENT_DIE + ' end end end',
-    'local ck=__CK[op]',
-    'if ck then ck(p,i,n,p[2]) end',
+    'local function __selfGuard(p,d,parentMax,parentUpvalues)',
+    `d=(d or 0)+1;if d>128 or type(p)~=__typeTable or not __validInteger(p[1],0,65535) or not __validInteger(p[2],0,1000000) or not __validInteger(p[3],0,p[2]) or p[2]<p[3]+p[1] or type(p[4])~="boolean" then ${luaErrBytes('Runtime structure check failed')} end`,
+    `for j=5,15 do if type(p[j])~=__typeTable then ${luaErrBytes('Runtime array check failed')} end end`,
+    `local n=#p[6];if n>1000000 or #p[7]~=n or #p[8]~=n or #p[9]~=n or #p[10]~=n or #p[5]>65535 or #p[11]>1000000 or #p[12]>65535 or #p[13]~=n then ${luaErrBytes('Invalid array size')} end`,
+    `for i=1,#p[5] do local u=p[5][i];if type(u)~=__typeTable or not __validInteger(u[1],0,1) or not __validInteger(u[2],1,9007199254740991) then ${luaErrBytes('Invalid upvalue index')} end;if u[1]==0 and (not parentMax or u[2]>parentMax) then ${luaErrBytes('Invalid upvalue index')} end;if u[1]==1 and (not parentUpvalues or u[2]>parentUpvalues) then ${luaErrBytes('Invalid upvalue index')} end end`,
+    `for reg,flag in __pairs(p[15]) do if not __validInteger(reg,1,p[2]) or flag~=true then ${luaErrBytes('Invalid fresh register map')} end end`,
+    `for i=1,#p[11] do local c=p[11][i];if type(c)~=__typeTable or not __validInteger(c[1],0,3) then ${luaErrBytes('Invalid constant type')} end;if c[1]==1 then if type(c[2])~=__typeTable then ${luaErrBytes('Invalid string constant')} end;for z=1,#c[2] do if type(c[2][z])~="string" then ${luaErrBytes('Invalid string constant')} end end elseif c[1]==2 and type(c[2])~="number" then ${luaErrBytes('Invalid number constant')} elseif c[1]==3 and type(c[2])~="boolean" then ${luaErrBytes('Invalid boolean constant')} end end`,
+    `local roll=__K7;for i=1,n do local raw=p[6][i];if not __validInteger(raw,0,255) then ${luaErrBytes('Invalid opcode')} end;for j=7,10 do if not __validInteger(p[j][i],0,9007199254740991) then ${luaErrBytes('Invalid operand')} end end;local key=__x32(__K3,((i*53+__K4*7+roll)%256));local op=__x32(raw,key);if not __knownVMOps[op] then ${luaErrBytes('Invalid opcode')} end;roll=(raw+roll*17+i)%256;local guard=(raw*31+(p[7][i]%65521)*17+(p[8][i]%65521)*23+(p[9][i]%65521)*43+(p[10][i]%65521)*59+i*71+__K8*97+__K9*131)%65521;if not __validInteger(p[13][i],0,65520) or p[13][i]~=guard then ${luaErrBytes('Flow integrity check')} end;local fields=__vmRegisterFields[op];if fields then for z=1,#fields do local v=p[6+fields[z]][i];if v>p[2] then ${luaErrBytes('Invalid register')} end end end`,
+    `if op==${opcodeMap.JMP} then local t=p[7][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==${opcodeMap.JMPIF} or op==${opcodeMap.JMPIFNOT} then local t=p[8][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==${opcodeMap.FORLOOP} then local t=p[10][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==${opcodeMap.TFORLOOP} then local t=p[9][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end end`,
+    `if op==${opcodeMap.LOADK} then local k=p[8][i];if k<1 or k>#p[11] then ${luaErrBytes('Invalid constant index')} end elseif op==${opcodeMap.GETGLOBAL} or op==${opcodeMap.SETGLOBAL} then local k=p[8][i];if k<1 or k>#p[11] or p[11][k][1]~=1 then ${luaErrBytes('Invalid global key')} end elseif op==${opcodeMap.CLOSURE} then local k=p[8][i];if k<1 or k>#p[12] then ${luaErrBytes('Invalid closure index')} end elseif op==${opcodeMap.GETUPVAL} or op==${opcodeMap.SETUPVAL} then local k=p[8][i];if k<1 or k>#p[5] then ${luaErrBytes('Invalid upvalue index')} end end`,
+    `if op==${opcodeMap.CALL} or op==${opcodeMap.CALLVAR} then local a=p[7][i];local b=p[8][i];local c=p[9][i];if b<1 or a+b-1>p[2] or (c~=65535 and c>0 and a+c-1>p[2]) then ${luaErrBytes('Invalid call range')} end elseif op==${opcodeMap.RETURN} or op==${opcodeMap.RETURNVAR} or op==${opcodeMap.VARARG} then local a=p[7][i];local b=p[8][i];if b>0 and a+b-1>p[2] then ${luaErrBytes('Invalid register range')} end elseif op==${opcodeMap.RETURNMULTI} then local a=p[7][i];local b=p[8][i];if b>0 and a+b-1>p[2] then ${luaErrBytes('Invalid register range')} end elseif op==${opcodeMap.SELF} then if p[7][i]+1>p[2] then ${luaErrBytes('Invalid register range')} end elseif op==${opcodeMap.TFORLOOP} then if p[7][i]+2+p[8][i]>p[2] then ${luaErrBytes('Invalid register range')} end end`,
     'end',
-    'for i=1,#p[18] do local cid=p[18][i];if not __validInteger(cid,0,segCount-1) then ' + LUA_SILENT_DIE + ' end end',
-    'return true end',
-    // segment loader (LAZY): chỉ giải phóng plaintext một nét khi parse
-    'local __PT={}',
-    'local function __segbyte(id,o)return (__K12*((id%251)+7)+o*61+id*13+((o*o)%251)*7)%256 end',
-    'local function __rs(id,parentMax,parentUpv)',
-    'local got=__PT[id];if got then return got end',
-    `if type(id)~="number" or id<0 or id>=segCount or id%1~=0 then ${LUA_SILENT_DIE} end`,
-    'local ln=__lens[id+1]',
-    'local base=__xorStart+__SEGOFF[id+1]',
-    'if base+ln-1>#__RAW then ' + LUA_SILENT_DIE + ' end',
-    'local plain={}',
-    'for o=1,ln do plain[o]=__CHAR(__x32(__BYTE(__RAW,base+o-1),__segbyte(id,o-1))) end',
-    'local text=__CONCAT(plain);plain=nil',
-    'local mac=(__K12*95279.0+id*63689.0+5501.0)%2147483647.0',
-    'for o=1,ln do mac=(mac*6367.0+__BYTE(text,o)+((o*131)%65521))%2147483647.0 end',
-    'mac=(mac+ln*17.0)%2147483647.0',
-    `if mac~=__macs[id+1] then ${LUA_SILENT_DIE} end`,
-    'local p=__rp(text)',
-    '__selfGuard(p,nil,parentMax,parentUpv)',
-    '__PT[id]=p',
-    'text=nil',
-    'return p end',
-    'local __PROGRAM=__rs(0)',
-    // hash toàn vẹn root sau parse (mirror calculateRootHash phía JS)
-    'local function __hash(p)',
-    'local h=5381.0',
-    'local function add(v)h=(h*33.0+((v%2147483647.0)+2147483647.0)%2147483647.0)%2147483647.0 end',
-    'add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0)',
-    'for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end',
-    'local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr)',
-    'for reg=1,p[2] do if p[15][reg] then add(reg) end end',
-    'local roll=__K7',
-    'for i=1,#p[6] do',
-    'local key=(__K3+(i*31+__K4*7+roll)%256);key=key%256',
-    'local enc=p[6][i];roll=(enc+roll*17+i)%256',
-    'add(enc)',
-    'for j=7,14 do add(p[j][i]) end',
+    'for i=1,#p[12] do __selfGuard(p[12][i],d,p[2],#p[5]) end',
     'end',
-    'for i=1,#p[17] do local it=p[17][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__BYTE(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end',
-    'add(#p[18])',
-    'return h end',
-    `if __hash(__PROGRAM)~=${encodeNumberExpression(integrityHash, rp)} then ${LUA_SILENT_DIE} end`,
-    '__selfGuard(__PROGRAM,nil,nil,nil)',
-    '__rv=nil;__ph1=nil;__ph2=nil',
-    'local __zx=0;local __faux=13',
+    '__selfGuard(__PROGRAM)',
+    '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
+    `local __route=${routeLiteral}`,
     'local function __VM(__p,__arguments,__up,...)',
-    'local __r={};local __pc=1',
-    `local __argCount=__select('#',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={[__NF]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}`,
+    'local __r={};local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
+    'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
-    dispatch.prelude,
     'while true do',
-    'local __pcIdx=__pc;local __opRaw=__p[6][__pcIdx];if not __opRaw then return end;__pc=__pcIdx+1',
-    'local __op=__p[20][__pcIdx]',
-    'local __a=__p[7][__pcIdx] or 0;local __b=__p[8][__pcIdx] or 0;local __c=__p[9][__pcIdx] or 0;local __d=__p[10][__pcIdx] or 0',
-    'local __e=__p[11][__pcIdx] or 0;local __f=__p[12][__pcIdx] or 0;local __g=__p[13][__pcIdx] or 0;local __h=__p[14][__pcIdx] or 0',
-    'local __fg=(__opRaw*31+__pcIdx*79+__K8*97+__K9*101+(__a%65521)*17+(__b%65521)*23+(__c%65521)*43+(__d%65521)*59+(__e%65521)*61+(__f%65521)*67+(__g%65521)*71+(__h%65521)*73)%65521',
-    `if __p[16][__pcIdx]~=__fg then ${LUA_SILENT_DIE} end`,
-    'if __pcIdx%__SMP==0 then __pcycle=(__pcycle+1)%3;if __pcycle==0 then if __BYTE(__CHAR(77),1)~=77 then ' + LUA_SILENT_DIE + ' end elseif __pcycle==1 then if __BYTE("Qz",2)~=122 then ' + LUA_SILENT_DIE + ' end elseif type(__env)~="table" then ' + LUA_SILENT_DIE + ' end end',
-    dispatch.loop,
+    'local __pcIdx=__pc;local __opRaw=__p[6][__pcIdx];if not __opRaw then return end;__pc=__pc+1',
+    'local __op=__opcodes[__pcIdx];local __a=__p[7][__pcIdx] or 0;local __b=__p[8][__pcIdx] or 0;local __c=__p[9][__pcIdx] or 0;local __d=__p[10][__pcIdx] or 0',
+    'local __fg=(__opRaw*31+(__a%65521)*17+(__b%65521)*23+(__c%65521)*43+(__d%65521)*59+__pcIdx*71+__K8*97+__K9*131)%65521',
+    `if __p[13][__pcIdx]~=__fg then ${luaErrBytes('Flow integrity')} end`,
+    'local __bk=__route[__op]',
+    `if __bk==1 then ${chains[1]} elseif __bk==2 then ${chains[2]} else ${chains[3]} end`,
     'end end',
-    'return __VM(__PROGRAM,{}, {},...)'
+    `return __VM(__PROGRAM,{}, {}, ...)`
   ];
-  // __set/__get/__read + khai báo sớm __DEC cần trước mọi handler
-  layer2.splice(7, 0,
-    'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
-    'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
-    'local __DEC',
-    'local function __read(p,idx)local it=p[17][idx];if not it then return nil end;local k=it[1];if k==1 then local c=p[19][idx];if c then return c end;c=__DEC(it[2],idx);p[19][idx]=c;return c elseif k==2 or k==3 then return it[2] end;return nil end');
-  const l2frag = fragmentAssignments.filter((_, i) => i % 3 === 2);
-  for (const fa of l2frag) layer2.splice(randomInteger(4, 10), 0, fa);
-  layer2.splice(layer2.length - 2, 0, buildRuntimePaddingBlock(rp));
+  layer2.splice(layer2.length - 1, 0, buildRuntimePaddingBlock(runtimeProtection));
+  if (runtimeProtection) {
+    const vmPrologueIndex = layer2.indexOf('local __r={};local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end');
+    if (vmPrologueIndex >= 0) layer2.splice(vmPrologueIndex + 1, 0, `local __rp=((__K1*17+__K4*31+__K7+__runtimeSeed)%255)+1;local __rb=__byte(__char(__rp),1);if __rb~=__rp or type(__char(__rp))~=\"string\" then ${luaErrBytes('Runtime predicate mismatch')} end`);
+  }
 
-  const runtimeSrc = [...layer0, ...layer1, ...layer2, 'end)(...)', 'end)(...)'].join('\n');
-  const renamed = renameSymbols(runtimeSrc);
-  return '-- Obfuscator by tdev v2.0.0 [thodev.site]\nreturn (function(...) ' + renamed + ' end)(...)';
+  const runtimeSrc = [
+    ...layer0,
+    ...layer1,
+    ...layer2,
+    'end)(...)',
+    'end)(...)'
+  ].join('\n');
+
+  const renamedRuntime = renameSymbols(runtimeSrc);
+  return '-- Obfuscator by tdev v1.9.8 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
 }
-// ============================================================
-// SYMBOL RENAMER v2 — 4 phong cách tên ngẫu nhiên mỗi ký hiệu, mọi định
-// danh của runtime đều được đổi (kể cả __xxx nội bộ), chống nhận diện
-// bằng thống kê tên. Giữ nguyên: từ khóa, _G, type, và tên property.
-// ============================================================
-const RENAMER_WORDS = [
-  'vessel', 'kernel', 'matrix', 'signal', 'cipher', 'vector', 'pixel', 'sonic',
-  'lunar', 'orbit', 'delta', 'nova', 'pixel', 'flux', 'prism', 'vertex',
-  'cobalt', 'quartz', 'zephyr', 'onyx', 'torch', 'sable', 'ridge', 'ember',
-  'harbor', 'cobble', 'drift', 'anchor', 'fable', 'garnet', 'hollow', 'ivory',
-  'jigsaw', 'krypton', 'lattice', 'mosaic', 'nectar', 'opal', 'pivot', 'quiver'
-];
 
+// ============================================================
+// SYMBOL RENAMER — đổi toàn bộ định danh thành tên rác
+// ============================================================
 function renameSymbols(src) {
-  const kw = new Set(['and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for', 'function', 'if', 'in', 'local', 'nil', 'not', 'or', 'repeat', 'return', 'then', 'true', 'until', 'while', 'continue']);
-  const gl = new Set(['_G', 'type', 'string']);
+  const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
+  const gl = new Set(['_G','string','type']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
-
   function newName() {
+    const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const rest = first + '0123456789_';
     let c;
     do {
-      const style = randomInteger(0, 3);
-      if (style === 0) {
-        const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-        const rest = first + '0123456789_';
-        const len = randomInteger(7, 14);
-        let name = first[randomInteger(0, first.length - 1)];
-        for (let i = 1; i < len; i++) name += rest[randomInteger(0, rest.length - 1)];
-        c = name;
-      } else if (style === 1) {
-        const hexChars = '0123456789abcdefABCDEF';
-        const len = randomInteger(4, 9);
-        let name = '__' + hexChars[randomInteger(0, hexChars.length - 1)] + hexChars[randomInteger(0, hexChars.length - 1)];
-        for (let i = 0; i < len; i++) name += hexChars[randomInteger(0, hexChars.length - 1)];
-        if (randomInteger(0, 1) === 0) name += '_' + randomInteger(10, 99);
-        c = name;
-      } else if (style === 2) {
-        c = RENAMER_WORDS[randomInteger(0, RENAMER_WORDS.length - 1)] +
-          RENAMER_WORDS[randomInteger(0, RENAMER_WORDS.length - 1)].charAt(0).toUpperCase() +
-          RENAMER_WORDS[randomInteger(0, RENAMER_WORDS.length - 1)].slice(1) +
-          randomInteger(10, 999);
-      } else {
-        const mid = '_'.repeat(randomInteger(2, 6));
-        const tail = 'xqzkjvw'.charAt(randomInteger(0, 6));
-        const len = randomInteger(3, 8);
-        let name = '_' + tail + mid;
-        const rest = 'abcdefghijklmnopqrstuvwxyz0123456789';
-        for (let i = 0; i < len; i++) name += rest[randomInteger(0, rest.length - 1)];
-        c = name;
-      }
+      const len = randomInteger(7, 14);
+      let name = first[randomInteger(0, first.length - 1)];
+      for (let i = 1; i < len; i++) name += rest[randomInteger(0, rest.length - 1)];
+      c = name;
     } while (used.has(c));
     used.add(c);
     return c;
   }
-
   function prevNonWS(t, i) {
     i -= 1;
     while (i >= 0 && /\s/.test(t[i])) i -= 1;
@@ -3493,41 +2651,31 @@ function renameSymbols(src) {
 }
 
 // ============================================================
-// PIPELINE v3 — obfuscateLua(source, options)
-// options.runtimeProtection (mặc định true): bật toàn bộ lớp anti-tamper,
-// probe hai lớp, poison và fingerprint executor.
+// PIPELINE
 // ============================================================
-function createRandomOpcodeMap(names) {
-  const avail = Array.from({ length: 256 }, (_, i) => i);
-  for (let i = avail.length - 1; i > 0; i--) {
-    const j = randomInteger(0, i);
-    [avail[i], avail[j]] = [avail[j], avail[i]];
-  }
-  const m = {};
-  names.forEach((n, i) => { m[n] = avail[i]; });
-  return m;
-}
-
-function randomKeyWord() {
-  const base = ['kx', 'vf', 'qz', 'wm', 'jt', 'rz', 'pk', 'bx', 'hn', 'ld'];
-  return base[randomInteger(0, base.length - 1)] + randomInteger(100, 99999) + String.fromCharCode(97 + randomInteger(0, 25));
+function computeStreamKeys(keys) {
+  return {
+    W0: (keys.payloadFirstKey + keys.payloadSecondKey * 7919 + 13) % 4294967296,
+    W1: (keys.operandKey * 104729 + keys.payloadFirstKey * 227 + 5) % 4294967296,
+    W2: (keys.payloadSecondKey * 3571 + keys.rollSeed * 101 + 3) % 4294967296,
+    W3: (keys.payloadFirstKey * keys.payloadSecondKey + keys.rollSeed * keys.rollSeed + 9973) % 4294967296,
+    dseed: (keys.firstKey * 131 + keys.secondKey * 61 + keys.bytecodeKey * 29 + keys.operandKey * 17 + 7) % 65537,
+    keyA: keys.firstKey,
+    keyB: keys.secondKey
+  };
 }
 
 export function obfuscateLua(source, options = {}) {
-  const opts = options || {};
-  const tokens = tokenizeLua(source);
+  const tokens = tokenizeLua(source, { language: options && options.language });
   const parser = new LuaParser(tokens);
   const ast = parser.parse();
   const compiler = new LuaBytecodeCompiler();
   for (const stmt of ast.body) compiler.compileStmt(stmt);
   const prototype = compiler.compileFunction();
   randomizeRegisterLayout(prototype);
-  const fusion = createFusionRegistry();
-  fuseSuperops(prototype, fusion, { density: 0.26 + Math.random() * 0.08 });
   injectJunkCode(prototype);
-  buildDecoyPrototypes(prototype, randomInteger(4, 11));
-  const allNames = [...VM_OPCODE_NAMES, ...fusion.types.map(t => t.name)];
-  const opcodeMap = createRandomOpcodeMap(allNames);
+  const opcodeMap = createRandomOpcodeMap();
+  const buckets = assignOpcodeBuckets(opcodeMap);
   const puzzles = createCanaryPuzzles();
   const seeds = { sA: puzzles.values[0], sB: puzzles.values[1], sC: puzzles.values[2], sD: puzzles.values[3] };
   const keys = {
@@ -3540,19 +2688,13 @@ export function obfuscateLua(source, options = {}) {
     rollSeed: randomInteger(1, 255),
     flowKeyA: randomInteger(1, 255),
     flowKeyB: randomInteger(1, 255),
-    kTen: randomInteger(1, 255),
-    kEleven: randomInteger(1, 255),
-    kTwelve: randomInteger(1, 255),
     payloadSBox: createPayloadSBox(),
     alphabet: createPayloadAlphabet(),
-    puzzles,
     seeds,
-    countField: randomKeyWord(),
-    boxField: randomKeyWord()
+    buckets,
+    puzzles
   };
-  keys.codec = createCodecRecipes();
-  keys.codec.sbox = createPayloadSBox();
   keys.capsule = createKeyCapsule(keys, seeds);
-  keys.stream = makeStreamKeys(keys);
-  return generateLuaRuntime(prototype, opcodeMap, fusion, keys, { runtimeProtection: opts.runtimeProtection !== false });
+  const dbgMasks=[];for(let i=1;i<=9;i++){let [w0,w1,w2,w3]=arxHalf(seeds.sA,seeds.sB,(seeds.sC+i)%4294967296,seeds.sD,ARX_RC_A1,ARX_RC_A2);[w0,w1,w2,w3]=arxHalf(w0,w1,(w2+i)%4294967296,w3,ARX_RC_B1,ARX_RC_B2);dbgMasks.push((w0+w1*3+w2*5+w3*7)%256);}   keys.stream = computeStreamKeys(keys);
+  return generateLuaRuntime(prototype, opcodeMap, keys, { runtimeProtection: !(options && options.runtimeProtection === false) });
 }
