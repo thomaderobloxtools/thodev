@@ -2070,19 +2070,24 @@ function luaQuotedStringLiteral(value) {
 }
 
 function encodeRuntimeByteStream(bytes) {
-  const key = randomInteger(17, 239);
-  const nonce = randomInteger(19, 241);
-  let state = (key * 257 + nonce * 811) % 65521;
-  let previous = (key + nonce) % 256;
+  const seeds = [
+    randomInteger(0, 4294967295),
+    randomInteger(0, 4294967295),
+    randomInteger(0, 4294967295),
+    randomInteger(0, 4294967295)
+  ];
+  let blockIndex = -1;
+  let keystream = null;
   const hex = Array.from(bytes || [], (byte, index) => {
-    const pos = index + 1;
-    const p = pos % 251;
-    state = (state * 109 + nonce * 37 + pos * 97 + previous * 53 + p * p) % 65521;
-    const cipher = (byte + (state % 256) + previous) % 256;
-    previous = cipher;
+    const block = Math.floor(index / 16);
+    if (block !== blockIndex) {
+      keystream = streamBlock(seeds[0], seeds[1], seeds[2], seeds[3], block);
+      blockIndex = block;
+    }
+    const cipher = (byte + keystream[index % 16]) % 256;
     return cipher.toString(16).padStart(2, '0');
   }).join('');
-  return { key, nonce, hex };
+  return { seeds, hex };
 }
 
 function encodeBootstrapLiteral(value) {
@@ -2090,7 +2095,15 @@ function encodeBootstrapLiteral(value) {
     ? Array.from(new TextEncoder().encode(value))
     : Array.from(value || []);
   const encoded = encodeRuntimeByteStream(bytes);
-  return `__BDEC(${luaQuotedStringLiteral(encoded.hex)},${encoded.key},${encoded.nonce})`;
+  const fragments = [];
+  for (let offset = 0; offset < encoded.hex.length;) {
+    const remaining = encoded.hex.length - offset;
+    const size = remaining <= 20 ? remaining : randomInteger(6, 10) * 2;
+    fragments.push(luaQuotedStringLiteral(encoded.hex.slice(offset, offset + size)));
+    offset += size;
+  }
+  const hexExpression = fragments.length > 1 ? `(${fragments.join('..')})` : (fragments[0] || "''");
+  return `__BDEC(${hexExpression},${encoded.seeds.join(',')})`;
 }
 
 function luaByteStringLiteral(value) {
@@ -2205,8 +2218,7 @@ function assignDualVmKinds(prototype, preferred = 1) {
 function encodeNumberExpression(n, _runtimeProtection = true) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return String(n);
   const text = Object.is(n, -0) ? '-0.0' : String(n);
-  const encoded = encodeRuntimeByteStream(new TextEncoder().encode(text));
-  return `__tonumber(__BDEC(${luaQuotedStringLiteral(encoded.hex)},${encoded.key},${encoded.nonce}))`;
+  return `__tonumber(${encodeBootstrapLiteral(text)})`;
 }
 
 // ============================================================
@@ -2451,8 +2463,7 @@ function calculatePayloadChecksum(bytes, keys) {
 // ============================================================
 
 function luaErrBytes(s) {
-  const encoded = encodeRuntimeByteStream(new TextEncoder().encode(String(s)));
-  return `__fail(__BDEC(${luaQuotedStringLiteral(encoded.hex)},${encoded.key},${encoded.nonce}),0)`;
+  return `__fail(${encodeBootstrapLiteral(String(s))},0)`;
 }
 
 function splitPayloadString(value, count) {
@@ -2693,7 +2704,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   const ph2Expr = encodeNumberExpression(ph2Seed, runtimeProtection);
 
   const layer0 = [
-    `local __G=_G or {};local __STR=string;local __BYTE=__STR.byte;local __CHAR=__STR.char;local __HX=function(b)if b>=48 and b<=57 then return b-48 end;return b-87 end;local __BDEC=function(s,k,n)local o='';local st=(k*257+n*811)%65521;local pr=(k+n)%256;for i=1,#s,2 do local p=(i+1)/2;local v=__HX(__BYTE(s,i))*16+__HX(__BYTE(s,i+1));local q=p%251;st=(st*109+n*37+p*97+pr*53+q*q)%65521;local m=st%256;o=o..__CHAR((v-m-pr)%256);pr=v end;return o end;local __GETFENV=__G[${luaEncodedIdentifierLiteral('getfenv')}];__G=(__GETFENV and __GETFENV(1)) or __G;local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __concat=__TAB.concat;local __byte=__BYTE;local __char=__CHAR;local __sub=__STR.sub;local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
+    `local __G=_G or {};local __STR=string;local __BYTE=__STR.byte;local __CHAR=__STR.char;local __HX=function(b)if b>=48 and b<=57 then return b-48 end;return b-87 end;local __BDEC=function(s,a,b,c,d)local __floor=math.floor;local __bits=__G.bit32 or __G.bit;local function __xor(x,y)if __bits and __bits.bxor then return __bits.bxor(x,y)%4294967296 end;local r,p=0,1;for z=1,32 do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,n)x=x%4294967296;local p=2^(32-n);local h=__floor(x/p);local l=x%p;return (l*2^n+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local o={};local cache=-1;local ks;for i=1,#s,2 do local p=(i-1)/2;local block=__floor(p/16);if block~=cache then ks=__stream(block);cache=block end;local v=__HX(__BYTE(s,i))*16+__HX(__BYTE(s,i+1));o[#o+1]=__CHAR((v-ks[p%16+1])%256)end;return table.concat(o)end;local __GETFENV=__G[${luaEncodedIdentifierLiteral('getfenv')}];__G=(__GETFENV and __GETFENV(1)) or __G;local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __concat=__TAB.concat;local __byte=__BYTE;local __char=__CHAR;local __sub=__STR.sub;local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
     `local __cA=${luaByteStringLiteral(canaries[0])}`,
     `local __cB=${luaByteStringLiteral(canaries[1])}`,
