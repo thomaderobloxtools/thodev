@@ -1181,7 +1181,8 @@ const VM_OPCODE_NAMES = [
   'STACK_NOT',
   'STACK_BNOT',
   'STACK_GETTABLE',
-  'STACK_SETTABLE'
+  'STACK_SETTABLE',
+  'SUPER_MOVE'
 ];
 
 const OP_FIELD_MAP = {
@@ -1202,7 +1203,7 @@ const OP_FIELD_MAP = {
   MUT_UNM:['a','b'], MUT_LEN:['a','b'], MUT_NOT:['a','b'], MUT_BNOT:['a','b'], MUT_GETTABLE:['a','b','c'], MUT_SETTABLE:['a','b','c'], MUT_MOVE:['a','b'], MUT_LOADK:['a'],
   STACK_ADD:['a','b','c'], STACK_SUB:['a','b','c'], STACK_MUL:['a','b','c'], STACK_DIV:['a','b','c'], STACK_IDIV:['a','b','c'], STACK_MOD:['a','b','c'], STACK_POW:['a','b','c'], STACK_CONCAT:['a','b','c'],
   STACK_EQ:['a','b','c'], STACK_NEQ:['a','b','c'], STACK_LT:['a','b','c'], STACK_LE:['a','b','c'], STACK_GT:['a','b','c'], STACK_GE:['a','b','c'], STACK_BAND:['a','b','c'], STACK_BOR:['a','b','c'], STACK_BXOR:['a','b','c'], STACK_SHL:['a','b','c'], STACK_SHR:['a','b','c'],
-  STACK_UNM:['a','b'], STACK_LEN:['a','b'], STACK_NOT:['a','b'], STACK_BNOT:['a','b'], STACK_GETTABLE:['a','b','c'], STACK_SETTABLE:['a','b','c']
+  STACK_UNM:['a','b'], STACK_LEN:['a','b'], STACK_NOT:['a','b'], STACK_BNOT:['a','b'], STACK_GETTABLE:['a','b','c'], STACK_SETTABLE:['a','b','c'], SUPER_MOVE:['a','b','c']
 };
 
 
@@ -1224,6 +1225,49 @@ const VM_STACK_BASE = {
 };
 const VM_POLYMORPHIC_BY_BASE = Object.fromEntries(Object.entries(VM_POLYMORPHIC_BASE).map(([variant, base]) => [base, variant]));
 const VM_STACK_BY_BASE = Object.fromEntries(Object.entries(VM_STACK_BASE).map(([variant, base]) => [base, variant]));
+
+
+const SUPER_BINARY_NAMES = ['ADD','SUB','MUL','DIV','IDIV','MOD','POW','CONCAT','EQ','NEQ','LT','LE','GT','GE','BAND','BOR','BXOR','SHL','SHR'];
+const SUPER_BINARY_IDS = Object.fromEntries(SUPER_BINARY_NAMES.map((name,index)=>[name,index]));
+function fuseSuperoperators(prototype) {
+  const visit = p => {
+    const soa=p.soa,n=soa.opcodes.length,jumpTargets=new Set();
+    for(let i=0;i<n;i++){
+      const name=soa.opcodes[i];
+      const field=name==='JMP'?'regA':name==='JMPIF'||name==='JMPIFNOT'?'regB':name==='FORLOOP'?'regD':name==='TFORLOOP'?'regC':null;
+      if(field){const target=soa[field][i];if(Number.isInteger(target)&&target>=1&&target<=n+1)jumpTargets.add(target);}
+    }
+    const out={opcodes:[],regA:[],regB:[],regC:[],regD:[]},oldToNew=new Array(n+2);
+    for(let i=0;i<n;){
+      const name=soa.opcodes[i],id=SUPER_BINARY_IDS[name];
+      const next=soa.opcodes[i+1],target=soa.regA[i+1],source=soa.regB[i+1];
+      const canFuse=i+1<n&&id!==undefined&&next==='MOVE'&&source===soa.regA[i]&&
+        !jumpTargets.has(i+2)&&!(i>0&&(soa.opcodes[i-1]==='TEST'||soa.opcodes[i-1]==='TESTSET'));
+      if(canFuse&&Number.isInteger(target)&&target>=1&&target<=p.maxRegister){
+        oldToNew[i+1]=out.opcodes.length+1;oldToNew[i+2]=out.opcodes.length+2;
+        out.opcodes.push('SUPER_MOVE');out.regA.push(soa.regA[i]);out.regB.push(soa.regB[i]);out.regC.push(soa.regC[i]);out.regD.push(id+target*32);
+        i+=2;continue;
+      }
+      oldToNew[i+1]=out.opcodes.length+1;
+      out.opcodes.push(name);out.regA.push(soa.regA[i]);out.regB.push(soa.regB[i]);out.regC.push(soa.regC[i]);out.regD.push(soa.regD[i]);i++;
+    }
+    oldToNew[n+1]=out.opcodes.length+1;
+    if(out.opcodes.length!==n){
+      for(let i=0;i<out.opcodes.length;i++){
+        const name=out.opcodes[i];
+        const field=name==='JMP'?'regA':name==='JMPIF'||name==='JMPIFNOT'?'regB':name==='FORLOOP'?'regD':name==='TFORLOOP'?'regC':null;
+        if(!field)continue;
+        const oldTarget=out[field][i];
+        if(!Number.isInteger(oldTarget)||oldTarget<1||oldTarget>n+1)throw new LuaToolError('Superoperator jump target không hợp lệ.',1,1);
+        out[field][i]=oldToNew[oldTarget];
+      }
+      p.soa=out;
+    }
+    for(const child of p.functions||[])visit(child);
+  };
+  visit(prototype);
+  return prototype;
+}
 
 class LuaBytecodeCompiler {
   constructor(parent = null, functionNode = null, dialect = 'lua51') {
@@ -2792,9 +2836,25 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
     t => { const x=t(),y=t(); return 'local '+x+'=__read(__p,__b);local '+y+'='+x+';__set(__r,__a,'+y+');'; }
   ]);
 
+
+  V.SUPER_MOVE = [
+    (function(){
+      const branches=SUPER_BINARY_NAMES.map((name,index)=>{
+        const e=binaryExpressions[name];
+        return (index?'else':'')+'if __sop=='+index+' then __sv='+e('__sl','__sr')+' ';
+      }).join('');
+      return '__sp=__sp+1;__stack[__sp]=__get(__r,__b);__sp=__sp+1;__stack[__sp]=__get(__r,__c);' +
+        'if __sp<2 then '+luaErrBytes('Operand stack underflow')+' end;' +
+        'local __sr=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;local __sl=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+        'local __sop=__d%32;local __dst=__floor(__d/32);local __sv=nil;' +
+        branches+'else '+luaErrBytes('Invalid superoperator')+' end;' +
+        '__set(__r,__a,__sv);__set(__r,__dst,__sv);if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;';
+    })()
+  ];
+
   // Chọn biến thể + rác cho từng opcode
   // Handler nóng: KHÔNG chèn rác (chạy mỗi iteration trong loop) + sắp theo tần suất
-  const HOT_OPS = new Set(['MOVE','JMP','JMPIF','JMPIFNOT','FORLOOP','FORPREP','TFORLOOP','CALL','CALLVAR','RETURN','RETURNVAR','RETURNMULTI','VARARG','TEST','TESTSET','GETUPVAL','SETUPVAL','ADD','SUB','MUL','EQ','NEQ','LT','LE','GT','GE',...Object.keys(VM_POLYMORPHIC_BASE),...Object.keys(VM_STACK_BASE)]);
+  const HOT_OPS = new Set(['MOVE','JMP','JMPIF','JMPIFNOT','FORLOOP','FORPREP','TFORLOOP','CALL','CALLVAR','RETURN','RETURNVAR','RETURNMULTI','VARARG','TEST','TESTSET','GETUPVAL','SETUPVAL','ADD','SUB','MUL','EQ','NEQ','LT','LE','GT','GE',...Object.keys(VM_POLYMORPHIC_BASE),...Object.keys(VM_STACK_BASE),'SUPER_MOVE']);
   const FREQ = { MOVE: 100, ADD: 80, SUB: 70, GETGLOBAL: 75, CALL: 75, LOADK: 70, GETTABLE: 65, SETTABLE: 55, JMPIF: 55, JMPIFNOT: 55, FORLOOP: 60, MUL: 50, CONCAT: 45, EQ: 45, LT: 45, LE: 45, CLOSURE: 30, NEWTABLE: 30, SELF: 35, RETURN: 50, SETGLOBAL: 35, GETUPVAL: 40, SETLIST: 25 };
   const handlerOf = {};
   for (const name of VM_OPCODE_NAMES) {
@@ -3042,6 +3102,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     `for i=1,#p[11] do local c=p[11][i];if type(c)~=__typeTable or not __validInteger(c[1],0,3) then ${luaErrBytes('Invalid constant type')} end;if c[1]==1 then if type(c[2])~=__typeTable then ${luaErrBytes('Invalid string constant')} end;for z=1,#c[2] do if type(c[2][z])~="string" then ${luaErrBytes('Invalid string constant')} end end elseif c[1]==2 and type(c[2])~="number" then ${luaErrBytes('Invalid number constant')} elseif c[1]==3 and type(c[2])~="boolean" then ${luaErrBytes('Invalid boolean constant')} end end`,
     `local roll=__K7;for i=1,n do local raw=p[6][i];if not __validInteger(raw,0,255) then ${luaErrBytes('Invalid opcode')} end;for j=7,10 do if not __validInteger(p[j][i],0,9007199254740991) then ${luaErrBytes('Invalid operand')} end end;local key=__x32(__K3,((i*53+__K4*7+roll)%256));local op=__x32(raw,key);if not __knownVMOps[op] then ${luaErrBytes('Invalid opcode')} end;roll=(raw+roll*17+i)%256;local guard=(raw*31+(p[7][i]%65521)*17+(p[8][i]%65521)*23+(p[9][i]%65521)*43+(p[10][i]%65521)*59+i*71+__K8*97+__K9*131)%65521;if not __validInteger(p[13][i],0,65520) or p[13][i]~=guard then ${luaErrBytes('Flow integrity check')} end;local fields=__vmRegisterFields[op];if fields then for z=1,#fields do local v=p[6+fields[z]][i];if v>p[2] then ${luaErrBytes('Invalid register')} end end end`,
     `local om=p[14]==1 and __OPAL_OPS or __ONYX_OPS;if op==om[${opcodeSlot.JMP}] then local t=p[7][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==om[${opcodeSlot.JMPIF}] or op==om[${opcodeSlot.JMPIFNOT}] then local t=p[8][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==om[${opcodeSlot.FORLOOP}] then local t=p[10][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==om[${opcodeSlot.TFORLOOP}] then local t=p[9][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end end`,
+    `if op==om[${opcodeSlot.SUPER_MOVE}] then local packed=p[10][i];local opId=packed%32;local dest=__floor(packed/32);if opId>18 or dest<1 or dest>p[2] or packed>32000018 then ${luaErrBytes('Invalid superoperator descriptor')} end end`,
     `if op==om[${opcodeSlot.LOADK}] then local k=p[8][i];if k<1 or k>#p[11] then ${luaErrBytes('Invalid constant index')} end elseif op==om[${opcodeSlot.GETGLOBAL}] or op==om[${opcodeSlot.SETGLOBAL}] then local k=p[8][i];if k<1 or k>#p[11] or p[11][k][1]~=1 then ${luaErrBytes('Invalid global key')} end elseif op==om[${opcodeSlot.CLOSURE}] then local k=p[8][i];if k<1 or k>#p[12] then ${luaErrBytes('Invalid closure index')} end elseif op==om[${opcodeSlot.GETUPVAL}] or op==om[${opcodeSlot.SETUPVAL}] then if p[8][i]<1 or p[8][i]>#p[5] then ${luaErrBytes('Invalid upvalue index')} end end`,
     `if op==om[${opcodeSlot.CALL}] or op==om[${opcodeSlot.CALLVAR}] then local a=p[7][i];local b=p[8][i];local c=p[9][i];if b<1 or a+b-1>p[2] or (c~=65535 and c>0 and a+c-1>p[2]) then ${luaErrBytes('Invalid call range')} end elseif op==om[${opcodeSlot.RETURN}] or op==om[${opcodeSlot.RETURNVAR}] or op==om[${opcodeSlot.VARARG}] then local a=p[7][i];local b=p[8][i];if b>0 and a+b-1>p[2] then ${luaErrBytes('Invalid register range')} end elseif op==om[${opcodeSlot.RETURNMULTI}] then local a=p[7][i];local b=p[8][i];if b>0 and a+b-1>p[2] then ${luaErrBytes('Invalid register range')} end elseif op==om[${opcodeSlot.SELF}] then if p[7][i]+1>p[2] then ${luaErrBytes('Invalid register range')} end elseif op==om[${opcodeSlot.TFORLOOP}] then if p[7][i]+2+p[8][i]>p[2] then ${luaErrBytes('Invalid register range')} end end`,
     'end',
@@ -3264,9 +3325,10 @@ export function obfuscateLua(source, options = {}) {
   for (const stmt of ast.body) compiler.compileStmt(stmt);
   const prototype = compiler.compileFunction();
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  applyVmInstructionMutation(prototype);
   flattenControlFlow(prototype, 2);
   randomizeRegisterLayout(prototype);
+  fuseSuperoperators(prototype);
+  applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
   const opcodeMaps = createDualOpcodeMaps();
   const buckets = {
