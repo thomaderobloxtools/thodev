@@ -86,8 +86,8 @@
                 <div class="container">
                     <div class="section-head demo-head">
                         <span class="section-eyebrow" data-i18n="livePreview">XEM THỬ TRỰC TIẾP · TDEV VM</span>
-                        <h2 class="section-title" data-i18n="demoTitle">Xem mã nguồn biến đổi ngay trên trang</h2>
-                        <p class="section-sub" data-i18n="demoSub">Ví dụ Lua được gửi qua chính API obfuscator đang dùng. Output tạo ra là kết quả thật từ Tdev VM.</p>
+                        <h2 class="section-title" data-i18n="demoTitle">Xem mã nguồn làm rối bằng VM hoạt động</h2>
+                        <p class="section-sub" data-i18n="demoSub">Input là mã nguồn Lua nguyên bản. Output là bản đã được Tdev VM v1.9.9 biên dịch và làm rối; đây là mẫu tĩnh được lưu sẵn, không gọi API obfuscator khi xem.</p>
                     </div>
                     <div class="demo-grid">
                         <article class="demo-panel">
@@ -219,6 +219,7 @@ print("Counter result: " .. recentTotal)</textarea></div>
                             <div class="demo-panel-head"><span><svg class="demo-lock-mark demo-lock-secure" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 10V7.2a4.5 4.5 0 0 1 9 0V10"/><rect x="5" y="10" width="14" height="11" rx="2.4"/><path d="m9 15 2 2 4-4"/></svg> <span data-i18n="demoOutputLabel">MÃ ĐÃ LÀM RỐI.LUA</span></span><span class="demo-chip demo-chip-output" data-i18n="demoVmOutput">ĐẦU RA VM</span></div>
                             <div id="demo-output-stage" class="output-stage demo-output-stage"><textarea id="demo-output" class="demo-code demo-output" spellcheck="false" readonly tabindex="0" placeholder="Output sẽ xuất hiện tại đây sau khi Tdev VM chạy…" data-i18n-attr="placeholder:demoOutputPlaceholder"></textarea><div class="output-loading-layer" aria-hidden="true"><span class="output-spinner"></span></div></div>
                             <div class="demo-panel-foot"><span id="demo-state" aria-live="polite" data-i18n="demoWaiting">Đang chờ xem trước</span><span class="demo-result-mark" data-i18n="demoVmOutput">ĐẦU RA VM</span></div>
+                            <div class="demo-legacy-warning" role="note"><span class="demo-legacy-warning-icon" aria-hidden="true">!</span><span data-i18n="demoLegacyWarning">Đoạn mã này được làm rối ở phiên bản 1.9.9 cũ.</span></div>
                             <div class="demo-run-console-wrap"><button id="demo-run-code" class="demo-run-code" type="button" data-i18n="demoRunCode">Chạy thử mã</button><section class="demo-run-console" id="demo-run-console" hidden aria-live="polite"><div class="runner-console-head"><strong data-i18n="runnerConsole">Console</strong><button type="button" id="demo-clear-console" data-i18n="runnerClear">Xóa</button></div><pre id="demo-console-output"></pre></section></div>
                         </article>
                     </div>
