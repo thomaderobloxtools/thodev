@@ -2230,10 +2230,10 @@ function createDualOpcodeMaps() {
   return { OPAL, ONYX };
 }
 
-function assignDualVmKinds(prototype, preferred = 1) {
-  prototype.vmKind = preferred === 2 ? 2 : 1;
+function assignDualVmKinds(prototype, preferred = 0) {
+  prototype.vmKind = preferred === 1 || preferred === 2 ? preferred : randomInteger(1, 2);
   for (const child of prototype.functions || []) {
-    assignDualVmKinds(child, prototype.vmKind === 1 ? 2 : 1);
+    assignDualVmKinds(child, randomInteger(1, 2));
   }
   return prototype;
 }
@@ -2364,6 +2364,7 @@ function serializePrototype(p, opcodeMaps, keys) {
     appendVarint(out, c.soa.opcodes.length);
     const flowGuards = [];
     let roll = keys.rollSeed;
+    let operandRoll = (keys.rollSeed * 29 + keys.operandKey * 17 + keys.flowKeyA * 13 + c.maxRegister * 7 + c.parameterCount * 19 + c.registerOffset * 3 + vmKind * 11) % 256;
     for (let i = 0; i < c.soa.opcodes.length; i++) {
       const pos = i + 1;
       const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + roll) % 256);
@@ -2373,8 +2374,10 @@ function serializePrototype(p, opcodeMaps, keys) {
       const fields = [c.soa.regA[i], c.soa.regB[i], c.soa.regC[i], c.soa.regD[i]];
       flowGuards.push((encodedOpcode * 31 + (fields[0] % 65521) * 17 + (fields[1] % 65521) * 23 + (fields[2] % 65521) * 43 + (fields[3] % 65521) * 59 + pos * 71 + keys.flowKeyA * 97 + keys.flowKeyB * 131) % 65521);
       for (let fi = 0; fi < 4; fi++) {
-        const mask = xorByte(keys.bytecodeKey, (pos * 37 + keys.operandKey + (fi + 1) * 53 + pos * fi * 7) % 256);
-        appendVarint(out, xorInt(fields[fi], mask));
+        const mask = xorByte(keys.bytecodeKey, (pos * 37 + keys.operandKey + (fi + 1) * 53 + pos * fi * 7 + operandRoll) % 256);
+        const encodedField = xorInt(fields[fi], mask);
+        appendVarint(out, encodedField);
+        operandRoll = (operandRoll * 33 + (encodedField % 256) + encodedOpcode + (fi + 1) * 17 + pos) % 256;
       }
     }
     appendVarint(out, c.constants.length);
@@ -2838,9 +2841,8 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     'for i=1,fr do p[15][__rv()]=true end',
     `p[14]=__rv();if p[14]~=1 and p[14]~=2 then ${luaErrBytes('Invalid VM family')} end`,
     `local ic=__rv();if ic>1000000 then ${luaErrBytes('Invalid instruction count')} end`,
-    'for i=1,ic do local op=__rv();p[6][i]=op',
-    'local ma=__x32(__K3,((i*37+__K4+53)%256));local mb=__x32(__K3,((i*37+__K4+106+i*7)%256));local mc=__x32(__K3,((i*37+__K4+159+i*14)%256));local md=__x32(__K3,((i*37+__K4+212+i*21)%256))',
-    'p[7][i]=__x32(__rv(),ma);p[8][i]=__x32(__rv(),mb);p[9][i]=__x32(__rv(),mc);p[10][i]=__x32(__rv(),md) end',
+    'local __oroll=(__K7*29+__K4*17+__K8*13+p[2]*7+p[1]*19+p[3]*3+p[14]*11)%256',
+    'for i=1,ic do local op=__rv();p[6][i]=op;local ea=__rv();local ma=__x32(__K3,((i*37+__K4+53+__oroll)%256));p[7][i]=__x32(ea,ma);__oroll=(__oroll*33+(ea%256)+op+17+i)%256;local eb=__rv();local mb=__x32(__K3,((i*37+__K4+106+i*7+__oroll)%256));p[8][i]=__x32(eb,mb);__oroll=(__oroll*33+(eb%256)+op+34+i)%256;local ec=__rv();local mc=__x32(__K3,((i*37+__K4+159+i*14+__oroll)%256));p[9][i]=__x32(ec,mc);__oroll=(__oroll*33+(ec%256)+op+51+i)%256;local ed=__rv();local md=__x32(__K3,((i*37+__K4+212+i*21+__oroll)%256));p[10][i]=__x32(ed,md);__oroll=(__oroll*33+(ed%256)+op+68+i)%256 end',
     `local cc=__rv();if cc>1000000 then ${luaErrBytes('Invalid constant count')} end`,
     'for i=1,cc do local k=__rv()',
     'if k==1 then local nc=__rv();local chs={}for z=1,nc do chs[z]=__rb() end;p[11][i]={1,chs}',
@@ -2909,7 +2911,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  return '-- Obfuscator by tdev v1.9.9 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  return '-- Obfuscator by tdev v2.0.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
 }
 
 // ============================================================
@@ -3093,8 +3095,7 @@ export function obfuscateLua(source, options = {}) {
   const compiler = new LuaBytecodeCompiler(null, null, tokens.dialect || 'lua51');
   for (const stmt of ast.body) compiler.compileStmt(stmt);
   const prototype = compiler.compileFunction();
-  const preferredVm = normalizeLuaLanguage(options && options.language) === 'lua51' ? 2 : 1;
-  assignDualVmKinds(prototype, preferredVm);
+  assignDualVmKinds(prototype, randomInteger(1, 2));
   flattenControlFlow(prototype, 2);
   randomizeRegisterLayout(prototype);
   injectJunkCode(prototype);

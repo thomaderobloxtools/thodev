@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { obfuscateLua } from "../functions/_lib/obfuscator.js";
+const header="-- Obfuscator by tdev v2.0.0 [thodev.site]";
+test("Lua functions and loops compile",()=>{const s=["local function c(n)","local x=n","return function(d) x=x+d return x end","end","local f=c(2)","local a={f(1),f(2)}","local n=0","for i=1,#a do n=n+a[i] end","print(n)"].join("\n");assert.ok(obfuscateLua(s,{language:"lua"}).startsWith(header));});
+test("Luau type and compound operators compile",()=>{const s=["type P = {x:number,y:number}","local p:P={x=1,y=2}","local n:number=p.x","n += p.y","print(n)"].join("\n");assert.ok(obfuscateLua(s,{language:"luau"}).startsWith(header));});
+test("Luau interpolation compiles",()=>{const t=String.fromCharCode(96),s="local x="+t+"Hi {name}"+t;assert.ok(obfuscateLua(s,{language:"luau"}).startsWith(header));});
+test("large source compiles",()=>{const a=["local x=0"];for(let i=0;i<1100;i++)a.push("x=x+1");assert.ok(obfuscateLua(a.join("\n"),{language:"lua"}).startsWith(header));});
+test("separate builds are randomized",()=>{const s="local k='tdev-probe';print(k)",a=obfuscateLua(s,{language:"lua"}),b=obfuscateLua(s,{language:"lua"});assert.notEqual(a,b);assert.ok(!a.includes("tdev-probe"));});
+test("invalid Lua reports a source location",()=>{assert.throws(()=>obfuscateLua("local x = {\n",{language:"lua"}),e=>e&&e.name==="LuaToolError"&&Number.isInteger(e.line)&&Number.isInteger(e.column));});
