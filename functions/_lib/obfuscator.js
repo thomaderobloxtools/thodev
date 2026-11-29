@@ -2344,7 +2344,14 @@ async function encodePayloadAlphabetNative(bytes, keys) {
         result.set(chunk, position);
         position += chunk.length;
       }
-      finish(new TextDecoder('ascii').decode(result));
+      const decoded = new TextDecoder('ascii').decode(result);
+      for (let i = 0; i < decoded.length; i++) {
+        if (keys.alphabet.indexOf(decoded[i]) < 0) {
+          finish(null);
+          return;
+        }
+      }
+      finish(decoded);
     });
     child.stdin.once('error', () => finish(null));
     try { child.stdin.end(packet); } catch { finish(null); }
@@ -2413,8 +2420,10 @@ async function encodePayloadAlphabetWasm(bytes, keys) {
 async function encodePayloadAlphabet(bytes, keys) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
   if (input.length >= 32768) {
-    const nativeOutput = await encodePayloadAlphabetNative(input, keys);
-    if (nativeOutput !== null) return nativeOutput;
+    if (input.length >= 524288) {
+      const nativeOutput = await encodePayloadAlphabetNative(input, keys);
+      if (nativeOutput !== null) return nativeOutput;
+    }
     const wasmOutput = await encodePayloadAlphabetWasm(input, keys);
     if (wasmOutput !== null) return wasmOutput;
   }
