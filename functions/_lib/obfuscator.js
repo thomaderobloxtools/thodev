@@ -1129,7 +1129,7 @@ const VM_OPCODE_NAMES = [
   'RETURN','RETURNVAR','RETURNMULTI','GETGLOBAL','SETGLOBAL','GETTABLE','SETTABLE','NEWTABLE','SELF','CLOSURE',
   'VARARG','VARARGTABLE','FORPREP','FORLOOP','TFORLOOP','TFORPREP','NOP','HALT','GETUPVAL',
   'SETUPVAL','JMPIF','JMPIFNOT','BAND','BOR','BXOR','SHL','SHR','BNOT','SETLIST',
-  'GHOST_MIX','GHOST_FOLD','GHOST_ROUTE','TOSTRING','GENFORPREP'
+  'GHOST_MIX','GHOST_FOLD','GHOST_ROUTE','TOSTRING','GENFORPREP','NEWBOX'
 ];
 
 const OP_FIELD_MAP = {
@@ -1143,7 +1143,7 @@ const OP_FIELD_MAP = {
   GETGLOBAL:['a'], SETGLOBAL:['a'], GETTABLE:['a','b','c'], SETTABLE:['a','b','c'],
   NEWTABLE:['a'], SELF:['a','b','c'], CLOSURE:['a'], VARARG:['a'], VARARGTABLE:['a'],
   FORPREP:['a','b','c'], FORLOOP:['a','b','c'], TFORLOOP:['a'],
-  GETUPVAL:['a'], SETUPVAL:['a'], SETLIST:['a','c'], TOSTRING:['a','b'], GENFORPREP:['a'],
+  GETUPVAL:['a'], SETUPVAL:['a'], SETLIST:['a','c'], TOSTRING:['a','b'], GENFORPREP:['a'], NEWBOX:['a'],
   GHOST_MIX:['a','b','c'], GHOST_FOLD:['a','b','c'], GHOST_ROUTE:['a','b']
 };
 
@@ -1170,12 +1170,14 @@ class LuaBytecodeCompiler {
   allocBlock(n) { const f = this.nextRegister; this.nextRegister += n; return f; }
   emit(name, a = 0, b = 0, c = 0, d = 0) { this.code.push({ name, a, b, c, d }); return this.code.length; }
   patch(idx, field, val) { this.code[idx - 1][field] = val; }
-  addConstant(type, value) {
+  addConstant(type, value, numText = null) {
     const keyValue = type === 'Number' && Object.is(value, -0) ? '-0' : (type === 'String' ? value : String(value));
-    const key = type + ':' + keyValue;
+    const key = type + ':' + keyValue + (type === 'Number' && numText ? '#' + numText : '');
     if (this.constantMap.has(key)) return this.constantMap.get(key);
     const i = this.constants.length + 1;
-    this.constants.push({ type, value });
+    // FIX nhỏ cho Lua 5.3+: giữ nguyên định dạng thập phân của literal nguồn
+    // (vd 3.0 phải còn là float thay vì integer 3 sau khi decode bằng tonumber)
+    this.constants.push(type === 'Number' && numText ? { type, value, text: numText } : { type, value });
     this.constantMap.set(key, i);
     return i;
   }
@@ -1186,9 +1188,10 @@ class LuaBytecodeCompiler {
   }
   declareLocal(name) {
     const r = this.alloc();
-    // Local khai báo trong thân vòng lặp được tái sử dụng box mỗi lần lặp —
-    // đánh dấu để CLOSURE chụp bản sao (đúng semantics per-iteration của Lua)
-    if (this.loopStack.length > 0) this.freshRegs.add(r);
+    // FIX closure-in-loop: KHÔNG đánh dấu freshRegs ở đây nữa. Local trong thân
+    // loop sẽ được cấp BOX MỚI mỗi vòng qua lệnh NEWBOX (emitted ở compileStmt),
+    // và closure luôn CHIA SẺ box hiện hành — đúng semantics per-iteration của Lua
+    // mà không phá việc chia sẻ state giữa các closure cùng một vòng lặp.
     this.locals.push({ name, register: r, depth: this.scopeDepth });
     return r;
   }
@@ -1219,7 +1222,8 @@ class LuaBytecodeCompiler {
     if (node.type === 'Paren') return this.compileExpr(node.value);
     if (['Number','String','Boolean'].includes(node.type)) {
       const r = this.alloc();
-      this.emit('LOADK', r, this.addConstant(node.type, node.value));
+      const rawText = node.type === 'Number' && node.raw && /^[-+]?[0-9]+\.[0-9]+$/.test(node.raw) && Number(node.raw) === node.value ? node.raw : null;
+      this.emit('LOADK', r, this.addConstant(node.type, node.value, rawText));
       return r;
     }
     if (node.type === 'Nil') { const r = this.alloc(); this.emit('LOADNIL', r); return r; }
@@ -1402,20 +1406,24 @@ class LuaBytecodeCompiler {
     return results;
   }
 
-  // Biến thể ghi THẲNG vào dãy targets đã đặt trước (dùng cho Local)
+  // Biến thể ghi THẲNG vào dãy targets đã đặt trước (dùng cho Local/Assignment)
   compileExpressionListInto(expressions, wantedCount, targets) {
     const n = expressions.length;
     for (let i = 0; i < n; i++) {
       const expression = expressions[i];
       const isLast = i === n - 1;
       const remaining = Math.max(0, wantedCount - i);
+      // FIX tương thích: giá trị vượt quá số đích (vd `local a = 1, 2` hay
+      // `a = f(), g()`) phải vẫn được ĐÁNH GIÁ (side effect) nhưng bỏ qua ghi.
+      const inRange = i < wantedCount;
       if (isLast && (expression.type === 'Call' || expression.type === 'MethodCall')) {
-        this.compileCall(expression, wantedCount - i, targets[i]);
-      } else if (isLast && expression.type === 'Vararg' && remaining > 1) {
+        if (inRange) this.compileCall(expression, remaining, targets[i]);
+        else this.compileCall(expression, 0);
+      } else if (isLast && expression.type === 'Vararg' && remaining > 1 && inRange) {
         this.emit('VARARG', targets[i], remaining);
       } else {
         const register = this.compileExpr(expression);
-        this.emit('MOVE', targets[i], register);
+        if (inRange) this.emit('MOVE', targets[i], register);
       }
     }
     let filledThrough = n - 1;
@@ -1460,6 +1468,15 @@ class LuaBytecodeCompiler {
       this.emit('MOVE', first, functionRegister);
       argumentOffset = 1;
     }
+
+    // FIX nghiêm trọng: khi targetBase nằm dưới nextRegister (Local/Assignment chỉ
+    // đặt trước số register của đích, ít hơn tổng slot của lời gọi, vd
+    // `local t = f("str", 12, ...)`), temp register cấp phát cho đối số sau đó
+    // sẽ TRÙNG slot đối số chưa ghi xong → tham số bị ghi đè lệch (menu mất
+    // chức năng). Phải đặt trước toàn bộ dãy slot của lời gọi trước khi compile đối số.
+    const wantedResults = wants === 65535 ? 1 : (Number(wants) || 0);
+    const endNeeded = first + Math.max(totalArguments + 1, wantedResults);
+    if (endNeeded > this.nextRegister) this.nextRegister = endNeeded;
 
     for (let i = 0; i < node.argumentsList.length; i++) {
       const argument = node.argumentsList[i];
@@ -1549,9 +1566,14 @@ class LuaBytecodeCompiler {
       // ghi đè kết quả thứ 2+ trước khi local kế tiếp kịp đọc.
       const lrs = s.names.map(() => {
         const r = this.alloc();
-        if (this.loopStack.length > 0) this.freshRegs.add(r); // local trong thân loop → fresh capture
         return r;
       });
+      // FIX closure-in-loop: local khai báo trong thân vòng lặp phải có BOX MỚI
+      // mỗi vòng lặp (per-iteration cell của Lua thật) để closure chụp đúng cell
+      // của vòng hiện tại mà vẫn chia sẻ được giữa các closure trong cùng vòng.
+      if (this.loopStack.length > 0) {
+        for (const r of lrs) this.emit('NEWBOX', r);
+      }
       const filledThrough = this.compileExpressionListInto(s.values || [], s.names.length, lrs);
       for (let i = 0; i < s.names.length; i++) {
         this.locals.push({ name: s.names[i], register: lrs[i], depth: this.scopeDepth });
@@ -1561,6 +1583,7 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'LocalFunction') {
       const r = this.declareLocal(s.name);
+      if (this.loopStack.length > 0) this.emit('NEWBOX', r);
       this.emit('LOADNIL', r);
       const fi = this.compileChild(s.functionNode);
       this.emit('CLOSURE', r, fi);
@@ -2387,7 +2410,7 @@ function serializePrototype(p, opcodeMaps, keys) {
         }
       } else if (k.type === 'Number') {
         appendVarint(out, 2);
-        appendBytes(out, stringToUtf8Bytes(Object.is(k.value, -0) ? '-0.0' : String(k.value)).map((b, bi) => encodeConstantByte(b, keys, ci + 1, bi + 1)));
+        appendBytes(out, stringToUtf8Bytes(k.text || (Object.is(k.value, -0) ? '-0.0' : String(k.value))).map((b, bi) => encodeConstantByte(b, keys, ci + 1, bi + 1)));
       } else if (k.type === 'Boolean') {
         appendVarint(out, 3);
         appendVarint(out, encodeConstantByte(k.value ? 1 : 0, keys, ci + 1, 1));
@@ -2530,7 +2553,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
 
   const CALL_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};for __i=1,__b-1 do __args.n=__args.n+1;__args[__args.n]=__get(__r,__a+__i) end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
   const CALLVAR_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)==__typeTable and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
-  const CLOSURE_BODY = 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then if __p[15][__d[2]] then local __bx=__r[__d[2]];__cap[__i]={__bx and __bx[1]} else __cap[__i]=__r[__d[2]] end else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end);';
+  const CLOSURE_BODY = 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then __cap[__i]=__r[__d[2]] else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end);';
   const FORPREP_BODY = 'local __stv=__get(__r,__c);if __stv==0 then ' + luaErrBytes("'for' step is zero") + ' end;__set(__r,__a,__get(__r,__a)-__stv);';
   const SETLIST_BODY = 'local __v=__get(__r,__c);local __t=__get(__r,__a);if __v and __v[__VARARG_TAG] then local __values=__v.values;for __i=1,__values.n do __t[__b+__i-1]=__values[__i] end else __t[__b]=__v end;';
 
@@ -2554,15 +2577,16 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
     GETTABLE: ['__set(__r,__a,__get(__r,__b)[__get(__r,__c)]);', t => { const x = t(), y = t(); return `local ${x}=__get(__r,__b);local ${y}=__get(__r,__c);__set(__r,__a,${x}[${y}]);`; }],
     SETTABLE: ['__get(__r,__a)[__get(__r,__b)]=__get(__r,__c);', t => { const x = t(), y = t(), z = t(); return `local ${x}=__get(__r,__a);local ${y}=__get(__r,__b);local ${z}=__get(__r,__c);${x}[${y}]=${z};`; }],
     NEWTABLE: ['__set(__r,__a,{});', t => { const x = t(); return `local ${x}={};__set(__r,__a,${x});`; }],
+    NEWBOX: ['__r[__a]={};'],
     SELF: ['local __o=__get(__r,__b);__set(__r,__a,__o[__get(__r,__c)]);__set(__r,__a+1,__o);'],
     CLOSURE: [CLOSURE_BODY],
     VARARG: ['for __i=0,__b-1 do __set(__r,__a+__i,__varargs[__i+1]) end;'],
     VARARGTABLE: ['__set(__r,__a,{[__VARARG_TAG]=true,["values"]=__varargs});'],
     SETLIST: [SETLIST_BODY],
     FORPREP: [FORPREP_BODY],
-    FORLOOP: ['local __s=__get(__r,__c);local __n=__get(__r,__a)+__s;__set(__r,__a,__n);if (__s>=0 and __n<=__get(__r,__b)) or (__s<0 and __n>=__get(__r,__b)) then __pc=__d end;'],
+    FORLOOP: ['local __s=__get(__r,__c);local __n=__get(__r,__a)+__s;if __p[15][__a] then __r[__a]={__n} else __set(__r,__a,__n) end;if (__s>=0 and __n<=__get(__r,__b)) or (__s<0 and __n>=__get(__r,__b)) then __pc=__d end;'],
     TFORPREP: ['__set(__r,__a,__get(__r,__a)-__get(__r,__c));'],
-    TFORLOOP: ['local __it=__get(__r,__a);local __st=__get(__r,__a+1);local __ct=__get(__r,__a+2);local __vs={__it(__st,__ct)};__set(__r,__a+2,__vs[1]);if __vs[1]~=nil then for __i=1,__b do __set(__r,__a+2+__i,__vs[__i]) end;__pc=__c end;'],
+    TFORLOOP: ['local __it=__get(__r,__a);local __st=__get(__r,__a+1);local __ct=__get(__r,__a+2);local __vs={__it(__st,__ct)};__set(__r,__a+2,__vs[1]);if __vs[1]~=nil then for __i=1,__b do local __ri=__a+2+__i;if __p[15][__ri] then __r[__ri]={__vs[__i]} else __set(__r,__ri,__vs[__i]) end end;__pc=__c end;'],
     TOSTRING: ['__set(__r,__a,__to(__get(__r,__b)));'],
     GENFORPREP: [`local __v=__get(__r,__a);local __mt=__getmeta and __getmeta(__v);local __it=type(__mt)=="table" and __mt.__iter;if __it then local __f,__s,__c=__it(__v);__set(__r,__a,__f);__set(__r,__a+1,__s);__set(__r,__a+2,__c) elseif type(__v)=="table" then local __limit=#__v;local __index=0;local __cursor=nil;local function __tableIter()__index=__index+1;if __index<=__limit and __v[__index]~=nil then return __index,__v[__index] end;while true do local __key,__value=__next(__v,__cursor);__cursor=__key;if __key==nil then return nil end;if type(__key)~="number" or __key%1~=0 or __key<1 or __key>__limit then return __key,__value end end end;__set(__r,__a,__tableIter);__set(__r,__a+1,nil);__set(__r,__a+2,nil) elseif type(__v)~="function" then ${luaErrBytes('Luau generalized iteration requires a table, function, or __iter') } end;`],
     NOP: ['', 'do end;'],
@@ -2704,7 +2728,13 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   const ph2Expr = encodeNumberExpression(ph2Seed, runtimeProtection);
 
   const layer0 = [
-    `local __GETFENV=getfenv;local __BASEENV=_ENV or _G or {};local __G=(__GETFENV and __GETFENV(1)) or __BASEENV;local __STR=__G.string or string;local __BYTE=__STR.byte;local __CHAR=__STR.char;local __MATH=__G.math or math;local __TAB=__G.table or table;local __HX=function(b)if b>=48 and b<=57 then return b-48 end;return b-87 end;local __BDEC=function(s,a,b,c,d)local __floor=__MATH.floor;local __bits=__G.bit32 or __G.bit;local function __xor(x,y)if __bits and __bits.bxor then return __bits.bxor(x,y)%4294967296 end;local r,p=0,1;for z=1,32 do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,n)x=x%4294967296;local p=2^(32-n);local h=__floor(x/p);local l=x%p;return (l*2^n+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local o={};local cache=-1;local ks;for i=1,#s,2 do local p=(i-1)/2;local block=__floor(p/16);if block~=cache then ks=__stream(block);cache=block end;local v=__HX(__BYTE(s,i))*16+__HX(__BYTE(s,i+1));o[#o+1]=__CHAR((v-ks[p%16+1])%256)end;return __TAB.concat(o)end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __concat=__TAB.concat;local __byte=__BYTE;local __char=__CHAR;local __sub=__STR.sub;local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
+    // FIX lộ _G: bootstrap hoàn toàn không có tên global trần.
+    // ("").byte/char/sub lấy thư viện chuỗi qua metatable của string literal;
+    // bảng môi trường toàn cục được lấy qua 1 chunk nhỏ nạp bằng loadstring/load
+    // (nguồn chunk build từ char-code nên _ENV/_G không bao giờ xuất hiện trong file).
+    'local __byte=("").byte;local __char=("").char;local __sub=("").sub',
+    `local __BDEC=function(s,a,b,c,d)local __floor=function(v)return v-(v%1) end;local function __xor(x,y)local r,p=0,1;for z=1,32 do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,n)x=x%4294967296;local p=2^(32-n);local h=__floor(x/p);local l=x%p;return (l*2^n+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __HX=function(b)if b>=48 and b<=57 then return b-48 end;return b-87 end;local o={};local cache=-1;local ks;for i=1,#s,2 do local p=(i-1)/2;local block=__floor(p/16);if block~=cache then ks=__stream(block);cache=block end;local v=__HX(__byte(s,i))*16+__HX(__byte(s,i+1));o[#o+1]=__char((v-ks[p%16+1])%256)end;local __acc=""for z=1,#o do __acc=__acc..o[z] end;return __acc end`,
+    `local __G=nil;do local __EVAL=loadstring or load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then local __z=__G();end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
     `local __cA=${luaByteStringLiteral(canaries[0])}`,
     `local __cB=${luaByteStringLiteral(canaries[1])}`,
@@ -2717,8 +2747,10 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     `local __KM=${luaByteStringLiteral(keys.capsule)}`,
     'return (function(...)'
   ];
+  const blobDeclIndex = layer0.indexOf('local __BLOB={}');
   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 0)) {
-    layer0.splice(randomInteger(2, layer0.length - 1), 0, assignment);
+    // FIX: chỉ chèn payload fragment SAU khi __BLOB đã khai báo (tránh dùng global nil)
+    layer0.splice(randomInteger(blobDeclIndex + 1, layer0.length - 1), 0, assignment);
   }
 
   const layer1 = [
@@ -2765,7 +2797,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   const layer2 = [
     `local __unpack=(__TAB and __TAB[${runtimeName('unpack')}]) or __G[${luaEncodedIdentifierLiteral('unpack')}]`,
     '__K=nil;__ALPHA=nil;__AE=nil;__AC=nil',
-    `local __select=__G[${luaEncodedIdentifierLiteral('select')}];local __pairs=__G[${luaEncodedIdentifierLiteral('pairs')}];local __typeTable=${luaEncodedIdentifierLiteral('table')}`, 
+    `local __select=__G[${luaEncodedIdentifierLiteral('select')}];local __pairs=__G[${luaEncodedIdentifierLiteral('pairs')}];local __typeTable=${luaEncodedIdentifierLiteral('table')};local __typer=__G[${luaEncodedIdentifierLiteral('type')}]`, 
     `local __getmeta=__G[${luaEncodedIdentifierLiteral('getmetatable')}];local __next=__G[${luaEncodedIdentifierLiteral('next')}]`,
     'local __pack=function(...)return {["n"]=__select(\'#\',...),...} end',
     'local __VARARG_TAG={}',
@@ -2797,7 +2829,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     'end',
     'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<128 then return v end;s=s*128;if s>9007199254740992 then ${luaErrBytes('Invalid integer')} end end end`,
-    `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=string.sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
+    `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
     'local function __rp()',
     'local p={__rv(),__rv(),__rv(),__rv()~=0,{},{},{},{},{},{},{},{},{},{},{}}',
     `local uc=__rv();if uc>65535 then ${luaErrBytes('Invalid upvalue count')} end`,
@@ -2875,16 +2907,84 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     'end)(...)'
   ].join('\n');
 
-  const renamedRuntime = renameSymbols(runtimeSrc);
+  const typeFixedSrc = replaceTypeCalls(runtimeSrc);
+  const renamedRuntime = renameSymbols(typeFixedSrc);
   return '-- Obfuscator by tdev v1.9.9 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
 }
 
 // ============================================================
 // SYMBOL RENAMER — đổi toàn bộ định danh thành tên rác
 // ============================================================
+// FIX lộ tên global: thay toàn bộ lời gọi builtin `type(...)` thành `__typer(...)`
+// (được lấy qua bảng global bằng tên mã hoá ở layer2) — string-aware, bỏ qua chuỗi/comment.
+function replaceTypeCalls(src) {
+  const out = [];
+  let pos = 0;
+  const n = src.length;
+  const prevNonWS = t => { let i = pos - 1; while (i >= 0 && /\s/.test(t[i])) i -= 1; return i; };
+  while (pos < n) {
+    const ch = src[pos];
+    if (ch === "'" || ch === '"') {
+      const q = ch;
+      out.push(ch); pos += 1;
+      while (pos < n) {
+        const cur = src[pos];
+        out.push(cur); pos += 1;
+        if (cur === '\\' && pos < n) { out.push(src[pos]); pos += 1; }
+        else if (cur === q) break;
+      }
+      continue;
+    }
+    if (ch === '-' && src[pos + 1] === '-') {
+      const lb = src.slice(pos + 2).match(/^\[(=*)\[/);
+      if (lb) {
+        const close = ']' + lb[1] + ']';
+        const cs = pos + 2 + lb[0].length;
+        const cp = src.indexOf(close, cs);
+        const ep = cp < 0 ? n : cp + close.length;
+        out.push(src.slice(pos, ep)); pos = ep;
+      } else {
+        const nl = src.indexOf('\n', pos);
+        const ep = nl < 0 ? n : nl;
+        out.push(src.slice(pos, ep)); pos = ep;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      const lb = src.slice(pos).match(/^\[(=*)\[/);
+      if (lb) {
+        const close = ']' + lb[1] + ']';
+        const cs = pos + lb[0].length;
+        const cp = src.indexOf(close, cs);
+        const ep = cp < 0 ? n : cp + close.length;
+        out.push(src.slice(pos, ep)); pos = ep;
+        continue;
+      }
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const sp = pos;
+      pos += 1;
+      while (pos < n && /[A-Za-z0-9_]/.test(src[pos])) pos += 1;
+      const id = src.slice(sp, pos);
+      const pi = prevNonWS(src);
+      const pc = pi >= 0 ? src[pi] : '';
+      const isProp = pc === ':' || (pc === '.' && src[pi - 1] !== '.');
+      let k = pos;
+      while (k < n && /\s/.test(src[k])) k += 1;
+      const callsParen = src[k] === '(';
+      if (id === 'type' && !isProp && callsParen) out.push('__typer');
+      else out.push(id);
+      continue;
+    }
+    out.push(ch);
+    pos += 1;
+  }
+  return out.join('');
+}
+
 function renameSymbols(src) {
   const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
-  const gl = new Set(['_G','_ENV','getfenv','string','table','math','type']);
+  const gl = new Set(['loadstring', 'load']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {
