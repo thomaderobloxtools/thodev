@@ -2734,7 +2734,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     // (nguồn chunk build từ char-code nên _ENV/_G không bao giờ xuất hiện trong file).
     'local __byte=("").byte;local __char=("").char;local __sub=("").sub',
     `local __BDEC=function(s,a,b,c,d)local __floor=function(v)return v-(v%1) end;local function __xor(x,y)local r,p=0,1;for z=1,32 do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,n)x=x%4294967296;local p=2^(32-n);local h=__floor(x/p);local l=x%p;return (l*2^n+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __HX=function(b)if b>=48 and b<=57 then return b-48 end;return b-87 end;local o={};local cache=-1;local ks;for i=1,#s,2 do local p=(i-1)/2;local block=__floor(p/16);if block~=cache then ks=__stream(block);cache=block end;local v=__HX(__byte(s,i))*16+__HX(__byte(s,i+1));o[#o+1]=__char((v-ks[p%16+1])%256)end;local __acc=""for z=1,#o do __acc=__acc..o[z] end;return __acc end`,
-    `local __G=nil;do local __EVAL=loadstring or load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then local __z=__G();end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
+    `local __GETFENV=getfenv;local __G=nil;if __GETFENV then __G=__GETFENV(1) end;if not __G then __G=_ENV or _G end;if not __G then local __EVAL=loadstring or load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then return end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
     `local __cA=${luaByteStringLiteral(canaries[0])}`,
     `local __cB=${luaByteStringLiteral(canaries[1])}`,
@@ -2921,7 +2921,7 @@ function replaceTypeCalls(src) {
   const out = [];
   let pos = 0;
   const n = src.length;
-  const prevNonWS = t => { let i = pos - 1; while (i >= 0 && /\s/.test(t[i])) i -= 1; return i; };
+  const prevNonWS = (t, before) => { let i = before - 1; while (i >= 0 && /\s/.test(t[i])) i -= 1; return i; };
   while (pos < n) {
     const ch = src[pos];
     if (ch === "'" || ch === '"') {
@@ -2966,7 +2966,7 @@ function replaceTypeCalls(src) {
       pos += 1;
       while (pos < n && /[A-Za-z0-9_]/.test(src[pos])) pos += 1;
       const id = src.slice(sp, pos);
-      const pi = prevNonWS(src);
+      const pi = prevNonWS(src, sp);
       const pc = pi >= 0 ? src[pi] : '';
       const isProp = pc === ':' || (pc === '.' && src[pi - 1] !== '.');
       let k = pos;
@@ -2984,7 +2984,7 @@ function replaceTypeCalls(src) {
 
 function renameSymbols(src) {
   const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
-  const gl = new Set(['loadstring', 'load']);
+  const gl = new Set(['loadstring', 'load', 'getfenv', '_ENV', '_G']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {
