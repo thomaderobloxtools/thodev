@@ -1129,7 +1129,59 @@ const VM_OPCODE_NAMES = [
   'RETURN','RETURNVAR','RETURNMULTI','GETGLOBAL','SETGLOBAL','GETTABLE','SETTABLE','NEWTABLE','SELF','CLOSURE',
   'VARARG','VARARGTABLE','FORPREP','FORLOOP','TFORLOOP','TFORPREP','NOP','HALT','GETUPVAL',
   'SETUPVAL','JMPIF','JMPIFNOT','BAND','BOR','BXOR','SHL','SHR','BNOT','SETLIST',
-  'GHOST_MIX','GHOST_FOLD','GHOST_ROUTE','TOSTRING','GENFORPREP','NEWBOX'
+  'GHOST_MIX','GHOST_FOLD','GHOST_ROUTE','TOSTRING','GENFORPREP','NEWBOX',
+  'MUT_ADD',
+  'MUT_SUB',
+  'MUT_MUL',
+  'MUT_DIV',
+  'MUT_IDIV',
+  'MUT_MOD',
+  'MUT_POW',
+  'MUT_CONCAT',
+  'MUT_EQ',
+  'MUT_NEQ',
+  'MUT_LT',
+  'MUT_LE',
+  'MUT_GT',
+  'MUT_GE',
+  'MUT_BAND',
+  'MUT_BOR',
+  'MUT_BXOR',
+  'MUT_SHL',
+  'MUT_SHR',
+  'MUT_UNM',
+  'MUT_LEN',
+  'MUT_NOT',
+  'MUT_BNOT',
+  'MUT_GETTABLE',
+  'MUT_SETTABLE',
+  'MUT_MOVE',
+  'MUT_LOADK',
+  'STACK_ADD',
+  'STACK_SUB',
+  'STACK_MUL',
+  'STACK_DIV',
+  'STACK_IDIV',
+  'STACK_MOD',
+  'STACK_POW',
+  'STACK_CONCAT',
+  'STACK_EQ',
+  'STACK_NEQ',
+  'STACK_LT',
+  'STACK_LE',
+  'STACK_GT',
+  'STACK_GE',
+  'STACK_BAND',
+  'STACK_BOR',
+  'STACK_BXOR',
+  'STACK_SHL',
+  'STACK_SHR',
+  'STACK_UNM',
+  'STACK_LEN',
+  'STACK_NOT',
+  'STACK_BNOT',
+  'STACK_GETTABLE',
+  'STACK_SETTABLE'
 ];
 
 const OP_FIELD_MAP = {
@@ -1144,8 +1196,34 @@ const OP_FIELD_MAP = {
   NEWTABLE:['a'], SELF:['a','b','c'], CLOSURE:['a'], VARARG:['a'], VARARGTABLE:['a'],
   FORPREP:['a','b','c'], FORLOOP:['a','b','c'], TFORLOOP:['a'],
   GETUPVAL:['a'], SETUPVAL:['a'], SETLIST:['a','c'], TOSTRING:['a','b'], GENFORPREP:['a'], NEWBOX:['a'],
-  GHOST_MIX:['a','b','c'], GHOST_FOLD:['a','b','c'], GHOST_ROUTE:['a','b']
+  GHOST_MIX:['a','b','c'], GHOST_FOLD:['a','b','c'], GHOST_ROUTE:['a','b'],
+  MUT_ADD:['a','b','c'], MUT_SUB:['a','b','c'], MUT_MUL:['a','b','c'], MUT_DIV:['a','b','c'], MUT_IDIV:['a','b','c'], MUT_MOD:['a','b','c'], MUT_POW:['a','b','c'], MUT_CONCAT:['a','b','c'],
+  MUT_EQ:['a','b','c'], MUT_NEQ:['a','b','c'], MUT_LT:['a','b','c'], MUT_LE:['a','b','c'], MUT_GT:['a','b','c'], MUT_GE:['a','b','c'], MUT_BAND:['a','b','c'], MUT_BOR:['a','b','c'], MUT_BXOR:['a','b','c'], MUT_SHL:['a','b','c'], MUT_SHR:['a','b','c'],
+  MUT_UNM:['a','b'], MUT_LEN:['a','b'], MUT_NOT:['a','b'], MUT_BNOT:['a','b'], MUT_GETTABLE:['a','b','c'], MUT_SETTABLE:['a','b','c'], MUT_MOVE:['a','b'], MUT_LOADK:['a'],
+  STACK_ADD:['a','b','c'], STACK_SUB:['a','b','c'], STACK_MUL:['a','b','c'], STACK_DIV:['a','b','c'], STACK_IDIV:['a','b','c'], STACK_MOD:['a','b','c'], STACK_POW:['a','b','c'], STACK_CONCAT:['a','b','c'],
+  STACK_EQ:['a','b','c'], STACK_NEQ:['a','b','c'], STACK_LT:['a','b','c'], STACK_LE:['a','b','c'], STACK_GT:['a','b','c'], STACK_GE:['a','b','c'], STACK_BAND:['a','b','c'], STACK_BOR:['a','b','c'], STACK_BXOR:['a','b','c'], STACK_SHL:['a','b','c'], STACK_SHR:['a','b','c'],
+  STACK_UNM:['a','b'], STACK_LEN:['a','b'], STACK_NOT:['a','b'], STACK_BNOT:['a','b'], STACK_GETTABLE:['a','b','c'], STACK_SETTABLE:['a','b','c']
 };
+
+
+const VM_POLYMORPHIC_BASE = {
+  MUT_ADD:'ADD', MUT_SUB:'SUB', MUT_MUL:'MUL', MUT_DIV:'DIV', MUT_IDIV:'IDIV',
+  MUT_MOD:'MOD', MUT_POW:'POW', MUT_CONCAT:'CONCAT', MUT_EQ:'EQ', MUT_NEQ:'NEQ',
+  MUT_LT:'LT', MUT_LE:'LE', MUT_GT:'GT', MUT_GE:'GE', MUT_BAND:'BAND', MUT_BOR:'BOR',
+  MUT_BXOR:'BXOR', MUT_SHL:'SHL', MUT_SHR:'SHR', MUT_UNM:'UNM', MUT_LEN:'LEN',
+  MUT_NOT:'NOT', MUT_BNOT:'BNOT', MUT_GETTABLE:'GETTABLE', MUT_SETTABLE:'SETTABLE',
+  MUT_MOVE:'MOVE', MUT_LOADK:'LOADK'
+};
+const VM_STACK_BASE = {
+  STACK_ADD:'ADD', STACK_SUB:'SUB', STACK_MUL:'MUL', STACK_DIV:'DIV', STACK_IDIV:'IDIV',
+  STACK_MOD:'MOD', STACK_POW:'POW', STACK_CONCAT:'CONCAT', STACK_EQ:'EQ', STACK_NEQ:'NEQ',
+  STACK_LT:'LT', STACK_LE:'LE', STACK_GT:'GT', STACK_GE:'GE', STACK_BAND:'BAND',
+  STACK_BOR:'BOR', STACK_BXOR:'BXOR', STACK_SHL:'SHL', STACK_SHR:'SHR',
+  STACK_UNM:'UNM', STACK_LEN:'LEN', STACK_NOT:'NOT', STACK_BNOT:'BNOT',
+  STACK_GETTABLE:'GETTABLE', STACK_SETTABLE:'SETTABLE'
+};
+const VM_POLYMORPHIC_BY_BASE = Object.fromEntries(Object.entries(VM_POLYMORPHIC_BASE).map(([variant, base]) => [base, variant]));
+const VM_STACK_BY_BASE = Object.fromEntries(Object.entries(VM_STACK_BASE).map(([variant, base]) => [base, variant]));
 
 class LuaBytecodeCompiler {
   constructor(parent = null, functionNode = null, dialect = 'lua51') {
@@ -2238,6 +2316,26 @@ function assignDualVmKinds(prototype, preferred = 0) {
   return prototype;
 }
 
+
+function applyVmInstructionMutation(prototype) {
+  const visit = p => {
+    const stackFamily = p.vmKind === 2;
+    for (let i = 0; i < p.soa.opcodes.length; i++) {
+      const name = p.soa.opcodes[i];
+      if (stackFamily) {
+        const stackVariant = VM_STACK_BY_BASE[name];
+        if (stackVariant && randomInteger(0, 99) < 74) p.soa.opcodes[i] = stackVariant;
+      } else {
+        const polyVariant = VM_POLYMORPHIC_BY_BASE[name];
+        if (polyVariant && randomInteger(0, 99) < 58) p.soa.opcodes[i] = polyVariant;
+      }
+    }
+    for (const child of p.functions || []) visit(child);
+  };
+  visit(prototype);
+  return prototype;
+}
+
 function encodeNumberExpression(n, _runtimeProtection = true) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return String(n);
   const text = Object.is(n, -0) ? '-0.0' : String(n);
@@ -2624,9 +2722,79 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
   V.NOT = unaV(x => `(not ${x})`);
   V.BNOT = unaV(x => `__bitnot(${x})`);
 
+  const stackBinary = opExpr =>
+    '__sp=__sp+1;__stack[__sp]=__get(__r,__b);' +
+    '__sp=__sp+1;__stack[__sp]=__get(__r,__c);' +
+    'if __sp<2 then '+luaErrBytes('Operand stack underflow')+' end;' +
+    'local __sr=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+    'local __sl=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+    'local __sv='+opExpr('__sl','__sr')+';' +
+    '__sp=__sp+1;__stack[__sp]=__sv;__set(__r,__a,__stack[__sp]);' +
+    '__stack[__sp]=nil;__sp=__sp-1;' +
+    'if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;';
+  const stackUnary = opExpr =>
+    '__sp=__sp+1;__stack[__sp]=__get(__r,__b);' +
+    'if __sp<1 then '+luaErrBytes('Operand stack underflow')+' end;' +
+    'local __sx=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+    'local __sv='+opExpr('__sx')+';' +
+    '__sp=__sp+1;__stack[__sp]=__sv;__set(__r,__a,__stack[__sp]);' +
+    '__stack[__sp]=nil;__sp=__sp-1;' +
+    'if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;';
+  const binaryExpressions = {
+    ADD:(x,y)=>'('+x+'+'+y+')', SUB:(x,y)=>'('+x+'-'+y+')',
+    MUL:(x,y)=>'('+x+'*'+y+')', DIV:(x,y)=>'('+x+'/'+y+')',
+    IDIV:(x,y)=>'__floor(('+x+')/('+y+'))', MOD:(x,y)=>'('+x+'%'+y+')',
+    POW:(x,y)=>'('+x+'^'+y+')', CONCAT:(x,y)=>'('+x+'..'+y+')',
+    EQ:(x,y)=>'('+x+'=='+y+')', NEQ:(x,y)=>'('+x+'~='+y+')',
+    LT:(x,y)=>'('+x+'<'+y+')', LE:(x,y)=>'('+x+'<='+y+')',
+    GT:(x,y)=>'('+x+'>'+y+')', GE:(x,y)=>'('+x+'>='+y+')',
+    BAND:(x,y)=>'__band('+x+','+y+')', BOR:(x,y)=>'__bor('+x+','+y+')',
+    BXOR:(x,y)=>'__x32('+x+','+y+')', SHL:(x,y)=>'__shl('+x+','+y+')',
+    SHR:(x,y)=>'__shr('+x+','+y+')'
+  };
+  for (const [name, expr] of Object.entries(binaryExpressions)) {
+    V['MUT_'+name] = V[name].concat([
+      t => { const x=t(),y=t(),z=t(); return 'local '+x+'=__get(__r,__b);local '+y+'=__get(__r,__c);local '+z+'='+expr(x,y)+';__set(__r,__a,'+z+');'; }
+    ]);
+    V['STACK_'+name] = [stackBinary(expr)];
+  }
+  const unaryExpressions = {
+    UNM:x=>'(-'+x+')', LEN:x=>'(#'+x+')',
+    NOT:x=>'(not '+x+')', BNOT:x=>'__bitnot('+x+')'
+  };
+  for (const [name, expr] of Object.entries(unaryExpressions)) {
+    V['MUT_'+name] = V[name].concat([
+      t => { const x=t(),y=t(); return 'local '+x+'=__get(__r,__b);local '+y+'='+expr(x)+';__set(__r,__a,'+y+');'; }
+    ]);
+    V['STACK_'+name] = [stackUnary(expr)];
+  }
+  V.MUT_GETTABLE = V.GETTABLE.concat([
+    t => { const x=t(),y=t(),z=t(); return 'local '+x+'=__get(__r,__b);local '+y+'=__get(__r,__c);local '+z+'='+x+'['+y+'];__set(__r,__a,'+z+');'; }
+  ]);
+  V.STACK_GETTABLE = [stackBinary((x,y)=>x+'['+y+']')];
+  V.MUT_SETTABLE = V.SETTABLE.concat([
+    t => { const x=t(),y=t(),z=t(); return 'local '+x+'=__get(__r,__a);local '+y+'=__get(__r,__b);local '+z+'=__get(__r,__c);'+x+'['+y+']='+z+';'; }
+  ]);
+  V.STACK_SETTABLE = [
+    '__sp=__sp+1;__stack[__sp]=__get(__r,__a);' +
+    '__sp=__sp+1;__stack[__sp]=__get(__r,__b);' +
+    '__sp=__sp+1;__stack[__sp]=__get(__r,__c);' +
+    'if __sp<3 then '+luaErrBytes('Operand stack underflow')+' end;' +
+    'local __sv=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+    'local __sk=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+    'local __st=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
+    '__st[__sk]=__sv;if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;'
+  ];
+  V.MUT_MOVE = V.MOVE.concat([
+    t => { const x=t(),y=t(); return 'local '+x+'=__get(__r,__b);local '+y+'='+x+';__set(__r,__a,'+y+');'; }
+  ]);
+  V.MUT_LOADK = V.LOADK.concat([
+    t => { const x=t(),y=t(); return 'local '+x+'=__read(__p,__b);local '+y+'='+x+';__set(__r,__a,'+y+');'; }
+  ]);
+
   // Chọn biến thể + rác cho từng opcode
   // Handler nóng: KHÔNG chèn rác (chạy mỗi iteration trong loop) + sắp theo tần suất
-  const HOT_OPS = new Set(['MOVE','JMP','JMPIF','JMPIFNOT','FORLOOP','FORPREP','TFORLOOP','CALL','CALLVAR','RETURN','RETURNVAR','RETURNMULTI','VARARG','TEST','TESTSET','GETUPVAL','SETUPVAL','ADD','SUB','MUL','EQ','NEQ','LT','LE','GT','GE']);
+  const HOT_OPS = new Set(['MOVE','JMP','JMPIF','JMPIFNOT','FORLOOP','FORPREP','TFORLOOP','CALL','CALLVAR','RETURN','RETURNVAR','RETURNMULTI','VARARG','TEST','TESTSET','GETUPVAL','SETUPVAL','ADD','SUB','MUL','EQ','NEQ','LT','LE','GT','GE',...Object.keys(VM_POLYMORPHIC_BASE),...Object.keys(VM_STACK_BASE)]);
   const FREQ = { MOVE: 100, ADD: 80, SUB: 70, GETGLOBAL: 75, CALL: 75, LOADK: 70, GETTABLE: 65, SETTABLE: 55, JMPIF: 55, JMPIFNOT: 55, FORLOOP: 60, MUL: 50, CONCAT: 45, EQ: 45, LT: 45, LE: 45, CLOSURE: 30, NEWTABLE: 30, SELF: 35, RETURN: 50, SETGLOBAL: 35, GETUPVAL: 40, SETLIST: 25 };
   const handlerOf = {};
   for (const name of VM_OPCODE_NAMES) {
@@ -2883,7 +3051,7 @@ function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
     `local __route=${routeLiteral}`,
     'local function __VM(__p,__arguments,__up,...)',
-    'local __r={};local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
+    'local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
     'while true do',
@@ -3096,6 +3264,7 @@ export function obfuscateLua(source, options = {}) {
   for (const stmt of ast.body) compiler.compileStmt(stmt);
   const prototype = compiler.compileFunction();
   assignDualVmKinds(prototype, randomInteger(1, 2));
+  applyVmInstructionMutation(prototype);
   flattenControlFlow(prototype, 2);
   randomizeRegisterLayout(prototype);
   injectJunkCode(prototype);
