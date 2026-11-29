@@ -1,5 +1,7 @@
 // functions/_lib/obfuscator.js
 // Tất cả logic obfuscate - ES module cho Cloudflare Workers runtime
+import acceleratorModule from '../../native/accelerator.wasm';
+import { spawn as nodeSpawn } from 'node:child_process';
 
 // ============================================================
 // UTILS
@@ -2243,7 +2245,7 @@ function encodeBootstrapLiteral(value) {
   const fragments = [];
   for (let offset = 0; offset < encoded.hex.length;) {
     const remaining = encoded.hex.length - offset;
-    const size = remaining <= 20 ? remaining : randomInteger(6, 10) * 2;
+    const size = remaining <= 80 ? remaining : randomInteger(24, 40) * 2;
     fragments.push(luaQuotedStringLiteral(encoded.hex.slice(offset, offset + size)));
     offset += size;
   }
@@ -2260,7 +2262,165 @@ function luaEncodedIdentifierLiteral(value) {
 }
 
 // Mã hoá payload: raw -> diffusion -> ARX stream -> sbox -> base94 packing
-function encodePayloadAlphabet(bytes, keys) {
+
+function fillRandomWords(words) {
+  if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+    for (let offset = 0; offset < words.length; offset += 16384) {
+      globalThis.crypto.getRandomValues(words.subarray(offset, Math.min(words.length, offset + 16384)));
+    }
+  } else {
+    for (let i = 0; i < words.length; i++) words[i] = Math.floor(Math.random() * 0x100000000);
+  }
+}
+function nativeRuntimeAvailable() {
+  return typeof process !== 'undefined' && process.release && process.release.name === 'node' &&
+    process.env && typeof process.env.TDEV_VM_NATIVE_PATH === 'string' &&
+    process.env.TDEV_VM_NATIVE_PATH.length > 0 && typeof nodeSpawn === 'function';
+}
+function makeNativePayloadPacket(bytes, pads, keys) {
+  const alphabet = new TextEncoder().encode(keys.alphabet);
+  const sbox = Uint8Array.from(keys.payloadSBox);
+  const stream = keys.stream;
+  const config = [stream.W0, stream.W1, stream.W2, stream.W3, stream.dseed, stream.keyA, stream.keyB];
+  const packet = new Uint8Array(12 + bytes.length + pads.length * 4 + alphabet.length + sbox.length + 28);
+  packet.set([84, 68, 86, 49], 0);
+  const view = new DataView(packet.buffer);
+  view.setUint32(4, bytes.length, true);
+  view.setUint32(8, alphabet.length, true);
+  let offset = 12;
+  packet.set(bytes, offset);
+  offset += bytes.length;
+  packet.set(new Uint8Array(pads.buffer, pads.byteOffset, pads.byteLength), offset);
+  offset += pads.byteLength;
+  packet.set(alphabet, offset);
+  offset += alphabet.length;
+  packet.set(sbox, offset);
+  offset += sbox.length;
+  for (let i = 0; i < config.length; i++) view.setUint32(offset + i * 4, config[i], true);
+  return packet;
+}
+async function encodePayloadAlphabetNative(bytes, keys) {
+  if (!nativeRuntimeAvailable()) return null;
+  const pads = new Uint32Array(bytes.length);
+  fillRandomWords(pads);
+  const packet = makeNativePayloadPacket(bytes, pads, keys);
+  const expectedLength = bytes.length * 2;
+  return await new Promise(resolve => {
+    let child, settled = false, total = 0;
+    const chunks = [];
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      child = nodeSpawn(process.env.TDEV_VM_NATIVE_PATH, [], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true
+      });
+    } catch {
+      finish(null);
+      return;
+    }
+    child.stdout.on('data', chunk => {
+      const data = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice();
+      total += data.length;
+      if (total > expectedLength) {
+        try { child.kill(); } catch {}
+        finish(null);
+        return;
+      }
+      chunks.push(data);
+    });
+    child.once('error', () => finish(null));
+    child.once('close', code => {
+      if (code !== 0 || total !== expectedLength) {
+        finish(null);
+        return;
+      }
+      const result = new Uint8Array(total);
+      let position = 0;
+      for (const chunk of chunks) {
+        result.set(chunk, position);
+        position += chunk.length;
+      }
+      finish(new TextDecoder('ascii').decode(result));
+    });
+    child.stdin.once('error', () => finish(null));
+    try { child.stdin.end(packet); } catch { finish(null); }
+  });
+}
+let acceleratorInstancePromise = null;
+async function getAcceleratorInstance() {
+  if (!acceleratorInstancePromise) {
+    acceleratorInstancePromise = WebAssembly.instantiate(acceleratorModule)
+      .then(result => result.instance)
+      .catch(() => null);
+  }
+  return acceleratorInstancePromise;
+}
+async function encodePayloadAlphabetWasm(bytes, keys) {
+  const instance = await getAcceleratorInstance();
+  if (!instance || !instance.exports || !instance.exports.memory ||
+      typeof instance.exports.tdev_alloc !== 'function' ||
+      typeof instance.exports.tdev_reset !== 'function' ||
+      typeof instance.exports.tdev_encode !== 'function') return null;
+  const ex = instance.exports;
+  const alphabet = new TextEncoder().encode(keys.alphabet);
+  const sbox = Uint8Array.from(keys.payloadSBox);
+  const stream = keys.stream;
+  const config = Uint32Array.from([
+    stream.W0, stream.W1, stream.W2, stream.W3,
+    stream.dseed, stream.keyA, stream.keyB
+  ]);
+  const decoder = new TextDecoder('ascii');
+  const parts = [];
+  let previous = stream.dseed;
+  const chunkSize = 65536;
+  try {
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      const count = Math.min(chunkSize, bytes.length - offset);
+      const pads = new Uint32Array(count);
+      fillRandomWords(pads);
+      ex.tdev_reset();
+      const inputPtr = ex.tdev_alloc(count);
+      const padsPtr = ex.tdev_alloc(count * 4);
+      const alphabetPtr = ex.tdev_alloc(alphabet.length);
+      const sboxPtr = ex.tdev_alloc(sbox.length);
+      const configPtr = ex.tdev_alloc(config.length * 4);
+      const outputPtr = ex.tdev_alloc(count * 2);
+      if (!inputPtr || !padsPtr || !alphabetPtr || !sboxPtr || !configPtr || !outputPtr) return null;
+      const memory = new Uint8Array(ex.memory.buffer);
+      memory.set(bytes.subarray(offset, offset + count), inputPtr);
+      memory.set(new Uint8Array(pads.buffer), padsPtr);
+      memory.set(alphabet, alphabetPtr);
+      memory.set(sbox, sboxPtr);
+      new Uint32Array(ex.memory.buffer, configPtr, config.length).set(config);
+      const nextPrevious = ex.tdev_encode(
+        inputPtr, count, padsPtr, alphabetPtr, alphabet.length,
+        sboxPtr, configPtr, offset, previous, outputPtr
+      );
+      if (nextPrevious === 0xffffffff || nextPrevious > 65536) return null;
+      const encoded = new Uint8Array(ex.memory.buffer, outputPtr, count * 2).slice();
+      parts.push(decoder.decode(encoded));
+      previous = nextPrevious;
+    }
+    return parts.join('');
+  } catch {
+    return null;
+  }
+}
+async function encodePayloadAlphabet(bytes, keys) {
+  const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  if (input.length >= 32768) {
+    const nativeOutput = await encodePayloadAlphabetNative(input, keys);
+    if (nativeOutput !== null) return nativeOutput;
+    const wasmOutput = await encodePayloadAlphabetWasm(input, keys);
+    if (wasmOutput !== null) return wasmOutput;
+  }
+  return encodePayloadAlphabetJs(input, keys);
+}
+function encodePayloadAlphabetJs(bytes, keys) {
   const a = keys.alphabet;
   const sbox = keys.payloadSBox;
   const { W0, W1, W2, W3, dseed, keyA, keyB } = keys.stream;
@@ -2293,7 +2453,6 @@ function encodePayloadAlphabet(bytes, keys) {
   }
   return out;
 }
-
 // Mã hoá byte hằng số — 3 vòng mask phụ thuộc (ci, bi)
 function constantByteMask(keys, constantIndex, byteIndex) {
   const ci = constantIndex, bi = byteIndex;
@@ -2884,12 +3043,12 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
 }
 
 // ---------- sinh runtime hoàn chỉnh ----------
-function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
+async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   const runtimeProtection = runtimeOptions.runtimeProtection !== false;
   const packed = serializePrototype(prototype, opcodeMaps, keys);
   const inverseSBox = new Array(256);
   for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
-  const encodedPayload = encodePayloadAlphabet(packed, keys);
+  const encodedPayload = await encodePayloadAlphabet(packed, keys);
   const payloadFragmentCount = Math.min(12, Math.max(6, Math.ceil(encodedPayload.length / 18000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
   const payloadAssignments = payloadFragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
@@ -3317,7 +3476,7 @@ function computeStreamKeys(keys) {
   };
 }
 
-export function obfuscateLua(source, options = {}) {
+export async function obfuscateLua(source, options = {}) {
   const tokens = tokenizeLua(source, { language: options && options.language });
   const parser = new LuaParser(tokens);
   const ast = parser.parse();
@@ -3355,5 +3514,5 @@ export function obfuscateLua(source, options = {}) {
   };
   keys.capsule = createKeyCapsule(keys, seeds);
   keys.stream = computeStreamKeys(keys);
-  return generateLuaRuntime(prototype, opcodeMaps, keys, { runtimeProtection: !(options && options.runtimeProtection === false) });
+  return await generateLuaRuntime(prototype, opcodeMaps, keys, { runtimeProtection: !(options && options.runtimeProtection === false) });
 }
