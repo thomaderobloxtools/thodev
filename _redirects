@@ -1,1 +1,3 @@
-/app-obfsucate / 200
+/app-obfuscate /app-obfuscate.html 200
+/app-obfuscate/ /app-obfuscate 301
+/app-obfsucate /app-obfuscate 301

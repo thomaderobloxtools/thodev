@@ -1,1 +1,0 @@
-(()=>{if(location.pathname==="/app-obfsucate"&&!location.hash)location.hash="#app";if(location.pathname==="/app-obfsucate"&&location.hash==="#app")window.setTimeout(()=>{if(location.pathname==="/app-obfsucate"&&location.hash==="#app")history.replaceState(history.state,"",location.pathname+location.search);},180);})();

@@ -3182,15 +3182,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % 99991;
 
-  const dispatchValues = Array.from({ length: 256 }, (_, index) => index);
-  for (let i = dispatchValues.length - 1; i > 0; i--) { const j = randomInteger(0, i); [dispatchValues[i], dispatchValues[j]] = [dispatchValues[j], dispatchValues[i]]; }
-  const dispatchMap = Object.fromEntries(VM_OPCODE_NAMES.map((name, index) => [name, dispatchValues[index]]));
-  const dispatchChains = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, dispatchMap);
+  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL);
+  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX);
   const routeEntries = [];
-  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeEntries.push(`[${num}]=${dispatchMap[name]}`);
-  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeEntries.push(`[${num}]=${dispatchMap[name]}`);
+  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeEntries.push(`[${num}]=${keys.buckets.OPAL[name]}`);
+  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeEntries.push(`[${num}]=${keys.buckets.ONYX[name]}`);
   const routeLiteral = '{' + routeEntries.join(',') + '}';
-  const dispatchBucketLiteral = '{' + VM_OPCODE_NAMES.map(name => `[${dispatchMap[name]}]=${keys.buckets.OPAL[name]}`).join(',') + '}';
   const allOpcodeValues = [...Object.values(opcodeMaps.OPAL), ...Object.values(opcodeMaps.ONYX)];
   const validOpsLua = '{' + allOpcodeValues.map(v => `[${v}]=true`).join(',') + '}';
   const fieldIndex = { a: 1, b: 2, c: 3, d: 4 };
@@ -3381,7 +3378,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'end',
     '__selfGuard(__PROGRAM)',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
-    `local __route=${routeLiteral};local __dispatchBuckets=${dispatchBucketLiteral}`,
+    `local __route=${routeLiteral}`,
     'local function __VM(__p,__arguments,__up,...)',
     'local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
@@ -3391,8 +3388,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __op=__opcodes[__pcIdx];local __a=__p[7][__pcIdx] or 0;local __b=__p[8][__pcIdx] or 0;local __c=__p[9][__pcIdx] or 0;local __d=__p[10][__pcIdx] or 0',
     'local __fg=(__opRaw*31+(__a%65521)*17+(__b%65521)*23+(__c%65521)*43+(__d%65521)*59+__pcIdx*71+__K8*97+__K9*131)%65521',
     `if __p[13][__pcIdx]~=__fg then ${luaErrBytes('Flow integrity')} end`,
-    'local __dispatchOp=__route[__op];local __bk=__dispatchBuckets[__dispatchOp]',
-    `if __bk==1 then ${dispatchChains[1]} elseif __bk==2 then ${dispatchChains[2]} else ${dispatchChains[3]} end`,
+    'local __bk=__route[__op]',
+    `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} elseif __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end else if __bk==1 then ${chainsONYX[1]} elseif __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end`,
     'end end',
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
@@ -3606,8 +3603,10 @@ export async function obfuscateLua(source, options = {}) {
   applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
   const opcodeMaps = createDualOpcodeMaps();
-  const sharedBuckets = assignOpcodeBuckets(opcodeMaps.OPAL);
-  const buckets = { OPAL: sharedBuckets, ONYX: sharedBuckets };
+  const buckets = {
+    OPAL: assignOpcodeBuckets(opcodeMaps.OPAL),
+    ONYX: assignOpcodeBuckets(opcodeMaps.ONYX)
+  };
   const puzzles = createCanaryPuzzles();
   const seeds = { sA: puzzles.values[0], sB: puzzles.values[1], sC: puzzles.values[2], sD: puzzles.values[3] };
   const keys = {
