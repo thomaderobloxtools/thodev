@@ -68,20 +68,28 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 ## Slash commands
 
-### /obfuscator
+### /obfuscator file
 
+- Chỉ khả dụng trong server Discord, không sử dụng được trong DM.
 - Bắt buộc đính kèm một tệp.
 - Chỉ nhận `.lua` hoặc `.txt`.
-- Không có ô nhập source, không có modal.
-- Tải tệp kết quả xuống dưới dạng `.lua`.
+- Giới hạn bot: **20 MiB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
+- Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
+- Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
+
+### /obfuscator input-code
+
+Mở modal **Input Code** để dán Lua/Luau source trực tiếp. Giới hạn biểu mẫu là 4.000 ký tự, phù hợp để kiểm tra các đoạn ngắn như `print("hello")`. Sau khi gửi, bot trả lời và kết quả công khai trong cùng kênh.
 
 ### /help
 
 Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5 (Beta), Lua 5.4, Lua 5.3, Lua 5.2 và Lua 5.1.
 
-## Giới hạn tệp
+## Giới hạn xử lý
 
-Tdev VM hiện giữ giới hạn source ở **6 MiB**. Discord hiện cho phép người dùng thường tải tối đa 20 MB và Nitro Basic tối đa 50 MB, nhưng mức tải lên không phải mức xử lý của bot. Wispbyte Free mặc định 512 MB RAM; không an toàn để nâng bộ biên dịch VM lên 50 MB source khi chưa có kiểm thử tải và đo RAM thực tế. Bot sẽ từ chối file lớn hơn 6 MiB trước khi tải về để tránh làm quá tải server. Nếu cần xử lý file 50 MB, cần nâng RAM và kiểm thử lại lõi VM riêng trước khi đổi hằng số giới hạn.
+Bot nhận source tối đa **20 MiB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 20 MiB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot chỉ xử lý một yêu cầu tại một thời điểm và worker có giới hạn bộ nhớ để tránh ảnh hưởng tiến trình gateway. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
+
+Bot status: `/help | /obfuscator`.
 
 ## Cập nhật code
 
