@@ -101,6 +101,10 @@ async function registerCommands() {
     ? Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID)
     : Routes.applicationCommands(CLIENT_ID);
 
+  if (GUILD_ID) {
+    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: [] });
+  }
+
   await rest.put(route, {
     body: commands.map(command => command.toJSON())
   });
