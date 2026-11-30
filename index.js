@@ -47,9 +47,12 @@ const HELP_TEXT = [
   '• Public file: `tdev_obfuscator.txt`'
 ].join('\n');
 
-const guildCommandSettings = command => command
-  .setContexts(InteractionContextType.Guild)
-  .setIntegrationTypes(ApplicationIntegrationType.GuildInstall);
+const guildCommandSettings = command => {
+  if (GUILD_ID) return command;
+  return command
+    .setContexts(InteractionContextType.Guild)
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall);
+};
 
 const commands = [
   guildCommandSettings(
