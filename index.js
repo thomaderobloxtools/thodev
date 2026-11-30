@@ -281,7 +281,7 @@ async function processObfuscation(interaction, loadSource) {
 
   try {
     await interaction.reply({
-      content: 'Wait for obfuscator,...'
+      content: 'Wait for obfuscator...'
     });
     replied = true;
 
