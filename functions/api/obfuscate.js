@@ -48,8 +48,8 @@ export async function onRequestPost(context) {
       return jsonResponse({ error: 'Source không hợp lệ hoặc đang trống.' }, 400);
     }
     const requestedLanguage = body && body.language !== undefined ? String(body.language).trim().toLowerCase() : 'auto';
-    if (!['auto', 'lua', 'lua51', 'lua5.1', '5.1', 'lua5x', 'lua5.x', '5.x', 'lua5', 'luau', 'roblox'].includes(requestedLanguage)) {
-      return jsonResponse({ error: 'language chỉ nhận auto, lua5.x hoặc luau.' }, 400);
+    if (!['auto','lua','lua51','lua5.1','5.1','lua52','lua5.2','5.2','lua53','lua5.3','5.3','lua54','lua5.4','5.4','lua55','lua5.5','5.5','luajit','luajit21','luau','roblox'].includes(requestedLanguage)) {
+      return jsonResponse({ error: 'language chỉ nhận auto, lua5.1–lua5.5, luajit, luau hoặc roblox.' }, 400);
     }
 
     const sourceBytes = new TextEncoder().encode(source).byteLength;

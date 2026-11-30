@@ -8,3 +8,9 @@ test("Luau interpolation compiles",()=>{const t=String.fromCharCode(96),s="local
 test("large source compiles",()=>{const a=["local x=0"];for(let i=0;i<1100;i++)a.push("x=x+1");assert.ok(obfuscateLua(a.join("\n"),{language:"lua"}).startsWith(header));});
 test("separate builds are randomized",()=>{const s="local k='tdev-probe';print(k)",a=obfuscateLua(s,{language:"lua"}),b=obfuscateLua(s,{language:"lua"});assert.notEqual(a,b);assert.ok(!a.includes("tdev-probe"));});
 test("invalid Lua reports a source location",()=>{assert.throws(()=>obfuscateLua("local x = {\n",{language:"lua"}),e=>e&&e.name==="LuaToolError"&&Number.isInteger(e.line)&&Number.isInteger(e.column));});
+test("Lua 5.3 bitwise and integer division syntax auto-detects",()=>{const source="local mask=1 << 4\nreturn (mask // 2) & 7";assert.ok(obfuscateLua(source,{language:"auto"}).startsWith(header));});
+test("Lua 5.4 const locals compile and block reassignment",()=>{assert.ok(obfuscateLua("local answer<const> = 42\nreturn answer",{language:"auto"}).startsWith(header));assert.throws(()=>obfuscateLua("local answer<const> = 42\nanswer = 7",{language:"lua54"}),/<const>/);});
+test("Lua 5.4 close is explicitly rejected",()=>{assert.throws(()=>obfuscateLua("local handle<close> = {}",{language:"auto"}),/__close/);});
+test("Lua 5.5 unsupported declarations are explicit",()=>{assert.throws(()=>obfuscateLua("global answer = 42",{language:"auto"}),/Lua 5.5/);assert.throws(()=>obfuscateLua("local function f(...args) return args end",{language:"lua55"}),/Lua 5.5/);});
+test("LuaJIT profile and Roblox alias accepted",()=>{assert.ok(obfuscateLua("local ffi=require('ffi')\nreturn ffi",{language:"luajit"}).startsWith(header));assert.ok(obfuscateLua("local x:number = 4\nreturn x",{language:"roblox"}).startsWith(header));});
+test("Lua 5.2 goto and labels rejected explicitly",()=>{assert.throws(()=>obfuscateLua("::again::\nreturn 1",{language:"auto"}),/goto\/label/);});

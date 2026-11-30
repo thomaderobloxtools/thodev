@@ -134,7 +134,12 @@ function parseLuaNumber(raw, token) {
 function normalizeLuaLanguage(value) {
   const mode = String(value == null ? 'auto' : value).trim().toLowerCase();
   if (mode === 'luau' || mode === 'roblox') return 'luau';
-  if (['lua', 'lua51', 'lua5.1', '5.1', 'lua5x', 'lua5.x', '5.x', 'lua5'].includes(mode)) return 'lua51';
+  if (['luajit','luajit21','lua-jit','lua jit'].includes(mode)) return 'luajit';
+  if (['lua55','lua5.5','5.5'].includes(mode)) return 'lua55';
+  if (['lua54','lua5.4','5.4'].includes(mode)) return 'lua54';
+  if (['lua53','lua5.3','5.3'].includes(mode)) return 'lua53';
+  if (['lua52','lua5.2','5.2'].includes(mode)) return 'lua52';
+  if (['lua','lua51','lua5.1','5.1','lua5x','lua5.x','5.x','lua5'].includes(mode)) return 'lua51';
   return 'auto';
 }
 
@@ -147,7 +152,12 @@ function detectLuauSyntax(tokens) {
   for (let i = 0; i < sig.length; i++) {
     const t = sig[i], next = sig[i + 1], after = sig[i + 2];
     if (t.value === '@') return t;
-    if (compound.has(t.value) || t.value === '::' || t.value === '->' || t.value === '@' || t.type === 'INTERPOLATED') return t;
+    const labelOpen = t.value === '::' && next?.type === 'IDENTIFIER' && after?.value === '::' &&
+      (!sig[i - 1] || sig[i - 1].line < t.line || [';', 'then', 'do', 'else', 'elseif'].includes(sig[i - 1].value));
+    const labelClose = t.value === '::' && sig[i - 1]?.type === 'IDENTIFIER' && sig[i - 2]?.value === '::';
+    const isLabel = labelOpen || labelClose;
+    if ((compound.has(t.value) && !(t.value === '::' && isLabel)) || t.value === '->' || t.value === '@' || t.type === 'INTERPOLATED') return t;
+    if (t.value === '::' && !isLabel) return t;
 
     if (isValue(t, 'local') && isId(next) && isValue(after, ':')) return after;
     if (isValue(t, 'for') && isId(next) && isValue(after, ':')) return after;
@@ -199,6 +209,23 @@ function detectLuauSyntax(tokens) {
     }
   }
   return null;
+}
+
+function detectLuaDialect(tokens) {
+  const sig = tokens.filter(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF');
+  if (sig.some((t, i) => ['ffi','jit'].includes(t.value) && ['.', ':'].includes(sig[i + 1]?.value))) return 'luajit';
+  if (detectLuauSyntax(tokens)) return 'luau';
+  if (sig.some((t, i) =>
+    (t.value === 'global' && (sig[i + 1]?.type === 'IDENTIFIER' || ['<','*'].includes(sig[i + 1]?.value))) ||
+    (t.value === '...' && sig[i + 1]?.type === 'IDENTIFIER')
+  )) return 'lua55';
+  if (sig.some((t, i) => t.value === '<' && ['const','close'].includes(sig[i + 1]?.value) && sig[i + 2]?.value === '>')) return 'lua54';
+  if (sig.some(t => ['//','&','|','<<','>>'].includes(t.value))) return 'lua53';
+  if (sig.some((t, i) =>
+    (t.value === 'goto' && sig[i + 1]?.type === 'IDENTIFIER') ||
+    (t.value === '::' && sig[i + 1]?.type === 'IDENTIFIER' && sig[i + 2]?.value === '::')
+  )) return 'lua52';
+  return 'lua51';
 }
 
 function skipLuaQuotedRegion(source, pos, quote) {
@@ -481,13 +508,36 @@ function tokenizeLua(source, options = {}) {
   }
   tokens.push({ type: 'EOF', value: '<eof>', raw: '', line, col: pos });
   const requestedLanguage = normalizeLuaLanguage(options && options.language);
-  const luauMarker = detectLuauSyntax(tokens);
-  if (requestedLanguage === 'lua51' && luauMarker) {
-    raiseTokenError(luauMarker, 'Đã phát hiện cú pháp Luau. Hãy dùng chế độ auto hoặc Luau.');
+  const inferredDialect = detectLuaDialect(tokens);
+  if (requestedLanguage === 'lua51' && inferredDialect !== 'lua51') {
+    raiseTokenError(tokens.find(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF') || tokens[0],
+      inferredDialect === 'luau'
+        ? 'Đã phát hiện cú pháp Luau. Hãy dùng chế độ auto hoặc Luau.'
+        : 'Đã phát hiện cú pháp yêu cầu dialect mới hơn Lua 5.1. Hãy dùng chế độ auto hoặc chọn đúng phiên bản Lua.');
   }
-  const dialect = requestedLanguage === 'auto'
-    ? (luauMarker ? 'luau' : 'lua51')
-    : requestedLanguage;
+  const dialect = requestedLanguage === 'auto' ? inferredDialect : requestedLanguage;
+  const significant = tokens.filter(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF');
+  const hasGoto = significant.some((t, i) =>
+    (t.value === 'goto' && significant[i + 1]?.type === 'IDENTIFIER') ||
+    (t.value === '::' && significant[i + 1]?.type === 'IDENTIFIER' && significant[i + 2]?.value === '::')
+  );
+  const hasClose = significant.some((t, i) => t.value === '<' && significant[i + 1]?.value === 'close' && significant[i + 2]?.value === '>');
+  const hasGlobal = significant.some((t, i) => t.value === 'global' &&
+    (significant[i + 1]?.type === 'IDENTIFIER' || ['<','*'].includes(significant[i + 1]?.value))
+  );
+  const hasNamedVararg = significant.some((t, i) => t.value === '...' && significant[i + 1]?.type === 'IDENTIFIER');
+  if (hasGoto && ['lua52','lua53','lua54','lua55','luajit'].includes(dialect)) {
+    raiseTokenError(significant.find(t => t.value === 'goto' || t.value === '::'),
+      'Cú pháp goto/label đã được nhận diện, nhưng VM hiện chưa mô phỏng nhảy nhãn an toàn. Hãy thay bằng cấu trúc vòng lặp tương đương.');
+  }
+  if (hasClose) {
+    raiseTokenError(significant.find(t => t.value === 'close'),
+      'Lua 5.4 <close> cần gọi __close khi thoát scope; VM chưa hỗ trợ đầy đủ semantics này nên source bị từ chối để tránh đổi hành vi.');
+  }
+  if (dialect === 'lua55' && (hasGlobal || hasNamedVararg)) {
+    raiseTokenError(significant.find(t => t.value === 'global' || t.value === '...'),
+      'Lua 5.5 global declarations / named vararg tables hiện chưa được VM hỗ trợ đầy đủ. Source được từ chối thay vì tạo output có thể chạy sai.');
+  }
   if (dialect === 'luau') {
     for (const token of tokens) {
       if (token.type === 'IDENTIFIER' && token.value === 'continue') token.type = 'KEYWORD';
@@ -691,14 +741,26 @@ class LuaParser {
         const f = this.parseFunctionBody(false);
         return { type: 'LocalFunction', name: n.value, functionNode: f, token };
       }
-      const names = [this.expectIdentifier().value];
-      if (this.match(':')) this.skipType();
-      while (this.match(',')) {
-        names.push(this.expectIdentifier().value);
+      const readAttribute = () => {
+        if (!this.match('<')) return null;
+        const attribute = this.expectIdentifier();
+        this.expect('>');
+        if (attribute.value === 'close') raiseTokenError(attribute, 'Lua 5.4 <close> cần unwinding __close khi thoát scope; VM chưa hỗ trợ đầy đủ nên source bị từ chối.');
+        if (attribute.value !== 'const') raiseTokenError(attribute, 'Thuộc tính local chưa được hỗ trợ: <' + attribute.value + '>.');
+        if (!['lua54','lua55'].includes(this.dialect)) raiseTokenError(attribute, '<const> yêu cầu Lua 5.4 hoặc Lua 5.5.');
+        return 'const';
+      };
+      const names = [], attributes = [];
+      const readName = () => {
+        const name = this.expectIdentifier();
+        names.push(name.value);
+        attributes.push(readAttribute());
         if (this.match(':')) this.skipType();
-      }
+      };
+      readName();
+      while (this.match(',')) readName();
       const values = this.match('=') ? this.parseExpressionList() : [];
-      return { type: 'Local', names, values, token };
+      return { type: 'Local', names, attributes, values, token };
     }
     if (this.match('function')) {
       let t = { type: 'Identifier', name: this.expectIdentifier().value, token };
@@ -926,7 +988,7 @@ class LuaParser {
     else result = this.parsePrefixExpression();
     // Cast '::' bó chặt vào biểu thức đơn, dùng skipTypeUnion (bản skipType đầy
     // đủ sẽ nuốt cả phần còn lại của file vì không dừng ở identifier)
-    while (this.check('::')) {
+    while (this.dialect === 'luau' && this.check('::')) {
       this.advance();
       this.skipTypeUnion();
     }
@@ -1285,6 +1347,7 @@ class LuaBytecodeCompiler {
     this.functions = [];
     this.upvalues = [];
     this.upvalueMap = new Map();
+    this.upvalueConstNames = new Set();
     this.loopStack = [];
     this.freshRegs = new Set();
     this.parameterCount = functionNode ? functionNode.parameters.length : 0;
@@ -1321,16 +1384,17 @@ class LuaBytecodeCompiler {
   }
   resolveName(name) {
     for (let i = this.locals.length - 1; i >= 0; i--) {
-      if (this.locals[i].name === name) return { type: 'local', register: this.locals[i].register };
+      if (this.locals[i].name === name) return { type: 'local', register: this.locals[i].register, isConst: !!this.locals[i].isConst };
     }
-    if (this.upvalueMap.has(name)) return { type: 'upvalue', index: this.upvalueMap.get(name) };
+    if (this.upvalueMap.has(name)) return { type: 'upvalue', index: this.upvalueMap.get(name), isConst: this.upvalueConstNames.has(name) };
     if (this.parent) {
       const ps = this.parent.resolveName(name);
       if (ps.type === 'local' || ps.type === 'upvalue') {
         const i = this.upvalues.length + 1;
         this.upvalues.push(ps.type === 'local' ? [0, ps.register] : [1, ps.index]);
         this.upvalueMap.set(name, i);
-        return { type: 'upvalue', index: i };
+        if (ps.isConst) this.upvalueConstNames.add(name);
+        return { type: 'upvalue', index: i, isConst: !!ps.isConst };
       }
     }
     return { type: 'global', name };
@@ -1634,7 +1698,11 @@ class LuaBytecodeCompiler {
     return first;
   }
   compileLValue(target) {
-    if (target.type === 'Identifier') return { kind: 'name', storage: this.resolveName(target.name) };
+    if (target.type === 'Identifier') {
+      const storage = this.resolveName(target.name);
+      if (storage.isConst) raiseTokenError(target.token || { line: 1, col: 1 }, 'Không thể gán lại biến <const>.');
+      return { kind: 'name', storage };
+    }
     if (target.type === 'Member') {
       const o = this.compileExpr(target.object);
       const k = this.alloc();
@@ -1700,7 +1768,12 @@ class LuaBytecodeCompiler {
       }
       const filledThrough = this.compileExpressionListInto(s.values || [], s.names.length, lrs);
       for (let i = 0; i < s.names.length; i++) {
-        this.locals.push({ name: s.names[i], register: lrs[i], depth: this.scopeDepth });
+        this.locals.push({
+          name: s.names[i],
+          register: lrs[i],
+          depth: this.scopeDepth,
+          isConst: !!(s.attributes && s.attributes[i] === 'const')
+        });
         if (i > filledThrough) this.emit('LOADNIL', lrs[i]);
       }
       return;
@@ -3109,12 +3182,15 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % 99991;
 
-  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL);
-  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX);
+  const dispatchValues = Array.from({ length: 256 }, (_, index) => index);
+  for (let i = dispatchValues.length - 1; i > 0; i--) { const j = randomInteger(0, i); [dispatchValues[i], dispatchValues[j]] = [dispatchValues[j], dispatchValues[i]]; }
+  const dispatchMap = Object.fromEntries(VM_OPCODE_NAMES.map((name, index) => [name, dispatchValues[index]]));
+  const dispatchChains = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, dispatchMap);
   const routeEntries = [];
-  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeEntries.push(`[${num}]=${keys.buckets.OPAL[name]}`);
-  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeEntries.push(`[${num}]=${keys.buckets.ONYX[name]}`);
+  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeEntries.push(`[${num}]=${dispatchMap[name]}`);
+  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeEntries.push(`[${num}]=${dispatchMap[name]}`);
   const routeLiteral = '{' + routeEntries.join(',') + '}';
+  const dispatchBucketLiteral = '{' + VM_OPCODE_NAMES.map(name => `[${dispatchMap[name]}]=${keys.buckets.OPAL[name]}`).join(',') + '}';
   const allOpcodeValues = [...Object.values(opcodeMaps.OPAL), ...Object.values(opcodeMaps.ONYX)];
   const validOpsLua = '{' + allOpcodeValues.map(v => `[${v}]=true`).join(',') + '}';
   const fieldIndex = { a: 1, b: 2, c: 3, d: 4 };
@@ -3196,7 +3272,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __bor=function(a,b)if __bitlib and __bitlib.bor then return __bitlib.bor(__u32(a),__u32(b)) end;return __fb(3,a,b) end',
     'local __bitnot=function(a)return -(__floor(__tonumber(a) or 0)+1) end',
     'local __POW={}do local p=1.0 for i=1,33 do __POW[i]=p;p=p*2.0 end end',
-    'local __shf=function(a,b,left)local n=__floor(__tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;left=not left end;if n>=${encodeNumberExpression(32, runtimeProtection)} then return 0 end;if __bitlib then if left and __bitlib.lshift then return __u32(__bitlib.lshift(v,n)) elseif not left and __bitlib.rshift then return __u32(__bitlib.rshift(v,n)) end end;if left then for i=1,n do v=(v*2.0)%4294967296 end else for i=1,n do v=__floor(v/2) end end;return v end',
+    `local __shf=function(a,b,left)local n=__floor(__tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;left=not left end;if n>=${encodeNumberExpression(32, runtimeProtection)} then return 0 end;if __bitlib then if left and __bitlib.lshift then return __u32(__bitlib.lshift(v,n)) elseif not left and __bitlib.rshift then return __u32(__bitlib.rshift(v,n)) end end;if left then for i=1,n do v=(v*2.0)%4294967296 end else for i=1,n do v=__floor(v/2) end end;return v end`,
     'local __shl=function(a,b)return __shf(a,b,true) end',
     'local __shr=function(a,b)return __shf(a,b,false) end',
     'local __rotl=function(v,n)n=n%32;v=__u32(v);if n==0 then return v end;local p=__POW[33-n];local hi=__floor(v/p);local lo=v-hi*p;return lo*__POW[n+1]+hi end',
@@ -3305,7 +3381,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'end',
     '__selfGuard(__PROGRAM)',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
-    `local __route=${routeLiteral}`,
+    `local __route=${routeLiteral};local __dispatchBuckets=${dispatchBucketLiteral}`,
     'local function __VM(__p,__arguments,__up,...)',
     'local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
@@ -3315,8 +3391,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __op=__opcodes[__pcIdx];local __a=__p[7][__pcIdx] or 0;local __b=__p[8][__pcIdx] or 0;local __c=__p[9][__pcIdx] or 0;local __d=__p[10][__pcIdx] or 0',
     'local __fg=(__opRaw*31+(__a%65521)*17+(__b%65521)*23+(__c%65521)*43+(__d%65521)*59+__pcIdx*71+__K8*97+__K9*131)%65521',
     `if __p[13][__pcIdx]~=__fg then ${luaErrBytes('Flow integrity')} end`,
-    'local __bk=__route[__op]',
-    `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} elseif __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end else if __bk==1 then ${chainsONYX[1]} elseif __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end`,
+    'local __dispatchOp=__route[__op];local __bk=__dispatchBuckets[__dispatchOp]',
+    `if __bk==1 then ${dispatchChains[1]} elseif __bk==2 then ${dispatchChains[2]} else ${dispatchChains[3]} end`,
     'end end',
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
@@ -3530,10 +3606,8 @@ export async function obfuscateLua(source, options = {}) {
   applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
   const opcodeMaps = createDualOpcodeMaps();
-  const buckets = {
-    OPAL: assignOpcodeBuckets(opcodeMaps.OPAL),
-    ONYX: assignOpcodeBuckets(opcodeMaps.ONYX)
-  };
+  const sharedBuckets = assignOpcodeBuckets(opcodeMaps.OPAL);
+  const buckets = { OPAL: sharedBuckets, ONYX: sharedBuckets };
   const puzzles = createCanaryPuzzles();
   const seeds = { sA: puzzles.values[0], sB: puzzles.values[1], sC: puzzles.values[2], sD: puzzles.values[3] };
   const keys = {
