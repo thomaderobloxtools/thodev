@@ -1,6 +1,6 @@
-// functions/_lib/obfuscator.js
-// Tất cả logic obfuscate - ES module cho Cloudflare Workers runtime
-import acceleratorModule from './accelerator.wasm';
+// obfuscator.js
+// Tdev VM 2.0.0 - Node.js ES module runtime
+import { readFile } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
 
 // ============================================================
@@ -2456,7 +2456,8 @@ async function encodePayloadAlphabetNative(bytes, keys) {
 let acceleratorInstancePromise = null;
 async function getAcceleratorInstance() {
   if (!acceleratorInstancePromise) {
-    acceleratorInstancePromise = WebAssembly.instantiate(acceleratorModule)
+    acceleratorInstancePromise = readFile(new URL('./accelerator.wasm', import.meta.url))
+      .then(bytes => WebAssembly.instantiate(bytes))
       .then(result => result.instance)
       .catch(() => null);
   }
