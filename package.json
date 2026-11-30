@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Thodev VM Lua/Luau obfuscator Discord bot",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "start": "node index.js",

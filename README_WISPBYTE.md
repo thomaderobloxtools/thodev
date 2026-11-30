@@ -4,7 +4,7 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 
 ## Yêu cầu
 
-- Node.js 20 trở lên
+- Node.js 22 trở lên (ưu tiên bản LTS mới nhất Wispbyte đang cung cấp)
 - Wispbyte server chọn runtime Node.js
 - Discord Bot Token và Application ID
 
@@ -50,21 +50,21 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 ## Thiết lập Wispbyte
 
-1. Kết nối repo này với server Node.js của Wispbyte và chọn nhánh `main`.
+1. Trong Wispbyte, mở **GitHub Integration**, kết nối GitHub, chọn repo riêng tư `thomaderobloxtools/thodev` và nhánh `main`. Cấp quyền cho Wispbyte truy cập repo riêng tư khi GitHub hỏi. Nếu giao diện không cho kết nối repo riêng tư, dùng cách upload source qua Files.
 2. Đặt startup command là:
 
    ```bash
    npm start
    ```
 
-3. Đảm bảo dependencies được cài bằng:
+3. Đảm bảo dependencies được cài từ `package.json`. Nếu panel không tự cài, chạy trong Console:
 
    ```bash
    npm install
    ```
 
 4. Khai báo biến môi trường như phần trên rồi Start server.
-5. Khi bot khởi động, nó tự đồng bộ hai slash command `/obfuscator` và `/help`.
+5. Khi bot khởi động, nó tự đồng bộ hai slash command `/obfuscator` và `/help`. Để lệnh xuất hiện nhanh trong server thử nghiệm, hãy điền `GUILD_ID`; để trống sẽ đăng ký toàn ứng dụng và có thể cần thời gian đồng bộ.
 
 ## Slash commands
 
@@ -81,7 +81,7 @@ Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5 (Be
 
 ## Giới hạn tệp
 
-Tdev VM hiện giữ giới hạn source ở **6 MiB**. Không nâng lên 50 MB trên Wispbyte Free 512 MB RAM khi chưa có kiểm thử tải và bộ nhớ thực tế. Việc Discord cho phép người dùng tải tệp lớn hơn không có nghĩa máy chủ đủ RAM để biên dịch tệp đó.
+Tdev VM hiện giữ giới hạn source ở **6 MiB**. Discord hiện cho phép người dùng thường tải tối đa 20 MB và Nitro Basic tối đa 50 MB, nhưng mức tải lên không phải mức xử lý của bot. Wispbyte Free mặc định 512 MB RAM; không an toàn để nâng bộ biên dịch VM lên 50 MB source khi chưa có kiểm thử tải và đo RAM thực tế. Bot sẽ từ chối file lớn hơn 6 MiB trước khi tải về để tránh làm quá tải server. Nếu cần xử lý file 50 MB, cần nâng RAM và kiểm thử lại lõi VM riêng trước khi đổi hằng số giới hạn.
 
 ## Cập nhật code
 

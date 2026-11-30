@@ -133,7 +133,12 @@ async function downloadSource(attachment) {
 function runObfuscator(source) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
-      workerData: { source }
+      workerData: { source },
+      resourceLimits: {
+        maxOldGenerationSizeMb: 192,
+        maxYoungGenerationSizeMb: 32,
+        stackSizeMb: 8
+      }
     });
 
     let settled = false;
@@ -240,6 +245,10 @@ client.on(Events.InteractionCreate, async interaction => {
     const source = await downloadSource(attachment);
     const output = await runObfuscator(source);
     const outputBuffer = Buffer.from(output, 'utf8');
+    const responseLimit = Number(interaction.attachmentSizeLimit) || (20 * 1024 * 1024);
+    if (outputBuffer.byteLength > responseLimit) {
+      throw new Error('Output vượt quá giới hạn tệp Discord hiện tại của bạn. Hãy thử source nhỏ hơn.');
+    }
 
     await interaction.editReply({
       content: 'Hoàn tất obfuscate bằng Tdev VM 2.0.0.',
