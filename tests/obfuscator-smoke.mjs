@@ -16,38 +16,49 @@ const cases = [
   },
   {
     name: 'symbols-and-strings',
-    source: 'local value = "@#$%^&*()-_=+[]{}|;:,.<>/?~"\\nprint(value)',
-print(value)`,
+    source: 'local value = "@#$%^&*()-_=+[]{}|;:,.<>/?~"; print(value)',
     expected: '@#$%^&*()-_=+[]{}|;:,.<>/?~',
     language: 'auto'
   },
   {
     name: 'luau-type-annotation',
-    source: '--!strict\\nlocal answer: number = 42\\nprint(answer)',
+    source: '--!strict\nlocal answer: number = 42\nprint(answer)',
     expected: '42',
     language: 'auto'
   },
   {
     name: 'table-and-arithmetic',
-    source: 'local values = { left = 19, right = 23 }\\nprint(values.left + values.right)',
+    source: 'local values = { left = 19, right = 23 }; print(values.left + values.right)',
     expected: '42',
     language: 'auto'
   },
   {
     name: 'lua53-bitwise-and-floor-division',
-    source: 'local value = (29 // 5) + (7 & 3)\\nprint(value)',
+    source: 'local value = (29 // 5) + (7 & 3); print(value)',
     expected: '8',
     language: 'auto'
   },
   {
     name: 'lua54-const-local',
-    source: 'local answer<const> = 42\\nprint(answer)',
+    source: 'local answer<const> = 42; print(answer)',
     expected: '42',
     language: 'auto'
   },
   {
+    name: 'luajit-basic',
+    source: 'local value = 19 + 23; print(value)',
+    expected: '42',
+    language: 'luajit'
+  },
+  {
+    name: 'lua55-basic',
+    source: 'local value = 19 + 23; print(value)',
+    expected: '42',
+    language: 'lua55'
+  },
+  {
     name: 'roblox-getservice-style',
-    source: '--!strict\\nlocal game = {}\\nfunction game:GetService(name: string)\\n  return { Name = name }\\nend\\nlocal service = game:GetService("Players")\\nprint(service.Name)',
+    source: '--!strict\nlocal game = {}\nfunction game:GetService(name: string)\n  return { Name = name }\nend\nlocal service = game:GetService("Players")\nprint(service.Name)',
     expected: 'Players',
     language: 'luau'
   }
@@ -65,11 +76,11 @@ try {
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
 
-    const outputLines = output.split(/\\r?\\n/);
+    const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 2, testCase.name + ': expected exactly one header line and one runtime line');
     assert.ok(outputLines[0].startsWith('-- Obfuscator by tdev'), testCase.name + ': missing header line');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
-    assert.ok(!/\\[\\s+\\d+\\s+\\]\\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
+    assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
 
     const outputPath = join(temporaryDirectory, testCase.name + '.lua');
@@ -83,13 +94,13 @@ try {
         maxBuffer: 4 * 1024 * 1024
       });
     } catch (error) {
-      process.stderr.write('Runtime: ' + luaBin + '\\n');
-      process.stderr.write('Generated output for ' + testCase.name + ':\\n' + output + '\\n');
+      process.stderr.write('Runtime: ' + luaBin + '\n');
+      process.stderr.write('Generated output for ' + testCase.name + ':\n' + output + '\n');
       throw error;
     }
 
     assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
-    process.stdout.write('PASS ' + luaBin + ' ' + testCase.name + '\\n');
+    process.stdout.write('PASS ' + luaBin + ' ' + testCase.name + '\n');
   }
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });
