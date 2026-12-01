@@ -11,7 +11,30 @@ on:
 jobs:
   lua-runtime:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: Lua 5.1
+            package: lua5.1
+            binary: lua5.1
+          - runtime: Lua 5.2
+            package: lua5.2
+            binary: lua5.2
+          - runtime: Lua 5.3
+            package: lua5.3
+            binary: lua5.3
+          - runtime: Lua 5.4
+            package: lua5.4
+            binary: lua5.4
+          - runtime: LuaJIT
+            package: luajit
+            binary: luajit
+          - runtime: Lua 5.5.1
+            package: lua55-source
+            binary: lua
+    name: Runtime - ${{ matrix.runtime }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,15 +42,56 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Lua 5.1
+      - name: Install runtime
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lua5.1
+          if [ "${{ matrix.package }}" = "lua55-source" ]; then
+            curl -fsSLo /tmp/lua-5.5.1.tar.gz https://www.lua.org/ftp/lua-5.5.1.tar.gz
+            echo "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce  /tmp/lua-5.5.1.tar.gz" | sha256sum --check
+            tar -xzf /tmp/lua-5.5.1.tar.gz -C /tmp
+            make -C /tmp/lua-5.5.1 linux test
+            echo "/tmp/lua-5.5.1/src" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update
+            sudo apt-get install -y ${{ matrix.package }}
+          fi
       - name: Check JavaScript syntax
         run: |
           node --check index.js
           node --check obfuscator.js
           node --check obfuscate-worker.js
           node --check tests/obfuscator-smoke.mjs
-      - name: Run Lua obfuscator runtime tests
+      - name: Run runtime regression tests
+        env:
+          LUA_BIN: ${{ matrix.binary }}
+        run: npm test
+
+  luau-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++
+      - name: Build official Luau CLI
+        run: |
+          git clone --depth 1 https://github.com/luau-lang/luau.git /tmp/luau
+          cmake -S /tmp/luau -B /tmp/luau/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/luau/build --target Luau.Repl.CLI --config Release --parallel 2
+      - name: Check JavaScript syntax
+        run: |
+          node --check index.js
+          node --check obfuscator.js
+          node --check obfuscate-worker.js
+          node --check tests/obfuscator-smoke.mjs
+      - name: Run Luau regression tests
+        env:
+          LUA_BIN: /tmp/luau/build/luau
         run: npm test
