@@ -213,7 +213,7 @@ function detectLuauSyntax(tokens) {
 
 function detectLuaDialect(tokens) {
   const sig = tokens.filter(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF');
-  if (sig.some((t, i) => ['ffi','jit'].includes(t.value) && ['.', ':'].includes(sig[i + 1]?.value))) return 'luajit';
+  if (sig.some((t, i) => ['ffi','jit','bit'].includes(t.value) && ['.', ':'].includes(sig[i + 1]?.value))) return 'luajit';
   if (detectLuauSyntax(tokens)) return 'luau';
   if (sig.some((t, i) =>
     (t.value === 'global' && (sig[i + 1]?.type === 'IDENTIFIER' || ['<','*'].includes(sig[i + 1]?.value))) ||
@@ -508,7 +508,8 @@ function tokenizeLua(source, options = {}) {
   }
   tokens.push({ type: 'EOF', value: '<eof>', raw: '', line, col: pos });
   const requestedLanguage = normalizeLuaLanguage(options && options.language);
-  const inferredDialect = detectLuaDialect(tokens);
+  const hasLuauDirective = /(?:^|\\r?\\n)\\s*--!\\s*(?:strict|nonstrict|nocheck|native|optimize)\\b/i.test(source);
+  const inferredDialect = hasLuauDirective ? 'luau' : detectLuaDialect(tokens);
   if (requestedLanguage === 'lua51' && inferredDialect !== 'lua51') {
     raiseTokenError(tokens.find(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF') || tokens[0],
       inferredDialect === 'luau'
@@ -711,6 +712,19 @@ class LuaParser {
     if (this.match('?')) return;
   }
 
+  skipLuauAttributes() {
+    if (this.dialect !== 'luau') {
+      raiseTokenError(this.current(), 'Thuộc tính @ chỉ hợp lệ trong Luau.');
+    }
+    while (this.match('@')) {
+      if (this.check('[')) {
+        this.skipBalanced('[', ']');
+        continue;
+      }
+      this.expectIdentifier();
+      if (this.check('(')) this.skipBalanced('(', ')');
+    }
+  }
   skipGenericsIfAny() {
     if (this.check('<')) this.skipBalanced('<', '>');
   }
@@ -726,12 +740,8 @@ class LuaParser {
   }
   parseStatement() {
     const token = this.current();
-    if (this.match('@')) {
-      const attribute = this.expectIdentifier();
-      if (!['native', 'deprecated'].includes(attribute.value)) {
-        raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
-      }
-      if (this.check('(')) this.skipBalanced('(', ')');
+    if (this.check('@')) {
+      this.skipLuauAttributes();
       return this.parseStatement();
     }
     if (this.match('local')) {
@@ -959,6 +969,7 @@ class LuaParser {
     return this.parseSimpleExpression();
   }
   parseSimpleExpression() {
+    if (this.check('@')) this.skipLuauAttributes();
     const token = this.current();
     let result;
     if (token.type === 'KEYWORD' && token.value === 'if') result = this.parseIfExpression();
