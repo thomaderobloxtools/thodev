@@ -228,8 +228,9 @@ async function downloadSource(attachment, allowedBytes) {
 
 function runObfuscator(sourceBytes, language, onProgress) {
   return new Promise((resolve, reject) => {
-    const transferableBytes = new Uint8Array(sourceBytes.byteLength);
-    transferableBytes.set(sourceBytes);
+    const transferableBytes = sourceBytes instanceof Uint8Array
+      ? sourceBytes
+      : Uint8Array.from(sourceBytes);
 
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
       workerData: {
