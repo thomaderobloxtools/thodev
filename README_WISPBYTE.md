@@ -71,16 +71,14 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 ### /obfuscate
 
-Lệnh duy nhất có hai lựa chọn trong thanh lệnh:
+Lệnh có hai lựa chọn con trong thanh lệnh Discord:
 
-- **Upload File**: chọn `mode: Upload File`, sau đó đính kèm một tệp `.lua`, `.luau` hoặc `.txt`, tối đa **10 MB**.
-- **Input Code**: chọn `mode: Input Code`, sau đó dán source vào trường `code`, tối đa **4.000 ký tự**.
-- Nếu chạy `/obfuscate` mà chưa chọn `mode`, bot trả lời chính xác: `Choose option to proceed with obfuscate.`
-- Không nhập đồng thời cả file và code; hãy dùng đúng trường tương ứng với lựa chọn.
-- Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
-- Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
+- **Upload File** (/obfuscate upload-file): đính kèm một tệp .lua, .luau hoặc .txt, tối đa **10 MB**.
+- **Input Code** (/obfuscate input-code): chọn lệnh con này rồi nhấn Enter; bot mở một hộp thoại **Input Code** riêng để dán source, tối đa **4.000 ký tự**. Không cần và không thể dán toàn bộ script vào thanh chat.
+- Bot trả lời công khai trong cùng kênh bằng "Wait for obfuscator...", sau đó sửa tin nhắn thành kết quả.
+- Tệp kết quả luôn có tên tdev_obfuscator.txt.
 - File output gồm một dòng comment tiêu đề và một dòng code runtime.
-- Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
+- Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: "Complete in ...".
 
 ### /help
 
