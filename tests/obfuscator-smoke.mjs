@@ -54,11 +54,17 @@ try {
     const outputPath = join(temporaryDirectory, testCase.name + '.lua');
     await writeFile(outputPath, output, 'utf8');
 
-    const execution = execFileSync('lua5.1', [outputPath], {
-      encoding: 'utf8',
-      timeout: 30000,
-      maxBuffer: 4 * 1024 * 1024
-    });
+    let execution;
+    try {
+      execution = execFileSync('lua5.1', [outputPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+    } catch (error) {
+      process.stderr.write('GENERATED_LUA_OUTPUT_START\\n' + output + '\\nGENERATED_LUA_OUTPUT_END\\n');
+      throw error;
+    }
 
     assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
     process.stdout.write('PASS ' + testCase.name + '\n');
