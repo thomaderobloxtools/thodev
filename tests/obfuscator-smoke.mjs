@@ -7,6 +7,30 @@ import { obfuscateLua } from '../obfuscator.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
+const parserRegressionCases = [
+  {
+    name: 'roblox-gui-property-or-sequence',
+    language: 'luau',
+    source: [
+      'local WHITE = {}',
+      'local Enum = { Font = { Gotham = {} }, TextXAlignment = { Left = {} } }',
+      'local function addText(parent, text, size, font, color)',
+      '  local label = {}',
+      '  label.TextSize = size; label.Font = font or Enum.Font.Gotham; label.TextColor3 = color or WHITE',
+      '  label.TextXAlignment = Enum.TextXAlignment.Left; label.Active = false; label.Parent = parent; return label',
+      'end',
+      'return addText({}, "title", 12)'
+    ].join('\\n')
+  }
+];
+
+for (const testCase of parserRegressionCases) {
+  await assert.doesNotReject(
+    () => obfuscateLua(testCase.source, { language: testCase.language }),
+    testCase.name + ': parser must accept chained property assignments and or expressions'
+  );
+}
+
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
