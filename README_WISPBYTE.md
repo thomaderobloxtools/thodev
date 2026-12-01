@@ -76,8 +76,8 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 - Giới hạn bot: **20 MiB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
 - Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
 - Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
-- File output gồm một dòng comment tiêu đề và một dòng code đã minify.
-- Sau file, bot gửi thời gian xử lý ở dạng chữ nghiêng: `Complete in ...`.
+- File output gồm một dòng comment tiêu đề và một dòng code runtime.
+- Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
 ### /obfuscator input-code
 
@@ -90,6 +90,8 @@ Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5 (Be
 ## Giới hạn xử lý
 
 Bot nhận source tối đa **20 MiB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 20 MiB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot chỉ xử lý một yêu cầu tại một thời điểm và worker có giới hạn bộ nhớ để tránh ảnh hưởng tiến trình gateway. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
+
+Bootstrap literals dùng rolling stream cipher kết hợp mã hóa Base94 với bảng ký tự được xáo trộn cho từng payload. Runtime Lua được ghép thành một dòng bằng dấu cách giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
 
 Bot status: `/help | /obfuscator`.
 

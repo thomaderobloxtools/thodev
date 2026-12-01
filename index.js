@@ -296,20 +296,17 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
       throw new Error('Output exceeds the current Discord attachment limit of ' + formatBytes(responseLimit) + '.');
     }
 
+    const durationText = elapsedMs >= 1000
+      ? (elapsedMs / 1000).toFixed(2) + 's'
+      : Math.max(1, Math.round(elapsedMs)) + 'ms';
+
     await interaction.editReply({
-      content: '',
+      content: '*Complete in ' + durationText + '*',
       files: [{
         attachment: outputBuffer,
         name: OUTPUT_FILE_NAME
       }]
     });
-
-    const durationText = elapsedMs >= 1000
-      ? (elapsedMs / 1000).toFixed(2) + 's'
-      : Math.max(1, Math.round(elapsedMs)) + 'ms';
-    await interaction.followUp({
-      content: '*Complete in ' + durationText + '*'
-    }).catch(error => console.error('Completion time message error:', error));
   } catch (error) {
     const message = formatError(error);
     console.error('Obfuscator error:', message);

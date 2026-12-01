@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node --check obfuscate-worker.js && node --check obfuscator.js"
+    "check": "node --check index.js && node --check obfuscate-worker.js && node --check obfuscator.js",
+    "test": "node tests/obfuscator-smoke.mjs"
   },
   "dependencies": {
     "discord.js": "^14.28.1",

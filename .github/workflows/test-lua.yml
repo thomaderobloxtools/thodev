@@ -1,0 +1,33 @@
+name: Tdev VM Runtime Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  lua-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Lua 5.1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1
+      - name: Check JavaScript syntax
+        run: |
+          node --check index.js
+          node --check obfuscator.js
+          node --check obfuscate-worker.js
+          node --check tests/obfuscator-smoke.mjs
+      - name: Run Lua obfuscator runtime tests
+        run: npm test
