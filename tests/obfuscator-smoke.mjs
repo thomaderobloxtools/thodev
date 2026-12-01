@@ -77,7 +77,7 @@ const cases = [
   {
     name: 'vararg-and-multiple-results',
     source: 'local function values(...) local a,b,c = ...; return a,b,c end; local a,b,c = values("alpha", 7, true); print(a,b,c)',
-    expected: 'alpha\\t7\\ttrue',
+    expected: 'alpha\t7\ttrue',
     language: 'auto'
   },
   {
@@ -119,7 +119,7 @@ try {
     assert.equal(outputLines[0], '-- Obfuscator by thodev 1.0 [[https://discord.gg/66wjMuwqYq](https://discord.gg/66wjMuwqYq)]', testCase.name + ': incorrect output header');
     assert.ok(outputLines[1].startsWith('return (function('), testCase.name + ': nested closure bootstrap missing');
     assert.ok(outputLines[1].includes('end)(("").byte,("").char,("").sub,getfenv,loadstring,load)'), testCase.name + ': primitives were not passed through closure parameters');
-    assert.ok(!/local\\s+\\w+\\s*=\\s*\\("".*?\\)\\.(?:byte|char|sub)/.test(output), testCase.name + ': primitive accessor was assigned directly at bootstrap start');
+    assert.ok(!/local\s+\w+\s*=\s*\("".*?\)\.(?:byte|char|sub)/.test(output), testCase.name + ': primitive accessor was assigned directly at bootstrap start');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
