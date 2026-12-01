@@ -1,9 +1,9 @@
 {
   "name": "thodev-discord-bot",
-  "version": "2.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Thodev VM 2.1.0 Lua/Luau obfuscator Discord bot",
+  "description": "Thodev 1.0 Lua/Luau obfuscator Discord bot",
   "engines": {
     "node": ">=22.0.0"
   },
