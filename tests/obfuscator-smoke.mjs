@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obfuscateLua } from '../obfuscator.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
+
+const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
+assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
+assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
+assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must not expose a mode field');
+assert.ok(botSource.includes(".setName('option')"), 'the command must expose one choice field');
+assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload File choice missing');
+assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
+assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
+assert.ok(botSource.includes("interaction.options.getString('option', true)"), 'choice must be required');
 
 const cases = [
   {
