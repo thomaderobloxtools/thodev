@@ -63,8 +63,8 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
    npm install
    ```
 
-4. Khai báo biến môi trường như phần trên rồi Start server.
-5. Khi bot khởi động, nó tự đồng bộ hai slash command `/obfuscator` và `/help`. Để lệnh xuất hiện nhanh trong server thử nghiệm, hãy điền `GUILD_ID`; để trống sẽ đăng ký toàn ứng dụng và có thể cần thời gian đồng bộ.
+4. Khai báo biến môi trường như phần trên rồi Start server. `TDEV_MAX_CONCURRENT_JOBS` mặc định là `1`; chỉ tăng lên `2` nếu hosting có RAM dư và bạn đã đo thử tải.
+5. Khi bot khởi động, nó tự đồng bộ hai slash command `/obfuscate` và `/help`. Để lệnh xuất hiện nhanh trong server thử nghiệm, hãy điền `GUILD_ID`; để trống sẽ đăng ký toàn ứng dụng và có thể cần thời gian đồng bộ.
 
 ## Slash commands
 
@@ -73,7 +73,7 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 - Chỉ khả dụng trong server Discord, không sử dụng được trong DM.
 - Bắt buộc đính kèm một tệp.
 - Nhận `.lua`, `.luau` hoặc `.txt`, tối đa **10 MB**.
-- Giới hạn bot: **20 MiB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
+- Giới hạn bot: **10 MB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
 - Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
 - Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
 - File output gồm một dòng comment tiêu đề và một dòng code runtime.
@@ -85,13 +85,13 @@ Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lu
 
 ## Giới hạn xử lý
 
-Bot nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 20 MiB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot xử lý theo hàng đợi có giới hạn. Mặc định chỉ chạy **1 worker obfuscator tại một thời điểm** để phù hợp Wispbyte Free 512 MB RAM; các yêu cầu kế tiếp được xếp hàng, tối đa 3 yêu cầu chờ. Có thể đặt `TDEV_MAX_CONCURRENT_JOBS=2` trên máy chủ có RAM lớn hơn, nhưng không nên bật 2 worker đồng thời trên gói 512 MB. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
+Bot nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 10 MB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot xử lý theo hàng đợi có giới hạn. Mặc định chỉ chạy **1 worker obfuscator tại một thời điểm** để phù hợp Wispbyte Free 512 MB RAM; các yêu cầu kế tiếp được xếp hàng, tối đa 3 yêu cầu chờ. Có thể đặt `TDEV_MAX_CONCURRENT_JOBS=2` trên máy chủ có RAM lớn hơn, nhưng không nên bật 2 worker đồng thời trên gói 512 MB. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
 
 Bootstrap literals dùng stream cipher theo block và Base94 với bảng 94 ký tự được xáo trộn riêng cho từng payload; key capsule được giữ ở dạng byte thô, không chuyển qua UTF-8. Runtime Lua được ghép thành một dòng bằng khoảng trắng giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
 
 CI chạy output thật trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
 
-Khi bot khởi động, Console in `Build: Tdev VM 2.0.1 | Base94 bootstrap` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
+Khi bot khởi động, Console in `Build: Tdev VM 2.1.0 | Base94 bootstrap` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
 
 Bot status: `/help | /obfuscate`.
 
