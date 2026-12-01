@@ -128,6 +128,57 @@ const cases = [
   }
 ];
 
+
+const parserContextRegression = [
+  'repeat task.wait() until game:IsLoaded()',
+  'local Players = game:GetService("Players")',
+  'local LocalPlayer = Players.LocalPlayer',
+  'if getgenv()._CleanupFns then',
+  '  for i = #getgenv()._CleanupFns, 1, -1 do pcall(function() getgenv()._CleanupFns[i]() end) end',
+  'end',
+  'getgenv()._CleanupFns = {}',
+  'local function addCleanup(fn) table.insert(getgenv()._CleanupFns, fn) end',
+  'do',
+  '  local char = LocalPlayer.Character',
+  '  if char then',
+  '    for _, obj in ipairs(char:GetDescendants()) do',
+  '      if obj:IsA("BodyPosition") or obj:IsA("BodyVelocity") or obj:IsA("BodyGyro") or obj:IsA("BodyAngularVelocity") or obj:IsA("LinearVelocity") or obj:IsA("AlignOrientation") then',
+  '        pcall(function() obj:Destroy() end)',
+  '      end',
+  '    end',
+  '    local hum = char:FindFirstChildOfClass("Humanoid")',
+  '    if hum then',
+  '      pcall(function() hum.PlatformStand = false; hum.WalkSpeed = 16; hum.JumpPower = 50; hum.AutoRotate = true; hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)',
+  '    end',
+  '    if char:FindFirstChild("Animate") then pcall(function() char.Animate.Disabled = false end) end',
+  '  end',
+  '  for _, obj in ipairs(workspace:GetChildren()) do',
+  '    if obj.Name == "_ThoAirWalk" or obj.Name == "_ThoFlyAtt" then pcall(function() obj:Destroy() end) end',
+  '  end',
+  'end',
+  'local function tween(object, time, properties)',
+  '  local t = TweenService:Create(object, TweenInfo.new(time or 0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), properties)',
+  '  t:Play(); return t',
+  'end',
+  'local function addCorner(parent, radius)',
+  '  local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, radius); c.Parent = parent; return c',
+  'end',
+  'local function addStroke(parent, color, transparency, thickness)',
+  '  local stroke = Instance.new("UIStroke"); stroke.Color = color; stroke.Transparency = transparency or 0',
+  '  stroke.Thickness = thickness or 1; stroke.Parent = parent; return stroke',
+  'end',
+  'local function addText(parent, text, size, font, color)',
+  '  local label = Instance.new("TextLabel"); label.BackgroundTransparency = 1; label.Text = text',
+  '  label.TextSize = size; label.Font = font or Enum.Font.Gotham; label.TextColor3 = color or WHITE',
+  '  label.TextXAlignment = Enum.TextXAlignment.Left; label.Active = false; label.Parent = parent; return label',
+  'end'
+].join('\\n');
+
+await assert.doesNotReject(
+  () => obfuscateLua(parserContextRegression, { language: 'luau' }),
+  'roblox-script-opening-context: cleanup and GUI helper block must parse'
+);
+
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
