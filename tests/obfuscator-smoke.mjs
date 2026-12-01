@@ -172,7 +172,7 @@ const parserContextRegression = [
   '  label.TextSize = size; label.Font = font or Enum.Font.Gotham; label.TextColor3 = color or WHITE',
   '  label.TextXAlignment = Enum.TextXAlignment.Left; label.Active = false; label.Parent = parent; return label',
   'end'
-].join('\\n');
+].join('\n');
 
 await assert.doesNotReject(
   () => obfuscateLua(parserContextRegression, { language: 'luau' }),
