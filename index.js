@@ -40,11 +40,8 @@ const HELP_TEXT = [
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• `/obfuscator file`: Upload a `.lua` or `.txt` file (maximum 20 MiB).',
+  '• `/obfuscator file`: Upload a `.lua`, `.luau` or `.txt` file (maximum 20 MiB).',
   '• `/obfuscator input-code`: Open a form to enter Lua or Luau code (maximum 4,000 characters).',
-  '',
-  '**Output:**',
-  '• Public file: `tdev_obfuscator.txt`'
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -66,9 +63,9 @@ const commands = [
           .addAttachmentOption(option =>
             option
               .setName('file')
-              .setDescription('Upload a .lua or .txt file, maximum 20 MiB.')
+              .setDescription('Upload a .lua, .luau or .txt file, maximum 20 MiB.')
               .setRequired(true)
-              .setFileTypes('.lua', '.txt')
+              .setFileTypes('.lua', '.luau', '.txt')
           )
       )
       .addSubcommand(subcommand =>
@@ -208,10 +205,10 @@ async function downloadSource(attachment, allowedBytes) {
   return source;
 }
 
-function runObfuscator(source) {
+function runObfuscator(source, language = 'auto') {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
-      workerData: { source },
+      workerData: { source, language }, 
       resourceLimits: {
         maxOldGenerationSizeMb: 256,
         maxYoungGenerationSizeMb: 48,
@@ -268,7 +265,7 @@ function formatError(error) {
   return error && error.message ? error.message : 'Đã xảy ra lỗi khi obfuscate.';
 }
 
-async function processObfuscation(interaction, loadSource) {
+async function processObfuscation(interaction, loadSource, language = 'auto') {
   if (isProcessing) {
     await interaction.reply({
       content: 'The obfuscator is currently processing another request. Please try again shortly.'
@@ -281,12 +278,14 @@ async function processObfuscation(interaction, loadSource) {
 
   try {
     await interaction.reply({
-      content: 'Wait for obfuscator...'
+      content: 'Wait for obfuscator,...'
     });
     replied = true;
 
     const source = await loadSource();
-    const output = await runObfuscator(source);
+    const obfuscationStartedAt = process.hrtime.bigint();
+    const output = await runObfuscator(source, language);
+    const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
     const outputBuffer = Buffer.from(output, 'utf8');
     const responseLimit = Math.min(
       MAX_SOURCE_BYTES,
@@ -298,12 +297,19 @@ async function processObfuscation(interaction, loadSource) {
     }
 
     await interaction.editReply({
-      content: 'Obfuscation completed.',
+      content: '',
       files: [{
         attachment: outputBuffer,
         name: OUTPUT_FILE_NAME
       }]
     });
+
+    const durationText = elapsedMs >= 1000
+      ? (elapsedMs / 1000).toFixed(2) + 's'
+      : Math.max(1, Math.round(elapsedMs)) + 'ms';
+    await interaction.followUp({
+      content: '*Complete in ' + durationText + '*'
+    }).catch(error => console.error('Completion time message error:', error));
   } catch (error) {
     const message = formatError(error);
     console.error('Obfuscator error:', message);
@@ -376,9 +382,9 @@ client.on(Events.InteractionCreate, async interaction => {
       const attachment = interaction.options.getAttachment('file', true);
       const extension = extname(attachment.name || '').toLowerCase();
 
-      if (!['.lua', '.txt'].includes(extension)) {
+      if (!['.lua', '.luau', '.txt'].includes(extension)) {
         await interaction.reply({
-          content: 'Only .lua and .txt files are supported.'
+          content: 'Only .lua, .luau and .txt files are supported.'
         });
         return;
       }
@@ -395,7 +401,8 @@ client.on(Events.InteractionCreate, async interaction => {
 
       await processObfuscation(
         interaction,
-        () => downloadSource(attachment, allowedBytes)
+        () => downloadSource(attachment, allowedBytes),
+        extension === '.luau' ? 'luau' : 'auto'
       );
     }
   } catch (error) {
