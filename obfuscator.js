@@ -3524,7 +3524,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '-- Obfuscator by tdev v2.1.0 [thodev.site]\\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '-- Obfuscator by tdev v2.1.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
