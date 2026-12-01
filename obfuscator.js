@@ -548,6 +548,16 @@ function tokenizeLua(source, options = {}) {
   return tokens;
 }
 
+function minifyLuaChunk(source) {
+  const tokens = tokenizeLua(source, { language: 'auto' });
+  const output = [];
+  for (const token of tokens) {
+    if (token.type === 'WS' || token.type === 'COMMENT' || token.type === 'EOF') continue;
+    output.push(token.raw);
+  }
+  return output.join(' ');
+}
+
 // ============================================================
 // PARSER
 // ============================================================
@@ -2525,17 +2535,71 @@ async function encodePayloadAlphabetWasm(bytes, keys) {
     return null;
   }
 }
+function payloadAlphabetMatchesBytes(encoded, bytes, keys) {
+  if (typeof encoded !== 'string' || encoded.length !== bytes.length * 2) return false;
+
+  const alphabetIndex = Object.create(null);
+  for (let i = 0; i < keys.alphabet.length; i++) {
+    alphabetIndex[keys.alphabet[i]] = i;
+  }
+
+  const inverseSBox = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
+
+  const { W0, W1, W2, W3, dseed, keyA, keyB } = keys.stream;
+  let previous = dseed;
+  let cachedBlock = -1;
+  let streamBytes = null;
+
+  for (let i = 0; i < bytes.length; i++) {
+    const high = alphabetIndex[encoded[i * 2]];
+    const low = alphabetIndex[encoded[i * 2 + 1]];
+    if (high === undefined || low === undefined) return false;
+
+    const packed = high * 94 + low;
+    const encodedByte = packed % 256;
+    const shifted = inverseSBox[encodedByte];
+    const block = Math.floor(i / 16);
+
+    if (block !== cachedBlock) {
+      streamBytes = streamBlock(W0, W1, W2, W3, block);
+      cachedBlock = block;
+    }
+
+    const d = ((shifted - streamBytes[i % 16]) % 256 + 256) % 256;
+    const position = i + 1;
+    const mask = diffusionMask(keyA, keyB, position);
+    const plain = ((d - mask - previous) % 256 + 256) % 256;
+
+    if (plain !== bytes[i]) return false;
+    previous = (previous + d * 31 + (position % 251) * 17 + dseed * 7) % 65537;
+  }
+
+  return true;
+}
+
 async function encodePayloadAlphabet(bytes, keys) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+
   if (input.length >= 32768) {
     if (input.length >= 524288) {
       const nativeOutput = await encodePayloadAlphabetNative(input, keys);
-      if (nativeOutput !== null) return nativeOutput;
+      if (nativeOutput !== null && payloadAlphabetMatchesBytes(nativeOutput, input, keys)) {
+        return nativeOutput;
+      }
     }
+
     const wasmOutput = await encodePayloadAlphabetWasm(input, keys);
-    if (wasmOutput !== null) return wasmOutput;
+    if (wasmOutput !== null && payloadAlphabetMatchesBytes(wasmOutput, input, keys)) {
+      return wasmOutput;
+    }
   }
-  return encodePayloadAlphabetJs(input, keys);
+
+  const jsOutput = encodePayloadAlphabetJs(input, keys);
+  if (!payloadAlphabetMatchesBytes(jsOutput, input, keys)) {
+    throw new Error('Payload encoder self-check failed. No output was generated.');
+  }
+  return jsOutput;
 }
 function encodePayloadAlphabetJs(bytes, keys) {
   const a = keys.alphabet;
@@ -3339,7 +3403,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__dec[__pi]=__char(__plain)',
     'end',
     'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
-    `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
+    `local function __rv()local v=0;local s=1;local count=0;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;local part=b%128;if count>7 or (count==7 and (part>15 or b>=128)) then ${luaErrBytes('Invalid integer')} end;v=v+part*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;count=count+1;s=s*${encodeNumberExpression(128, runtimeProtection)} end end`,
     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
     'local function __rp()',
     'local p={__rv(),__rv(),__rv(),__rv()~=0,{},{},{},{},{},{},{},{},{},{},{}}',
@@ -3421,7 +3485,9 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  return '-- Obfuscator by tdev v2.0.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalRuntime = 'return (function(...) ' + renamedRuntime + ' end)(...)';
+  const minifiedRuntime = minifyLuaChunk(finalRuntime);
+  return '-- Obfuscator by tdev v2.0.0 [thodev.site]\n' + minifiedRuntime;
   } finally {
     activeBootstrapLiteralPool = previousBootstrapLiteralPool;
   }
