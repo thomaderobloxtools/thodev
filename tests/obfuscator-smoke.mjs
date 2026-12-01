@@ -289,6 +289,25 @@ await assert.doesNotReject(
   'roblox-full-opening-prefix: source structure through addText must parse'
 );
 
+
+if (luaBin === 'lua5.1') {
+  const reproUrl = 'https://raw.githubusercontent.com/thodev-212/thohub/a0861f379c4e99f62a3ae8f20092fd1fa9f7c2f2/script.lua';
+  const response = await fetch(reproUrl);
+  assert.ok(response.ok, 'Could not retrieve the pinned public Roblox regression source');
+  const robloxSource = await response.text();
+  assert.ok(robloxSource.length > 100000, 'Pinned Roblox regression source is unexpectedly short');
+
+  for (const language of ['auto', 'luau']) {
+    try {
+      await obfuscateLua(robloxSource, { language, runtimeProtection: true });
+      process.stdout.write('PASS full-roblox-script parser ' + language + '\\n');
+    } catch (error) {
+      process.stderr.write('Full Roblox script parser failed in ' + language + ': ' + (error && error.message) + '\\n');
+      throw error;
+    }
+  }
+}
+
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
