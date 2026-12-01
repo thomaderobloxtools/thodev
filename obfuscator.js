@@ -49,16 +49,18 @@ function unicodeTextToLuaByteString(s) {
 }
 
 class LuaToolError extends Error {
-  constructor(msg, line, col) {
+  constructor(msg, line, col, tokenType = null, tokenValue = null) {
     super(msg);
     this.name = 'LuaToolError';
     this.line = line || 1;
     this.column = col || 1;
+    this.tokenType = tokenType;
+    this.tokenValue = tokenValue;
   }
 }
 
 function raiseTokenError(tok, msg) {
-  throw new LuaToolError(msg, tok.line, tok.col);
+  throw new LuaToolError(msg, tok.line, tok.col, tok.type || null, tok.raw ?? tok.value ?? null);
 }
 
 // ============================================================
@@ -3525,7 +3527,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '-- Obfuscator by thodev 1.0 [[https://discord.gg/66wjMuwqYq](https://discord.gg/66wjMuwqYq)]\n' + renamedRuntime;
+  const finalOutput = '-- Obfuscator by thodev 1.0 [https://discord.gg/66wjMuwqYq]\n' + renamedRuntime;
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -3709,10 +3711,26 @@ function computeStreamKeys(keys) {
 
 export async function obfuscateLua(source, options = {}) {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const tokens = tokenizeLua(source, { language: options && options.language });
+  let tokens;
+  try {
+    tokens = tokenizeLua(source, { language: options && options.language });
+  } catch (error) {
+    if (error && typeof error === 'object' && !error.dialect) {
+      error.dialect = options && options.language ? options.language : 'auto';
+    }
+    throw error;
+  }
   reportProgress(10);
   const parser = new LuaParser(tokens);
-  const ast = parser.parse();
+  let ast;
+  try {
+    ast = parser.parse();
+  } catch (error) {
+    if (error && typeof error === 'object' && !error.dialect) {
+      error.dialect = tokens.dialect || 'lua51';
+    }
+    throw error;
+  }
   reportProgress(20);
   const compiler = new LuaBytecodeCompiler(null, null, tokens.dialect || 'lua51');
   for (const stmt of ast.body) compiler.compileStmt(stmt);
