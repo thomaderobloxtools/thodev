@@ -118,7 +118,7 @@ try {
     assert.equal(outputLines.length, 2, testCase.name + ': expected exactly one header line and one runtime line');
     assert.equal(outputLines[0], '-- Obfuscator by thodev 1.0 [[https://discord.gg/66wjMuwqYq](https://discord.gg/66wjMuwqYq)]', testCase.name + ': incorrect output header');
     assert.ok(outputLines[1].startsWith('return (function('), testCase.name + ': nested closure bootstrap missing');
-    assert.ok(outputLines[1].includes('end)(("").byte,("").char,("").sub,getfenv,loadstring,load)'), testCase.name + ': primitives were not passed through closure parameters');
+    assert.ok(outputLines[1].includes('end)(("").byte,("").char,("").sub,getfenv,loadstring,load,...)'), testCase.name + ': primitives were not passed through closure parameters');
     assert.ok(!/local\s+\w+\s*=\s*\("".*?\)\.(?:byte|char|sub)/.test(output), testCase.name + ': primitive accessor was assigned directly at bootstrap start');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
