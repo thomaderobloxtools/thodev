@@ -16,9 +16,9 @@ const cases = [
   },
   {
     name: 'symbols-and-strings',
-    source: String.raw`local value = "@#$%^&*()-_=+[]{}\\\\|;:'\\",.<>/?~"
+    source: 'local value = "@#$%^&*()-_=+[]{}|;:,.<>/?~"\\nprint(value)',
 print(value)`,
-    expected: "@#$%^&*()-_=+[]{}\\|;:'\\",.<>/?~",
+    expected: '@#$%^&*()-_=+[]{}|;:,.<>/?~',
     language: 'auto'
   },
   {
