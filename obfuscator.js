@@ -3483,7 +3483,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     ...layer2,
     'end)(...)',
     'end)(...)'
-  ].join('\n');
+  ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
