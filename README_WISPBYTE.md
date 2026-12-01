@@ -1,4 +1,4 @@
-# Thodev Discord Bot — Node.js / Wispbyte
+# Thodev VM 2.0.1 — Discord Bot / Wispbyte
 
 Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn được giữ nguyên trong repo và không được dùng làm trang web hay entry point trên Wispbyte.
 
@@ -79,19 +79,19 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 - File output gồm một dòng comment tiêu đề và một dòng code runtime.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
-### /obfuscator input-code
-
-Mở modal **Input Code** để dán Lua/Luau source trực tiếp. Bộ nhận diện tự động phân tích cú pháp và chỉ định Luau khi tên file là `.luau` hoặc có cú pháp/dòng chỉ thị Luau. Giới hạn biểu mẫu là 4.000 ký tự, phù hợp để kiểm tra các đoạn ngắn như `print("hello")`. Sau khi gửi, bot trả lời và kết quả công khai trong cùng kênh.
-
 ### /help
 
-Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5 (Beta), Lua 5.4, Lua 5.3, Lua 5.2 và Lua 5.1.
+Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lua 5.4, Lua 5.3, Lua 5.2 và Lua 5.1.
 
 ## Giới hạn xử lý
 
 Bot nhận source tối đa **20 MiB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 20 MiB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot chỉ xử lý một yêu cầu tại một thời điểm và worker có giới hạn bộ nhớ để tránh ảnh hưởng tiến trình gateway. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
 
-Bootstrap literals dùng rolling stream cipher kết hợp mã hóa Base94 với bảng ký tự được xáo trộn cho từng payload. Runtime Lua được ghép thành một dòng bằng dấu cách giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
+Bootstrap literals dùng stream cipher theo block và Base94 với bảng 94 ký tự được xáo trộn riêng cho từng payload; key capsule được giữ ở dạng byte thô, không chuyển qua UTF-8. Runtime Lua được ghép thành một dòng bằng khoảng trắng giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
+
+CI chạy output thật trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
+
+Khi bot khởi động, Console in `Build: Tdev VM 2.0.1 | Base94 bootstrap` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
 
 Bot status: `/help | /obfuscator`.
 

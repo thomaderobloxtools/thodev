@@ -3520,7 +3520,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  return '-- Obfuscator by tdev v2.0.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  return '-- Obfuscator by tdev v2.0.1 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   } finally {
     activeBootstrapLiteralPool = previousBootstrapLiteralPool;
   }

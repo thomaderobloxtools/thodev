@@ -1,18 +1,14 @@
 import 'dotenv/config';
 import {
-  ActionRowBuilder,
   ActivityType,
   ApplicationIntegrationType,
   Client,
   Events,
   GatewayIntentBits,
   InteractionContextType,
-  ModalBuilder,
   REST,
   Routes,
-  SlashCommandBuilder,
-  TextInputBuilder,
-  TextInputStyle
+  SlashCommandBuilder
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
 import { extname } from 'node:path';
@@ -22,10 +18,9 @@ const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
 const GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
-const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 240000;
 const OUTPUT_FILE_NAME = 'tdev_obfuscator.txt';
-const MODAL_CUSTOM_ID = 'thodev_obfuscator_input_modal';
+const BOT_BUILD = '2.0.1';
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
 
 const HELP_TEXT = [
@@ -41,7 +36,6 @@ const HELP_TEXT = [
   '',
   '**Obfuscator Usage:**',
   '• `/obfuscator file`: Upload a `.lua`, `.luau` or `.txt` file (maximum 20 MiB).',
-  '• `/obfuscator input-code`: Open a form to enter Lua or Luau code (maximum 4,000 characters).',
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -68,11 +62,7 @@ const commands = [
               .setFileTypes('.lua', '.luau', '.txt')
           )
       )
-      .addSubcommand(subcommand =>
-        subcommand
-          .setName('input-code')
-          .setDescription('Open a form to enter Lua or Luau code.')
-      )
+
   ),
   guildCommandSettings(
     new SlashCommandBuilder()
@@ -109,24 +99,6 @@ async function registerCommands() {
   console.log(GUILD_ID
     ? 'Đã đồng bộ slash commands cho máy chủ thử nghiệm.'
     : 'Đã đồng bộ slash commands toàn ứng dụng, chỉ trong server.');
-}
-
-function createInputModal() {
-  const sourceInput = new TextInputBuilder()
-    .setCustomId('source')
-    .setLabel('Lua / Luau source code')
-    .setStyle(TextInputStyle.Paragraph)
-    .setPlaceholder('print("hello")')
-    .setMinLength(1)
-    .setMaxLength(INPUT_CODE_MAX_LENGTH)
-    .setRequired(true);
-
-  return new ModalBuilder()
-    .setCustomId(MODAL_CUSTOM_ID)
-    .setTitle('Input Code')
-    .addComponents(
-      new ActionRowBuilder().addComponents(sourceInput)
-    );
 }
 
 function formatBytes(bytes) {
@@ -336,6 +308,7 @@ client.once(Events.ClientReady, readyClient => {
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
+  console.log('Build: Tdev VM ' + BOT_BUILD + ' | Base94 bootstrap');
   console.log('Bot status: /help | /obfuscator');
 });
 
@@ -345,19 +318,6 @@ client.on(Events.Error, error => {
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
-    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
-      if (!interaction.inGuild()) return;
-
-      const source = interaction.fields.getTextInputValue('source');
-      if (!source.trim()) {
-        await interaction.reply({ content: 'Source code is empty.' });
-        return;
-      }
-
-      await processObfuscation(interaction, async () => source);
-      return;
-    }
-
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.inGuild()) return;
 
@@ -369,11 +329,6 @@ client.on(Events.InteractionCreate, async interaction => {
     if (interaction.commandName !== 'obfuscator') return;
 
     const subcommand = interaction.options.getSubcommand();
-
-    if (subcommand === 'input-code') {
-      await interaction.showModal(createInputModal());
-      return;
-    }
 
     if (subcommand === 'file') {
       const attachment = interaction.options.getAttachment('file', true);
