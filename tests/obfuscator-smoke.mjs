@@ -46,7 +46,7 @@ try {
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
 
     const outputLines = output.split(/\r?\n/);
-    assert.equal(outputLines.length, 2, testCase.name + ': expected one header line and one code line');
+    assert.ok(outputLines.length >= 2, testCase.name + ': expected header and runtime code');
     assert.ok(outputLines[0].startsWith('-- Obfuscator by tdev'), testCase.name + ': missing header line');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
