@@ -43,8 +43,9 @@ const HELP_TEXT = [
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• `/obfuscate upload-file`: Upload a `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
-  '• `/obfuscate input-code`: Open a separate form to paste Lua/Luau source (maximum 4,000 characters).'
+  '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
+  '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
+  '• `Input Code`: press Enter after selecting it to open the separate multiline form (maximum 4,000 characters).'
 ].join('\n');
 
 const guildCommandSettings = command => {
