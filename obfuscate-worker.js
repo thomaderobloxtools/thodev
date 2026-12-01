@@ -4,7 +4,7 @@ import { obfuscateLua } from './obfuscator.js';
 try {
   const output = await obfuscateLua(workerData.source, {
     runtimeProtection: true,
-    language: 'auto'
+    language: workerData.language || 'auto'
   });
 
   if (typeof output !== 'string' || !output.length) {
