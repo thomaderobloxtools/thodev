@@ -304,7 +304,6 @@ function formatError(error) {
 }
 
 async function processObfuscation(interaction, loadSource, language = 'auto') {
-  const startedAt = process.hrtime.bigint();
   let replied = false;
   let pendingProgress = 0;
   let lastProgressEdit = Date.now();
@@ -333,11 +332,15 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
     await interaction.reply({ content: makeProgressMessage(0) });
     replied = true;
 
-    const output = await enqueueJob(async () => {
+    const result = await enqueueJob(async () => {
       const sourceBytes = await loadSource();
       queueProgress(6);
-      return runObfuscator(sourceBytes, language, queueProgress);
+      const obfuscationStartedAt = process.hrtime.bigint();
+      const output = await runObfuscator(sourceBytes, language, queueProgress);
+      const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
+      return { output, elapsedMs };
     });
+    const { output, elapsedMs } = result;
 
     if (progressTimer) {
       clearTimeout(progressTimer);
@@ -352,7 +355,6 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
       throw new Error('Output exceeds the current Discord attachment limit.');
     }
 
-    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1000000;
     const durationText = elapsedMs >= 1000
       ? (elapsedMs / 1000).toFixed(2) + 's'
       : Math.max(1, Math.round(elapsedMs)) + 'ms';
