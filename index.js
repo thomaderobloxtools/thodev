@@ -59,22 +59,22 @@ const commands = [
     new SlashCommandBuilder()
       .setName('obfuscate')
       .setDescription('Obfuscate a Lua or Luau script.')
-      .addSubcommand(subcommand =>
-        subcommand
-          .setName('upload-file')
-          .setDescription('Upload a Lua or Luau file, maximum 10 MB.')
-          .addAttachmentOption(option =>
-            option
-              .setName('file')
-              .setDescription('Upload a .lua, .luau or .txt file.')
-              .setRequired(true)
-              .setFileTypes('.lua', '.luau', '.txt')
+      .addStringOption(option =>
+        option
+          .setName('option')
+          .setDescription('Choose Upload File or Input Code.')
+          .setRequired(true)
+          .addChoices(
+            { name: 'Upload File', value: 'file' },
+            { name: 'Input Code', value: 'input' }
           )
       )
-      .addSubcommand(subcommand =>
-        subcommand
-          .setName('input-code')
-          .setDescription('Open a form to enter Lua or Luau code.')
+      .addAttachmentOption(option =>
+        option
+          .setName('file')
+          .setDescription('Attach a .lua, .luau or .txt file when Upload File is selected.')
+          .setRequired(false)
+          .setFileTypes('.lua', '.luau', '.txt')
       )
   ),
   guildCommandSettings(
@@ -459,15 +459,25 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.commandName !== 'obfuscate') return;
 
-    const subcommand = interaction.options.getSubcommand();
+    const choice = interaction.options.getString('option', true);
+    const attachment = interaction.options.getAttachment('file');
 
-    if (subcommand === 'input-code') {
+    if (choice === 'input') {
+      if (attachment) {
+        await interaction.reply({ content: 'Choose Input Code without attaching a file, or select Upload File.' });
+        return;
+      }
+
       await interaction.showModal(createInputModal());
       return;
     }
 
-    if (subcommand === 'upload-file') {
-      const attachment = interaction.options.getAttachment('file', true);
+    if (choice === 'file') {
+      if (!attachment) {
+        await interaction.reply({ content: 'Please attach a .lua, .luau or .txt file using the file field.' });
+        return;
+      }
+
       const extension = extname(attachment.name || '').toLowerCase();
 
       if (!['.lua', '.luau', '.txt'].includes(extension)) {
