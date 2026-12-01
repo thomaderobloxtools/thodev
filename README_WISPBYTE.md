@@ -72,14 +72,16 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 - Chỉ khả dụng trong server Discord, không sử dụng được trong DM.
 - Bắt buộc đính kèm một tệp.
-- Chỉ nhận `.lua` hoặc `.txt`.
+- Nhận `.lua`, `.luau` hoặc `.txt`.
 - Giới hạn bot: **20 MiB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
 - Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
 - Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
+- File output gồm một dòng comment tiêu đề và một dòng code đã minify.
+- Sau file, bot gửi thời gian xử lý ở dạng chữ nghiêng: `Complete in ...`.
 
 ### /obfuscator input-code
 
-Mở modal **Input Code** để dán Lua/Luau source trực tiếp. Giới hạn biểu mẫu là 4.000 ký tự, phù hợp để kiểm tra các đoạn ngắn như `print("hello")`. Sau khi gửi, bot trả lời và kết quả công khai trong cùng kênh.
+Mở modal **Input Code** để dán Lua/Luau source trực tiếp. Bộ nhận diện tự động phân tích cú pháp và chỉ định Luau khi tên file là `.luau` hoặc có cú pháp/dòng chỉ thị Luau. Giới hạn biểu mẫu là 4.000 ký tự, phù hợp để kiểm tra các đoạn ngắn như `print("hello")`. Sau khi gửi, bot trả lời và kết quả công khai trong cùng kênh.
 
 ### /help
 
