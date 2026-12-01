@@ -2313,39 +2313,66 @@ function encodeRuntimeByteStream(bytes) {
 let activeBootstrapLiteralPool = null;
 function encodeBootstrapLiteral(value) {
   if (activeBootstrapLiteralPool) {
-    const text = typeof value === 'string' ? value : new TextDecoder('utf-8').decode(Uint8Array.from(value || []));
-    let id = activeBootstrapLiteralPool.ids.get(text);
+    const isText = typeof value === 'string';
+    const bytes = isText
+      ? Array.from(new TextEncoder().encode(value))
+      : Array.from(value || [], byte => Number(byte) & 255);
+    const key = isText ? 's:' + value : 'b:' + bytes.join(',');
+    let id = activeBootstrapLiteralPool.ids.get(key);
     if (!id) {
       id = activeBootstrapLiteralPool.values.length + 1;
-      activeBootstrapLiteralPool.ids.set(text, id);
-      activeBootstrapLiteralPool.values.push(text);
+      activeBootstrapLiteralPool.ids.set(key, id);
+      activeBootstrapLiteralPool.values.push({ bytes });
     }
     return `__SREF(${id})`;
   }
-  const bytes = typeof value === 'string' ? Array.from(new TextEncoder().encode(value)) : Array.from(value || []);
+
+  const bytes = typeof value === 'string'
+    ? Array.from(new TextEncoder().encode(value))
+    : Array.from(value || [], byte => Number(byte) & 255);
   const encoded = encodeRuntimeByteStream(bytes), fragments = [];
+
   for (let offset = 0; offset < encoded.hex.length;) {
-    const remaining = encoded.hex.length - offset, size = remaining <= 80 ? remaining : randomInteger(24, 40) * 2;
+    const remaining = encoded.hex.length - offset;
+    const size = remaining <= 80 ? remaining : randomInteger(24, 40) * 2;
     fragments.push(luaQuotedStringLiteral(encoded.hex.slice(offset, offset + size)));
     offset += size;
   }
-  const hexExpression = fragments.length > 1 ? `(${fragments.join('..')})` : (fragments[0] || "''");
+
+  const hexExpression = fragments.length > 1
+    ? `(${fragments.join('..')})`
+    : (fragments[0] || "''");
+
   return `__BDEC(${hexExpression},${encoded.seeds.join(',')})`;
 }
+
 function encodeBootstrapLiteralPool(pool) {
   const bytes = [];
-  for (const value of pool.values) {
-    const entry = new TextEncoder().encode(value), length = entry.length;
-    bytes.push(length % 256, Math.floor(length / 256) % 256, Math.floor(length / 65536) % 256, Math.floor(length / 16777216) % 256);
-    for (const byte of entry) bytes.push(byte);
+
+  for (const entry of pool.values) {
+    const data = entry.bytes;
+    const length = data.length;
+    bytes.push(
+      length % 256,
+      Math.floor(length / 256) % 256,
+      Math.floor(length / 65536) % 256,
+      Math.floor(length / 16777216) % 256
+    );
+    for (const byte of data) bytes.push(byte);
   }
+
   const encoded = encodeRuntimeByteStream(bytes), fragments = [];
   for (let offset = 0; offset < encoded.hex.length;) {
-    const remaining = encoded.hex.length - offset, size = remaining <= 96 ? remaining : randomInteger(32, 48) * 2;
+    const remaining = encoded.hex.length - offset;
+    const size = remaining <= 96 ? remaining : randomInteger(32, 48) * 2;
     fragments.push(luaQuotedStringLiteral(encoded.hex.slice(offset, offset + size)));
     offset += size;
   }
-  const hexExpression = fragments.length > 1 ? `(${fragments.join('..')})` : (fragments[0] || "''");
+
+  const hexExpression = fragments.length > 1
+    ? `(${fragments.join('..')})`
+    : (fragments[0] || "''");
+
   return `local __PL=__BDEC(${hexExpression},${encoded.seeds.join(',')});local __SL={};local __PP=1;for __PI=1,${pool.values.length} do local __PN=__byte(__PL,__PP)+__byte(__PL,__PP+1)*256+__byte(__PL,__PP+2)*65536+__byte(__PL,__PP+3)*16777216;__PP=__PP+4;__SL[__PI]=__sub(__PL,__PP,__PP+__PN-1);__PP=__PP+__PN end;local __SREF=function(i)return __SL[i] end;__PL=nil;__PP=nil`;
 }
 
