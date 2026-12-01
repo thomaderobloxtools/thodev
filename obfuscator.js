@@ -3328,6 +3328,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__dec[__pi]=__char(__plain)',
     'end',
     'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
+    `local __prePh1=${seedExpr};local __prePh2=${ph2Expr};for __preI=1,#__raw do local __preV=__byte(__raw,__preI);__prePh1=(__prePh1*65599.0+__preV+__K1+((__preI%251)*__K2))%2147483647.0;__prePh2=(__prePh2*131071.0+(__preV+1.0)*((__preI%65521)+1.0)+__K9+((__preI%251)*__K6))%2147483629.0 end;if __prePh1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __prePh2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then __fail('Raw payload checksum failed: '..__to(__prePh1)..'/'..__to(__prePh2),0) end`,
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
     'local function __rp()',
