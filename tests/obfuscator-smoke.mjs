@@ -179,6 +179,38 @@ await assert.doesNotReject(
   'roblox-script-opening-context: cleanup and GUI helper block must parse'
 );
 
+
+const exactGuiHelperRegression = [
+  'local WHITE = {}',
+  'local BLUE_1 = {}',
+  'local TweenService = {}',
+  'local TweenInfo = {}',
+  'local Enum = { EasingStyle = { Quart = {} }, EasingDirection = { Out = {} }, Font = { Gotham = {}, GothamBold = {}, GothamMedium = {}, GothamSemibold = {} }, TextXAlignment = { Left = {} } }',
+  'local Instance = {}',
+  'local UDim = {}',
+  'local function tween(object, time, properties)',
+  '  local t = TweenService:Create(object, TweenInfo.new(time or 0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), properties)',
+  '  t:Play(); return t',
+  'end',
+  'local function addCorner(parent, radius)',
+  '  local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, radius); c.Parent = parent; return c',
+  'end',
+  'local function addStroke(parent, color, transparency, thickness)',
+  '  local stroke = Instance.new("UIStroke"); stroke.Color = color; stroke.Transparency = transparency or 0',
+  '  stroke.Thickness = thickness or 1; stroke.Parent = parent; return stroke',
+  'end',
+  'local function addText(parent, text, size, font, color)',
+  '  local label = Instance.new("TextLabel"); label.BackgroundTransparency = 1; label.Text = text',
+  '  label.TextSize = size; label.Font = font or Enum.Font.Gotham; label.TextColor3 = color or WHITE',
+  '  label.TextXAlignment = Enum.TextXAlignment.Left; label.Active = false; label.Parent = parent; return label',
+  'end'
+].join('\\n');
+
+await assert.doesNotReject(
+  () => obfuscateLua(exactGuiHelperRegression, { language: 'luau' }),
+  'roblox-exact-gui-helper: exact addText helper statements must parse'
+);
+
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
