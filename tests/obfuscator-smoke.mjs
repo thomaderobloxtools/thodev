@@ -20,7 +20,7 @@ const parserRegressionCases = [
       '  label.TextXAlignment = Enum.TextXAlignment.Left; label.Active = false; label.Parent = parent; return label',
       'end',
       'return addText({}, "title", 12)'
-    ].join('\\n')
+    ].join('\n')
   }
 ];
 
