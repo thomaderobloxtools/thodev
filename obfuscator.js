@@ -2290,7 +2290,7 @@ function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
-const BOOTSTRAP_BASE94_SOURCE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{}\\\\|;:'\\\",.<>/?~`";
+const BOOTSTRAP_BASE94_SOURCE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{}\\|;:'\",.<>/?~\`";
 
 function createBootstrapBase94Alphabet() {
   const chars = Array.from(BOOTSTRAP_BASE94_SOURCE);
