@@ -3260,10 +3260,13 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
 // ---------- sinh runtime hoàn chỉnh ----------
 async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   const runtimeProtection = runtimeOptions.runtimeProtection !== false;
+  const reportProgress = typeof runtimeOptions.onProgress === 'function' ? runtimeOptions.onProgress : () => {};
   const packed = serializePrototype(prototype, opcodeMaps, keys);
+  reportProgress(70);
   const inverseSBox = new Array(256);
   for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
   const encodedPayload = await encodePayloadAlphabet(packed, keys);
+  reportProgress(80);
   const previousBootstrapLiteralPool = activeBootstrapLiteralPool;
   const bootstrapLiteralPool = { values: [], ids: new Map() };
   activeBootstrapLiteralPool = bootstrapLiteralPool;
@@ -3510,6 +3513,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   }
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
+  reportProgress(94);
   const runtimeSrc = [
     ...layer0,
     ...layer1,
@@ -3520,7 +3524,9 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  return '-- Obfuscator by tdev v2.0.1 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '-- Obfuscator by tdev v2.1.0 [thodev.site]\\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  reportProgress(100);
+  return finalOutput;
   } finally {
     activeBootstrapLiteralPool = previousBootstrapLiteralPool;
   }
@@ -3701,18 +3707,23 @@ function computeStreamKeys(keys) {
 }
 
 export async function obfuscateLua(source, options = {}) {
+  const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const tokens = tokenizeLua(source, { language: options && options.language });
+  reportProgress(10);
   const parser = new LuaParser(tokens);
   const ast = parser.parse();
+  reportProgress(20);
   const compiler = new LuaBytecodeCompiler(null, null, tokens.dialect || 'lua51');
   for (const stmt of ast.body) compiler.compileStmt(stmt);
   const prototype = compiler.compileFunction();
+  reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
   flattenControlFlow(prototype, 2);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
+  reportProgress(58);
   const opcodeMaps = createDualOpcodeMaps();
   const buckets = {
     OPAL: assignOpcodeBuckets(opcodeMaps.OPAL),
@@ -3738,5 +3749,9 @@ export async function obfuscateLua(source, options = {}) {
   };
   keys.capsule = createKeyCapsule(keys, seeds);
   keys.stream = computeStreamKeys(keys);
-  return await generateLuaRuntime(prototype, opcodeMaps, keys, { runtimeProtection: !(options && options.runtimeProtection === false) });
+  reportProgress(66);
+  return await generateLuaRuntime(prototype, opcodeMaps, keys, {
+    runtimeProtection: !(options && options.runtimeProtection === false),
+    onProgress: reportProgress
+  });
 }

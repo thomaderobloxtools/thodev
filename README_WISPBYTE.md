@@ -1,4 +1,4 @@
-# Thodev VM 2.0.1 — Discord Bot / Wispbyte
+# Thodev VM 2.1.0 — Discord Bot / Wispbyte
 
 Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn được giữ nguyên trong repo và không được dùng làm trang web hay entry point trên Wispbyte.
 
@@ -68,11 +68,11 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 ## Slash commands
 
-### /obfuscator file
+### /obfuscate file
 
 - Chỉ khả dụng trong server Discord, không sử dụng được trong DM.
 - Bắt buộc đính kèm một tệp.
-- Nhận `.lua`, `.luau` hoặc `.txt`.
+- Nhận `.lua`, `.luau` hoặc `.txt`, tối đa **10 MB**.
 - Giới hạn bot: **20 MiB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
 - Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
 - Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
@@ -85,7 +85,7 @@ Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lu
 
 ## Giới hạn xử lý
 
-Bot nhận source tối đa **20 MiB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 20 MiB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot chỉ xử lý một yêu cầu tại một thời điểm và worker có giới hạn bộ nhớ để tránh ảnh hưởng tiến trình gateway. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
+Bot nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 20 MiB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot xử lý theo hàng đợi có giới hạn. Mặc định chỉ chạy **1 worker obfuscator tại một thời điểm** để phù hợp Wispbyte Free 512 MB RAM; các yêu cầu kế tiếp được xếp hàng, tối đa 3 yêu cầu chờ. Có thể đặt `TDEV_MAX_CONCURRENT_JOBS=2` trên máy chủ có RAM lớn hơn, nhưng không nên bật 2 worker đồng thời trên gói 512 MB. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
 
 Bootstrap literals dùng stream cipher theo block và Base94 với bảng 94 ký tự được xáo trộn riêng cho từng payload; key capsule được giữ ở dạng byte thô, không chuyển qua UTF-8. Runtime Lua được ghép thành một dòng bằng khoảng trắng giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
 
@@ -93,7 +93,7 @@ CI chạy output thật trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau
 
 Khi bot khởi động, Console in `Build: Tdev VM 2.0.1 | Base94 bootstrap` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
 
-Bot status: `/help | /obfuscator`.
+Bot status: `/help | /obfuscate`.
 
 ## Cập nhật code
 

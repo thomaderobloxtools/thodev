@@ -68,10 +68,18 @@ const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
   for (const testCase of cases) {
+    const progressValues = [];
     const output = await obfuscateLua(testCase.source, {
       runtimeProtection: true,
-      language: testCase.language
+      language: testCase.language,
+      onProgress(value) {
+        progressValues.push(value);
+      }
     });
+
+    assert.ok(progressValues.length >= 5, testCase.name + ': progress stages were not reported');
+    assert.equal(progressValues.at(-1), 100, testCase.name + ': progress did not complete');
+    assert.ok(progressValues.every((value, index) => index === 0 || value >= progressValues[index - 1]), testCase.name + ': progress must be monotonic');
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');

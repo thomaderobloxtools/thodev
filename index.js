@@ -1,41 +1,50 @@
 import 'dotenv/config';
 import {
+  ActionRowBuilder,
   ActivityType,
   ApplicationIntegrationType,
   Client,
   Events,
   GatewayIntentBits,
   InteractionContextType,
+  ModalBuilder,
   REST,
   Routes,
-  SlashCommandBuilder
+  SlashCommandBuilder,
+  TextInputBuilder,
+  TextInputStyle
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
 import { extname } from 'node:path';
-import { TextDecoder } from 'node:util';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
 const GUILD_ID = process.env.GUILD_ID?.trim() || '';
-const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
-const MAX_PROCESSING_MS = 240000;
+const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const INPUT_CODE_MAX_LENGTH = 4000;
+const MAX_PROCESSING_MS = 180000;
 const OUTPUT_FILE_NAME = 'tdev_obfuscator.txt';
-const BOT_BUILD = '2.0.1';
+const BOT_BUILD = '2.1.0';
+const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
+const MAX_CONCURRENT_JOBS = Math.max(1, Math.min(2, Number.parseInt(process.env.TDEV_MAX_CONCURRENT_JOBS || '1', 10) || 1));
+const MAX_QUEUED_JOBS = 3;
+const PROGRESS_EDIT_INTERVAL_MS = 1200;
 
 const HELP_TEXT = [
   '**Scripting Language Support:**',
-  '• Roblox',
+  '• Roblox (Luau syntax)',
   '• Luau',
   '• LuaJIT',
-  '• Lua 5.5 (Beta)',
+  '• Lua 5.5',
   '• Lua 5.4',
   '• Lua 5.3',
   '• Lua 5.2',
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• `/obfuscator file`: Upload a `.lua`, `.luau` or `.txt` file (maximum 20 MiB).',
+  '• `/obfuscate file`: Upload one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
+  '• `/obfuscate input-code`: Open the Input Code form (maximum 4,000 characters).'
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -48,26 +57,30 @@ const guildCommandSettings = command => {
 const commands = [
   guildCommandSettings(
     new SlashCommandBuilder()
-      .setName('obfuscator')
-      .setDescription('Obfuscate Lua or Luau source code.')
+      .setName('obfuscate')
+      .setDescription('Obfuscate a Lua or Luau script.')
       .addSubcommand(subcommand =>
         subcommand
           .setName('file')
-          .setDescription('Upload a Lua or Luau source file.')
+          .setDescription('Upload a Lua or Luau file, maximum 10 MB.')
           .addAttachmentOption(option =>
             option
               .setName('file')
-              .setDescription('Upload a .lua, .luau or .txt file, maximum 20 MiB.')
+              .setDescription('Upload a .lua, .luau or .txt file.')
               .setRequired(true)
               .setFileTypes('.lua', '.luau', '.txt')
           )
       )
-
+      .addSubcommand(subcommand =>
+        subcommand
+          .setName('input-code')
+          .setDescription('Open a form to enter Lua or Luau code.')
+      )
   ),
   guildCommandSettings(
     new SlashCommandBuilder()
       .setName('help')
-      .setDescription('View supported scripting languages and bot commands.')
+      .setDescription('View supported scripting languages and commands.')
   )
 ];
 
@@ -80,7 +93,8 @@ const client = new Client({
   intents: [GatewayIntentBits.Guilds]
 });
 
-let isProcessing = false;
+const jobQueue = [];
+let activeJobs = 0;
 
 async function registerCommands() {
   const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
@@ -101,8 +115,53 @@ async function registerCommands() {
     : 'Đã đồng bộ slash commands toàn ứng dụng, chỉ trong server.');
 }
 
+function enqueueJob(task) {
+  return new Promise((resolve, reject) => {
+    if (jobQueue.length >= MAX_QUEUED_JOBS) {
+      reject(new Error('The processing queue is full. Please try again shortly.'));
+      return;
+    }
+
+    jobQueue.push({ task, resolve, reject });
+    pumpQueue();
+  });
+}
+
+function pumpQueue() {
+  while (activeJobs < MAX_CONCURRENT_JOBS && jobQueue.length > 0) {
+    const job = jobQueue.shift();
+    activeJobs++;
+
+    Promise.resolve()
+      .then(job.task)
+      .then(job.resolve, job.reject)
+      .finally(() => {
+        activeJobs--;
+        pumpQueue();
+      });
+  }
+}
+
+function makeProgressMessage(percent) {
+  const filled = Math.max(0, Math.min(10, Math.round(percent / 10)));
+  const bar = '▓'.repeat(filled) + '░'.repeat(10 - filled);
+  return 'Wait for obfuscator...\n[' + bar + ']';
+}
+
 function formatBytes(bytes) {
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function formatOutputSize(bytes) {
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  if (bytes >= 1024) return (bytes / 1024).toFixed(2) + ' KB';
+  return bytes + ' B';
+}
+
+function countCharacters(value) {
+  let count = 0;
+  for (const character of value) count++;
+  return count;
 }
 
 async function readResponseLimited(response, maxBytes) {
@@ -122,7 +181,7 @@ async function readResponseLimited(response, maxBytes) {
       total += result.value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw new Error('Tệp vượt quá giới hạn 20 MiB.');
+        throw new Error('Tệp vượt quá giới hạn 10 MB.');
       }
 
       chunks.push(Buffer.from(result.value));
@@ -162,28 +221,25 @@ async function downloadSource(attachment, allowedBytes) {
   }
 
   const buffer = await readResponseLimited(response, allowedBytes);
+  if (buffer.length === 0) throw new Error('Tệp đang trống.');
 
-  let source;
-  try {
-    source = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-  } catch {
-    throw new Error('Tệp phải là văn bản UTF-8 hợp lệ (.lua hoặc .txt).');
-  }
-
-  if (!source.trim()) {
-    throw new Error('Tệp đang trống.');
-  }
-
-  return source;
+  return Uint8Array.from(buffer);
 }
 
-function runObfuscator(source, language = 'auto') {
+function runObfuscator(sourceBytes, language, onProgress) {
   return new Promise((resolve, reject) => {
+    const transferableBytes = new Uint8Array(sourceBytes.byteLength);
+    transferableBytes.set(sourceBytes);
+
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
-      workerData: { source, language }, 
+      workerData: {
+        sourceBytes: transferableBytes,
+        language
+      },
+      transferList: [transferableBytes.buffer],
       resourceLimits: {
         maxOldGenerationSizeMb: 256,
-        maxYoungGenerationSizeMb: 48,
+        maxYoungGenerationSizeMb: 32,
         stackSizeMb: 8
       }
     });
@@ -204,17 +260,26 @@ function runObfuscator(source, language = 'auto') {
       else resolve(output);
     };
 
-    worker.once('message', result => {
-      if (result && result.ok && typeof result.output === 'string') {
+    worker.on('message', result => {
+      if (result && result.type === 'progress') {
+        if (typeof onProgress === 'function' && Number.isFinite(result.progress)) {
+          onProgress(result.progress);
+        }
+        return;
+      }
+
+      if (result && result.type === 'result' && result.ok && typeof result.output === 'string') {
         finish(null, result.output);
         return;
       }
 
-      const error = new Error(result && result.message ? result.message : 'Lỗi obfuscate.');
-      error.name = result && result.name ? result.name : 'Error';
-      if (result && Number.isInteger(result.line)) error.line = result.line;
-      if (result && Number.isInteger(result.column)) error.column = result.column;
-      finish(error);
+      if (result && result.type === 'result') {
+        const error = new Error(result.message || 'Lỗi obfuscate.');
+        error.name = result.name || 'Error';
+        if (Number.isInteger(result.line)) error.line = result.line;
+        if (Number.isInteger(result.column)) error.column = result.column;
+        finish(error);
+      }
     });
 
     worker.once('error', error => finish(error));
@@ -238,48 +303,79 @@ function formatError(error) {
 }
 
 async function processObfuscation(interaction, loadSource, language = 'auto') {
-  if (isProcessing) {
-    await interaction.reply({
-      content: 'The obfuscator is currently processing another request. Please try again shortly.'
-    });
-    return;
-  }
-
-  isProcessing = true;
+  const startedAt = process.hrtime.bigint();
   let replied = false;
+  let pendingProgress = 0;
+  let lastProgressEdit = Date.now();
+  let progressTimer = null;
+  let editChain = Promise.resolve();
+
+  const queueProgress = value => {
+    const progress = Math.max(0, Math.min(99, Math.round(value)));
+    if (progress <= pendingProgress) return;
+    pendingProgress = progress;
+
+    if (progressTimer) return;
+
+    const delay = Math.max(0, PROGRESS_EDIT_INTERVAL_MS - (Date.now() - lastProgressEdit));
+    progressTimer = setTimeout(() => {
+      progressTimer = null;
+      const latest = pendingProgress;
+      lastProgressEdit = Date.now();
+      editChain = editChain
+        .then(() => interaction.editReply({ content: makeProgressMessage(latest) }))
+        .catch(error => console.error('Progress message update failed:', error));
+    }, delay);
+  };
 
   try {
-    await interaction.reply({
-      content: 'Wait for obfuscator,...'
-    });
+    await interaction.reply({ content: makeProgressMessage(0) });
     replied = true;
 
-    const source = await loadSource();
-    const obfuscationStartedAt = process.hrtime.bigint();
-    const output = await runObfuscator(source, language);
-    const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
+    const output = await enqueueJob(async () => {
+      const sourceBytes = await loadSource();
+      queueProgress(6);
+      return runObfuscator(sourceBytes, language, queueProgress);
+    });
+
+    if (progressTimer) {
+      clearTimeout(progressTimer);
+      progressTimer = null;
+    }
+    await editChain;
+
     const outputBuffer = Buffer.from(output, 'utf8');
-    const responseLimit = Math.min(
-      MAX_SOURCE_BYTES,
-      Number(interaction.attachmentSizeLimit) || MAX_SOURCE_BYTES
-    );
+    const responseLimit = Number(interaction.attachmentSizeLimit) || (10 * 1024 * 1024);
 
     if (outputBuffer.byteLength > responseLimit) {
-      throw new Error('Output exceeds the current Discord attachment limit of ' + formatBytes(responseLimit) + '.');
+      throw new Error('Output exceeds the current Discord attachment limit.');
     }
 
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1000000;
     const durationText = elapsedMs >= 1000
       ? (elapsedMs / 1000).toFixed(2) + 's'
       : Math.max(1, Math.round(elapsedMs)) + 'ms';
 
+    const metadata = [
+      '> **Complete in: ' + durationText + '**',
+      '> **File size: ' + formatOutputSize(outputBuffer.byteLength) + '**',
+      '> **Character Bytes: ' + countCharacters(output).toLocaleString('en-US') + '**'
+    ].join('\n');
+
     await interaction.editReply({
-      content: '*Complete in ' + durationText + '*',
+      content: metadata,
       files: [{
         attachment: outputBuffer,
         name: OUTPUT_FILE_NAME
       }]
     });
   } catch (error) {
+    if (progressTimer) {
+      clearTimeout(progressTimer);
+      progressTimer = null;
+    }
+    await editChain;
+
     const message = formatError(error);
     console.error('Obfuscator error:', message);
 
@@ -293,23 +389,39 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
     } else {
       await interaction.reply(reply).catch(() => {});
     }
-  } finally {
-    isProcessing = false;
   }
+}
+
+function createInputModal() {
+  const sourceInput = new TextInputBuilder()
+    .setCustomId('source')
+    .setLabel('Lua / Luau source code')
+    .setStyle(TextInputStyle.Paragraph)
+    .setPlaceholder('print("hello")')
+    .setMinLength(1)
+    .setMaxLength(INPUT_CODE_MAX_LENGTH)
+    .setRequired(true);
+
+  return new ModalBuilder()
+    .setCustomId(MODAL_CUSTOM_ID)
+    .setTitle('Input Code')
+    .addComponents(
+      new ActionRowBuilder().addComponents(sourceInput)
+    );
 }
 
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
-      name: '/help | /obfuscator',
+      name: '/help | /obfuscate',
       type: ActivityType.Playing
     }],
     status: 'online'
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Tdev VM ' + BOT_BUILD + ' | Base94 bootstrap');
-  console.log('Bot status: /help | /obfuscator');
+  console.log('Build: Tdev VM ' + BOT_BUILD + ' | Base94 bootstrap | concurrency=' + MAX_CONCURRENT_JOBS);
+  console.log('Bot status: /help | /obfuscate');
 });
 
 client.on(Events.Error, error => {
@@ -318,6 +430,22 @@ client.on(Events.Error, error => {
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
+    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
+      if (!interaction.inGuild()) return;
+
+      const source = interaction.fields.getTextInputValue('source');
+      if (!source.trim()) {
+        await interaction.reply({ content: 'Source code is empty.' });
+        return;
+      }
+
+      await processObfuscation(
+        interaction,
+        async () => Uint8Array.from(Buffer.from(source, 'utf8'))
+      );
+      return;
+    }
+
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.inGuild()) return;
 
@@ -326,18 +454,21 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    if (interaction.commandName !== 'obfuscator') return;
+    if (interaction.commandName !== 'obfuscate') return;
 
     const subcommand = interaction.options.getSubcommand();
+
+    if (subcommand === 'input-code') {
+      await interaction.showModal(createInputModal());
+      return;
+    }
 
     if (subcommand === 'file') {
       const attachment = interaction.options.getAttachment('file', true);
       const extension = extname(attachment.name || '').toLowerCase();
 
       if (!['.lua', '.luau', '.txt'].includes(extension)) {
-        await interaction.reply({
-          content: 'Only .lua, .luau and .txt files are supported.'
-        });
+        await interaction.reply({ content: 'Only .lua, .luau and .txt files are supported.' });
         return;
       }
 
