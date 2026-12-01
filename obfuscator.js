@@ -2292,7 +2292,7 @@ function createPayloadAlphabet() {
   const chars = Array.from(src);
   if (chars.length !== 94 || new Set(chars).size !== 94) {
     throw new Error('Payload alphabet must contain 94 unique characters.');
-  
+  }
   for (let i = chars.length - 1; i > 0; i--) {
     const j = randomInteger(0, i);
     [chars[i], chars[j]] = [chars[j], chars[i]];
