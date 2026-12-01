@@ -2514,17 +2514,65 @@ async function encodePayloadAlphabetWasm(bytes, keys) {
     return null;
   }
 }
+function payloadAlphabetMatchesBytes(encoded, bytes, keys) {
+  if (typeof encoded !== 'string' || encoded.length !== bytes.length * 2) return false;
+
+  const alphabetIndex = Object.create(null);
+  for (let i = 0; i < keys.alphabet.length; i++) alphabetIndex[keys.alphabet[i]] = i;
+
+  const inverseSBox = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
+
+  const { W0, W1, W2, W3, dseed, keyA, keyB } = keys.stream;
+  let previous = dseed;
+  let cachedBlock = -1;
+  let streamBytes = null;
+
+  for (let i = 0; i < bytes.length; i++) {
+    const high = alphabetIndex[encoded[i * 2]];
+    const low = alphabetIndex[encoded[i * 2 + 1]];
+    if (high === undefined || low === undefined) return false;
+
+    const packed = high * 94 + low;
+    const encodedByte = packed % 256;
+    const shifted = inverseSBox[encodedByte];
+    const block = Math.floor(i / 16);
+
+    if (block !== cachedBlock) {
+      streamBytes = streamBlock(W0, W1, W2, W3, block);
+      cachedBlock = block;
+    }
+
+    const d = ((shifted - streamBytes[i % 16]) % 256 + 256) % 256;
+    const position = i + 1;
+    const mask = diffusionMask(keyA, keyB, position);
+    const plain = ((d - mask - previous) % 256 + 256) % 256;
+    if (plain !== bytes[i]) return false;
+
+    previous = (previous + d * 31 + (position % 251) * 17 + dseed * 7) % 65537;
+  }
+
+  return true;
+}
+
 async function encodePayloadAlphabet(bytes, keys) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+
   if (input.length >= 32768) {
     if (input.length >= 524288) {
       const nativeOutput = await encodePayloadAlphabetNative(input, keys);
-      if (nativeOutput !== null) return nativeOutput;
+      if (nativeOutput !== null && payloadAlphabetMatchesBytes(nativeOutput, input, keys)) return nativeOutput;
     }
+
     const wasmOutput = await encodePayloadAlphabetWasm(input, keys);
-    if (wasmOutput !== null) return wasmOutput;
+    if (wasmOutput !== null && payloadAlphabetMatchesBytes(wasmOutput, input, keys)) return wasmOutput;
   }
-  return encodePayloadAlphabetJs(input, keys);
+
+  const jsOutput = encodePayloadAlphabetJs(input, keys);
+  if (!payloadAlphabetMatchesBytes(jsOutput, input, keys)) {
+    throw new Error('Payload encoder self-check failed before runtime generation.');
+  }
+  return jsOutput;
 }
 function encodePayloadAlphabetJs(bytes, keys) {
   const a = keys.alphabet;
