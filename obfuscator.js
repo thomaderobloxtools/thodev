@@ -508,7 +508,7 @@ function tokenizeLua(source, options = {}) {
   }
   tokens.push({ type: 'EOF', value: '<eof>', raw: '', line, col: pos });
   const requestedLanguage = normalizeLuaLanguage(options && options.language);
-  const hasLuauDirective = /(?:^|\\r?\\n)\\s*--!\\s*(?:strict|nonstrict|nocheck|native|optimize)\\b/i.test(source);
+  const hasLuauDirective = /(?:^|\r?\n)\s*--!\s*(?:strict|nonstrict|nocheck|native|optimize)\b/i.test(source);
   const inferredDialect = hasLuauDirective ? 'luau' : detectLuaDialect(tokens);
   if (requestedLanguage === 'lua51' && inferredDialect !== 'lua51') {
     raiseTokenError(tokens.find(t => t.type !== 'WS' && t.type !== 'COMMENT' && t.type !== 'EOF') || tokens[0],
@@ -2290,6 +2290,9 @@ function diffusionMask(keyA, keyB, p1) {
 function createPayloadAlphabet() {
   const src = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{}\\|;:'\",.<>/?~`";
   const chars = Array.from(src);
+  if (chars.length !== 94 || new Set(chars).size !== 94) {
+    throw new Error('Payload alphabet must contain 94 unique characters.');
+  
   for (let i = chars.length - 1; i > 0; i--) {
     const j = randomInteger(0, i);
     [chars[i], chars[j]] = [chars[j], chars[i]];
