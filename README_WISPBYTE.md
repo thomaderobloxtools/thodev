@@ -24,6 +24,7 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 | `DISCORD_TOKEN` | Có | Token của Discord Bot |
 | `CLIENT_ID` | Có | Application ID của ứng dụng Discord |
 | `GUILD_ID` | Không | ID server thử nghiệm; điền để đăng ký lệnh riêng server đó |
+| `TDEV_MAX_CONCURRENT_JOBS` | Không | Mặc định `1`; chỉ đặt `2` nếu hosting có RAM đủ lớn |
 
 Không gửi token trong chat và không commit tệp `.env` lên GitHub.
 
@@ -79,13 +80,17 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 - File output gồm một dòng comment tiêu đề và một dòng code runtime.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
+### /obfuscate input-code
+
+Mở biểu mẫu **Input Code** để nhập trực tiếp Lua/Luau, giới hạn 4.000 ký tự. Lựa chọn này dùng để test nhanh các đoạn code ngắn; kết quả vẫn được trả công khai trong cùng kênh như lệnh tải file.
+
 ### /help
 
 Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lua 5.4, Lua 5.3, Lua 5.2 và Lua 5.1.
 
 ## Giới hạn xử lý
 
-Bot nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 10 MB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Bot xử lý theo hàng đợi có giới hạn. Mặc định chỉ chạy **1 worker obfuscator tại một thời điểm** để phù hợp Wispbyte Free 512 MB RAM; các yêu cầu kế tiếp được xếp hàng, tối đa 3 yêu cầu chờ. Có thể đặt `TDEV_MAX_CONCURRENT_JOBS=2` trên máy chủ có RAM lớn hơn, nhưng không nên bật 2 worker đồng thời trên gói 512 MB. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
+Bot nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 10 MB. Wispbyte Free mặc định 512 MB RAM, vì vậy source rất lớn vẫn có thể vượt bộ nhớ dành cho worker và bị từ chối khi xử lý. Thanh tiến độ chỉ tăng khi các giai đoạn xử lý thật hoàn tất: tokenize, parse, compile, VM transforms, serialize, payload encode và runtime generation; không dùng bộ đếm thời gian giả. Bot xử lý theo hàng đợi có giới hạn. Mặc định chỉ chạy **1 worker obfuscator tại một thời điểm** để phù hợp Wispbyte Free 512 MB RAM; các yêu cầu kế tiếp được xếp hàng, tối đa 3 yêu cầu chờ. Có thể đặt `TDEV_MAX_CONCURRENT_JOBS=2` trên máy chủ có RAM lớn hơn, nhưng không nên bật 2 worker đồng thời trên gói 512 MB. Nếu thường xuyên cần xử lý source lớn, hãy kiểm tra biểu đồ RAM và log sau mỗi lần test.
 
 Bootstrap literals dùng stream cipher theo block và Base94 với bảng 94 ký tự được xáo trộn riêng cho từng payload; key capsule được giữ ở dạng byte thô, không chuyển qua UTF-8. Runtime Lua được ghép thành một dòng bằng khoảng trắng giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
 
