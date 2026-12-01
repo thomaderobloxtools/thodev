@@ -1,18 +1,14 @@
 import 'dotenv/config';
 import {
-  ActionRowBuilder,
   ActivityType,
   ApplicationIntegrationType,
   Client,
   Events,
   GatewayIntentBits,
   InteractionContextType,
-  ModalBuilder,
   REST,
   Routes,
-  SlashCommandBuilder,
-  TextInputBuilder,
-  TextInputStyle
+  SlashCommandBuilder
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
 import { extname } from 'node:path';
@@ -24,8 +20,7 @@ const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const OUTPUT_FILE_NAME = 'tdev_obfuscator.txt';
-const BOT_BUILD = '2.1.0';
-const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
+const BOT_BUILD = '1.0';
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
 const MAX_CONCURRENT_JOBS = Math.max(1, Math.min(2, Number.parseInt(process.env.TDEV_MAX_CONCURRENT_JOBS || '1', 10) || 1));
 const MAX_QUEUED_JOBS = 3;
@@ -43,8 +38,10 @@ const HELP_TEXT = [
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• `/obfuscate file`: Upload one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
-  '• `/obfuscate input-code`: Open the Input Code form (maximum 4,000 characters).'
+  '• Use `/obfuscate` and choose `Upload File` or `Input Code` in the `mode` option.',
+  '• Upload supports `.lua`, `.luau` and `.txt` files up to 10 MB.',
+  '• Input Code accepts up to 4,000 characters.',
+  '• Running `/obfuscate` without choosing a mode will show the option prompt.'
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -59,22 +56,29 @@ const commands = [
     new SlashCommandBuilder()
       .setName('obfuscate')
       .setDescription('Obfuscate a Lua or Luau script.')
-      .addSubcommand(subcommand =>
-        subcommand
-          .setName('file')
-          .setDescription('Upload a Lua or Luau file, maximum 10 MB.')
-          .addAttachmentOption(option =>
-            option
-              .setName('file')
-              .setDescription('Upload a .lua, .luau or .txt file.')
-              .setRequired(true)
-              .setFileTypes('.lua', '.luau', '.txt')
+      .addStringOption(option =>
+        option
+          .setName('mode')
+          .setDescription('Choose Upload File or Input Code.')
+          .setRequired(false)
+          .addChoices(
+            { name: 'Upload File', value: 'file' },
+            { name: 'Input Code', value: 'input' }
           )
       )
-      .addSubcommand(subcommand =>
-        subcommand
-          .setName('input-code')
-          .setDescription('Open a form to enter Lua or Luau code.')
+      .addAttachmentOption(option =>
+        option
+          .setName('file')
+          .setDescription('Upload a .lua, .luau or .txt file (maximum 10 MB).')
+          .setRequired(false)
+          .setFileTypes('.lua', '.luau', '.txt')
+      )
+      .addStringOption(option =>
+        option
+          .setName('code')
+          .setDescription('Paste Lua or Luau source code (maximum 4,000 characters).')
+          .setRequired(false)
+          .setMaxLength(INPUT_CODE_MAX_LENGTH)
       )
   ),
   guildCommandSettings(
@@ -395,24 +399,6 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
   }
 }
 
-function createInputModal() {
-  const sourceInput = new TextInputBuilder()
-    .setCustomId('source')
-    .setLabel('Lua / Luau source code')
-    .setStyle(TextInputStyle.Paragraph)
-    .setPlaceholder('print("hello")')
-    .setMinLength(1)
-    .setMaxLength(INPUT_CODE_MAX_LENGTH)
-    .setRequired(true);
-
-  return new ModalBuilder()
-    .setCustomId(MODAL_CUSTOM_ID)
-    .setTitle('Input Code')
-    .addComponents(
-      new ActionRowBuilder().addComponents(sourceInput)
-    );
-}
-
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
@@ -423,7 +409,7 @@ client.once(Events.ClientReady, readyClient => {
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Tdev VM ' + BOT_BUILD + ' | Base94 bootstrap | concurrency=' + MAX_CONCURRENT_JOBS);
+  console.log('Build: Thodev ' + BOT_BUILD + ' | Nested-closure bootstrap | concurrency=' + MAX_CONCURRENT_JOBS);
   console.log('Bot status: /help | /obfuscate');
 });
 
@@ -433,22 +419,6 @@ client.on(Events.Error, error => {
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
-    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
-      if (!interaction.inGuild()) return;
-
-      const source = interaction.fields.getTextInputValue('source');
-      if (!source.trim()) {
-        await interaction.reply({ content: 'Source code is empty.' });
-        return;
-      }
-
-      await processObfuscation(
-        interaction,
-        async () => Uint8Array.from(Buffer.from(source, 'utf8'))
-      );
-      return;
-    }
-
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.inGuild()) return;
 
@@ -459,42 +429,65 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.commandName !== 'obfuscate') return;
 
-    const subcommand = interaction.options.getSubcommand();
-
-    if (subcommand === 'input-code') {
-      await interaction.showModal(createInputModal());
+    const mode = interaction.options.getString('mode');
+    if (!mode) {
+      await interaction.reply({ content: 'Choose option to proceed with obfuscate.' });
       return;
     }
 
-    if (subcommand === 'file') {
-      const attachment = interaction.options.getAttachment('file', true);
+    if (mode === 'file') {
+      if (interaction.options.getString('code')) {
+        await interaction.reply({ content: 'Remove the code option and use Upload File only.' });
+        return;
+      }
+      const attachment = interaction.options.getAttachment('file');
+      if (!attachment) {
+        await interaction.reply({ content: 'Please attach a .lua, .luau or .txt file in the file option.' });
+        return;
+      }
       const extension = extname(attachment.name || '').toLowerCase();
-
       if (!['.lua', '.luau', '.txt'].includes(extension)) {
         await interaction.reply({ content: 'Only .lua, .luau and .txt files are supported.' });
         return;
       }
-
       const discordLimit = Number(interaction.attachmentSizeLimit) || MAX_SOURCE_BYTES;
       const allowedBytes = Math.min(MAX_SOURCE_BYTES, discordLimit);
-
       if (attachment.size > allowedBytes) {
         await interaction.reply({
           content: 'File exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.'
         });
         return;
       }
-
       await processObfuscation(
         interaction,
         () => downloadSource(attachment, allowedBytes),
         extension === '.luau' ? 'luau' : 'auto'
       );
+      return;
+    }
+
+    if (mode === 'input') {
+      if (interaction.options.getAttachment('file')) {
+        await interaction.reply({ content: 'Remove the file option and use Input Code only.' });
+        return;
+      }
+      const source = interaction.options.getString('code');
+      if (!source || !source.trim()) {
+        await interaction.reply({ content: 'Please enter Lua or Luau source code in the code option.' });
+        return;
+      }
+      if (source.length > INPUT_CODE_MAX_LENGTH) {
+        await interaction.reply({ content: 'Input Code is limited to 4,000 characters.' });
+        return;
+      }
+      await processObfuscation(
+        interaction,
+        async () => Uint8Array.from(Buffer.from(source, 'utf8'))
+      );
     }
   } catch (error) {
     console.error('Interaction error:', error);
     const message = 'Request failed: ' + formatError(error);
-
     if (interaction.isRepliable()) {
       if (interaction.replied || interaction.deferred) {
         await interaction.editReply({ content: message, files: [] }).catch(() => {});
