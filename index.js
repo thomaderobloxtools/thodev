@@ -36,7 +36,7 @@ const HELP_TEXT = [
   '• Roblox (Luau syntax)',
   '• Luau',
   '• LuaJIT',
-  '• Lua 5.5',
+  '• Lua 5.5 (Not yet stable)',
   '• Lua 5.4',
   '• Lua 5.3',
   '• Lua 5.2',
