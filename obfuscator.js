@@ -1,5 +1,5 @@
 // obfuscator.js
-// Tdev VM 2.0.0 - Node.js runtime adapted from the stable web core
+// Thodev 1.0 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
 
@@ -3344,9 +3344,9 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     // ("").byte/char/sub lấy thư viện chuỗi qua metatable của string literal;
     // bảng môi trường toàn cục được lấy qua 1 chunk nhỏ nạp bằng loadstring/load
     // (nguồn chunk build từ char-code nên _ENV/_G không bao giờ xuất hiện trong file).
-    'local __byte=("").byte;local __char=("").char;local __sub=("").sub',
+    'return (function(__byte,__char,__sub,__getfenv,__loadstring,__load,...)',
     `local __BDEC=function(s,a,b,c,d,n,f)local __floor=function(v)return v-(v%1) end;local __BITS=#"0123456789abcdefghijklmnopqrstuv";local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__byte(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then error("E41",0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__byte(s,g*5+z)];if digit==nil then error("E42",0) end;v=v*94+digit end;if v>4294967295 then error("E43",0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__char(value)end;return __acc end`,
-    `local __GETFENV=getfenv;local __G=nil;if __GETFENV then __G=__GETFENV(1) end;if not __G then __G=_ENV or _G end;if not __G then local __EVAL=loadstring or load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then return end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
+    `local __GETFENV=__getfenv;local __G=nil;if __GETFENV then __G=__GETFENV(1) end;if not __G then __G=_ENV or _G end;if not __G then local __EVAL=__loadstring or __load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then return end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
     `local __cA=${luaByteStringLiteral(canaries[0])}`,
     `local __cB=${luaByteStringLiteral(canaries[1])}`,
@@ -3519,12 +3519,13 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     ...layer1,
     ...layer2,
     'end)(...)',
-    'end)(...)'
+    'end)(...)',
+    'end)(("").byte,("").char,("").sub,getfenv,loadstring,load,...)'
   ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '-- Obfuscator by tdev v2.1.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '-- Obfuscator by thodev 1.0 [[https://discord.gg/66wjMuwqYq](https://discord.gg/66wjMuwqYq)]\n' + renamedRuntime;
   reportProgress(100);
   return finalOutput;
   } finally {

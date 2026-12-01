@@ -1,4 +1,4 @@
-# Thodev VM 2.1.0 — Discord Bot / Wispbyte
+# Thodev 1.0 — Discord Bot / Wispbyte
 
 Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn được giữ nguyên trong repo và không được dùng làm trang web hay entry point trên Wispbyte.
 
@@ -69,20 +69,18 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 ## Slash commands
 
-### /obfuscate file
+### /obfuscate
 
-- Chỉ khả dụng trong server Discord, không sử dụng được trong DM.
-- Bắt buộc đính kèm một tệp.
-- Nhận `.lua`, `.luau` hoặc `.txt`, tối đa **10 MB**.
-- Giới hạn bot: **10 MB** cho source (giới hạn thực tế còn phụ thuộc Discord upload limit của người dùng).
+Lệnh duy nhất có hai lựa chọn trong thanh lệnh:
+
+- **Upload File**: chọn `mode: Upload File`, sau đó đính kèm một tệp `.lua`, `.luau` hoặc `.txt`, tối đa **10 MB**.
+- **Input Code**: chọn `mode: Input Code`, sau đó dán source vào trường `code`, tối đa **4.000 ký tự**.
+- Nếu chạy `/obfuscate` mà chưa chọn `mode`, bot trả lời chính xác: `Choose option to proceed with obfuscate.`
+- Không nhập đồng thời cả file và code; hãy dùng đúng trường tương ứng với lựa chọn.
 - Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
 - Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
 - File output gồm một dòng comment tiêu đề và một dòng code runtime.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
-
-### /obfuscate input-code
-
-Mở biểu mẫu **Input Code** để nhập trực tiếp Lua/Luau, giới hạn 4.000 ký tự. Lựa chọn này dùng để test nhanh các đoạn code ngắn; kết quả vẫn được trả công khai trong cùng kênh như lệnh tải file.
 
 ### /help
 
@@ -96,7 +94,9 @@ Bootstrap literals dùng stream cipher theo block và Base94 với bảng 94 ký
 
 CI chạy output thật trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
 
-Khi bot khởi động, Console in `Build: Tdev VM 2.1.0 | Base94 bootstrap` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
+Khi bot khởi động, Console in `Build: Thodev 1.0 | Nested-closure bootstrap` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
+
+Bootstrap bắt đầu bằng một closure ngoài cùng nhận các primitive `byte`, `char`, `sub`, `getfenv`, `loadstring` và `load` qua tham số; các lớp IIFE hiện hữu tiếp tục giữ nguyên. Thuật toán payload, checksum, VM dispatcher và runtime guards không bị thay đổi. Decoder payload vẫn đọc/kiểm tra buffer trước khi parse; chưa chuyển sang tail-call streaming theo từng byte vì cần một thiết kế riêng và bộ test tương thích đầy đủ cho mọi runtime.
 
 Bot status: `/help | /obfuscate`.
 
