@@ -3396,7 +3396,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __W2=${encodeNumberExpression(W2, runtimeProtection)}`,
     `local __W3=${encodeNumberExpression(W3, runtimeProtection)}`,
     `local __DSEED=${encodeNumberExpression(dseed, runtimeProtection)}`,
-    `local __keyD=(__K1*131+__K2*61+__K3*29+__K4*17+7)%65537;local __keyW0=(__K5+__K6*7919+13)%4294967296;local __keyW1=(__K4*104729+__K5*227+5)%4294967296;local __keyW2=(__K6*3571+__K7*101+3)%4294967296;local __keyW3=(__K5*__K6+__K7*__K7+9973)%4294967296;if __DSEED~=__keyD then __fail('Payload key D mismatch: '..__to(__DSEED)..'/'..__to(__keyD),0) elseif __W0~=__keyW0 then __fail('Payload key W0 mismatch: '..__to(__W0)..'/'..__to(__keyW0),0) elseif __W1~=__keyW1 then __fail('Payload key W1 mismatch',0) elseif __W2~=__keyW2 then __fail('Payload key W2 mismatch',0) elseif __W3~=__keyW3 then __fail('Payload key W3 mismatch',0) end`,
+    `local __keyD=(__K1*131+__K2*61+__K3*29+__K4*17+7)%65537;local __keyW0=(__K5+__K6*7919+13)%4294967296;local __keyW1=(__K4*104729+__K5*227+5)%4294967296;local __keyW2=(__K6*3571+__K7*101+3)%4294967296;local __keyW3=(__K5*__K6+__K7*__K7+9973)%4294967296;if __DSEED~=__keyD or __W0~=__keyW0 or __W1~=__keyW1 or __W2~=__keyW2 or __W3~=__keyW3 then ${luaErrBytes('Payload key integrity failed')} end`,
     `local __ksb=function(b)local w0,w1,w2,w3=__half(__W0,__W1,(__W2+__floor(b)*65579.0)%4294967296.0,__W3,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,w2,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);local ks={};local tt={w0,w1,w2,w3};for i=1,4 do local w=tt[i];ks[(i-1)*4+1]=__floor(w)%256;ks[(i-1)*4+2]=__floor(w/256)%256;ks[(i-1)*4+3]=__floor(w/65536)%256;ks[(i-1)*4+4]=__floor(w/16777216)%256 end;return ks end`,
     'return (function(...)'
   ];
@@ -3438,7 +3438,6 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__dec[__pi]=__char(__plain)',
     'end',
     'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
-    `local __prePh1=${seedExpr};local __prePh2=${ph2Expr};for __preI=1,#__raw do local __preV=__byte(__raw,__preI);__prePh1=(__prePh1*65599.0+__preV+__K1+((__preI%251)*__K2))%2147483647.0;__prePh2=(__prePh2*131071.0+(__preV+1.0)*((__preI%65521)+1.0)+__K9+((__preI%251)*__K6))%2147483629.0 end;if __prePh1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __prePh2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then __fail('Raw payload checksum failed: '..__to(__prePh1)..'/'..__to(__prePh2),0) end`,
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
     'local function __rp()',
@@ -3466,7 +3465,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __PROGRAM=__rp()',
     `if __cur<=#__raw then ${luaErrBytes('Trailing data')} end`,
     'local function __hash(p,h)local function add(v)h=(h*33.0+((v%2147483647.0)+2147483647.0)%2147483647.0)%2147483647.0 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);add(p[14]);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
-    `local __actualHash=__hash(__PROGRAM,5381.0);local __expectedHash=${encodeNumberExpression(integrityHash, runtimeProtection)};if __actualHash~=__expectedHash then __fail('Bytecode integrity failed: '..__to(__actualHash)..'/'..__to(__expectedHash),0) end`,
+    `if __hash(__PROGRAM,5381.0)~=${encodeNumberExpression(integrityHash, runtimeProtection)} then ${luaErrBytes('Bytecode integrity failed')} end`,
     `local __ph1=${seedExpr};local __ph2=${ph2Expr};for __i=1,#__raw do local __v=__byte(__raw,__i);__ph1=(__ph1*65599.0+__v+__K1+((__i%251)*__K2))%2147483647.0;__ph2=(__ph2*131071.0+(__v+1.0)*((__i%65521)+1.0)+__K9+((__i%251)*__K6))%2147483629.0 end;if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
     '__K6=nil',
     `local __knownVMOps=${validOpsLua}`,
