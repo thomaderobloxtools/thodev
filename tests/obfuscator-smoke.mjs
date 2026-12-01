@@ -61,6 +61,36 @@ const cases = [
     source: '--!strict\nlocal game = {}\nfunction game:GetService(name: string)\n  return { Name = name }\nend\nlocal service = game:GetService("Players")\nprint(service.Name)',
     expected: 'Players',
     language: 'luau'
+  },
+  {
+    name: 'nested-closure-upvalue',
+    source: 'local function build(base) local total = base; return function(delta) total = total + delta; return total end end; local add = build(19); print(add(23))',
+    expected: '42',
+    language: 'auto'
+  },
+  {
+    name: 'numeric-for-loop',
+    source: 'local sum = 0; for i = 1, 5 do sum = sum + i end; print(sum)',
+    expected: '15',
+    language: 'auto'
+  },
+  {
+    name: 'vararg-and-multiple-results',
+    source: 'local function values(...) local a,b,c = ...; return a,b,c end; local a,b,c = values("alpha", 7, true); print(a,b,c)',
+    expected: 'alpha\\t7\\ttrue',
+    language: 'auto'
+  },
+  {
+    name: 'unicode-string',
+    source: 'print("Xin chào 🌌")',
+    expected: 'Xin chào 🌌',
+    language: 'auto'
+  },
+  {
+    name: 'nested-table-access',
+    source: 'local data = { nested = { answer = 42 } }; print(data.nested.answer)',
+    expected: '42',
+    language: 'auto'
   }
 ];
 
@@ -86,7 +116,10 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 2, testCase.name + ': expected exactly one header line and one runtime line');
-    assert.ok(outputLines[0].startsWith('-- Obfuscator by tdev'), testCase.name + ': missing header line');
+    assert.equal(outputLines[0], '-- Obfuscator by thodev 1.0 [[https://discord.gg/66wjMuwqYq](https://discord.gg/66wjMuwqYq)]', testCase.name + ': incorrect output header');
+    assert.ok(outputLines[1].startsWith('return (function('), testCase.name + ': nested closure bootstrap missing');
+    assert.ok(outputLines[1].includes('end)(("").byte,("").char,("").sub,getfenv,loadstring,load)'), testCase.name + ': primitives were not passed through closure parameters');
+    assert.ok(!/local\\s+\\w+\\s*=\\s*\\("".*?\\)\\.(?:byte|char|sub)/.test(output), testCase.name + ': primitive accessor was assigned directly at bootstrap start');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
