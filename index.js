@@ -280,6 +280,11 @@ function runObfuscator(sourceBytes, language, onProgress) {
         error.name = result.name || 'Error';
         if (Number.isInteger(result.line)) error.line = result.line;
         if (Number.isInteger(result.column)) error.column = result.column;
+        if (typeof result.dialect === 'string') error.dialect = result.dialect;
+        if (typeof result.tokenType === 'string') error.tokenType = result.tokenType;
+        if (typeof result.tokenValue === 'string') error.tokenValue = result.tokenValue;
+        if (Number.isInteger(result.sourceBytes)) error.sourceBytes = result.sourceBytes;
+        if (typeof result.sourceSha256 === 'string') error.sourceSha256 = result.sourceSha256;
         finish(error);
       }
     });
@@ -298,7 +303,13 @@ function runObfuscator(sourceBytes, language, onProgress) {
 
 function formatError(error) {
   if (error && error.name === 'LuaToolError') {
-    return error.message + ' (line ' + error.line + ', col ' + error.column + ')';
+    const details = [];
+    if (error.dialect) details.push('dialect=' + error.dialect);
+    if (error.tokenType) details.push('token=' + error.tokenType + (error.tokenValue ? ':' + JSON.stringify(error.tokenValue) : ''));
+    if (Number.isInteger(error.sourceBytes)) details.push('input=' + error.sourceBytes + 'B');
+    if (error.sourceSha256) details.push('sha256=' + error.sourceSha256.slice(0, 16));
+    return error.message + ' (line ' + error.line + ', col ' + error.column +
+      (details.length ? '; ' + details.join('; ') : '') + ')';
   }
 
   return error && error.message ? error.message : 'Đã xảy ra lỗi khi obfuscate.';
