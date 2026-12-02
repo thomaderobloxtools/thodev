@@ -1159,6 +1159,17 @@ function compareLuaByteStrings(left, right) {
   return left.length === right.length ? 0 : (left.length < right.length ? -1 : 1);
 }
 
+function isLuaFloatLiteral(node) {
+  return !!node && node.type === 'Number' &&
+    typeof node.raw === 'string' && /[.eEpP]/.test(node.raw);
+}
+
+function formatFoldedLuaNumber(value, asFloat) {
+  if (Object.is(value, -0)) return asFloat ? '-0.0' : '-0';
+  const text = String(value);
+  return asFloat && Number.isInteger(value) && !/[eE]/.test(text) ? text + '.0' : text;
+}
+
 function foldConstant(node) {
   if (!node || typeof node !== 'object') return node;
   if (node.type === 'Unary') {
@@ -1166,7 +1177,10 @@ function foldConstant(node) {
     if (isUnsafeIntegerLiteral(v)) return { ...node, value: v };
     if (['Number','Boolean','Nil','String'].includes(v.type)) {
       const val = v.type === 'Nil' ? null : v.value;
-      if (node.operator === '-' && typeof val === 'number') return { type: 'Number', value: -val, token: node.token };
+      if (node.operator === '-' && typeof val === 'number') {
+        const asFloat = isLuaFloatLiteral(v);
+        return { type: 'Number', value: -val, raw: formatFoldedLuaNumber(-val, asFloat), token: node.token };
+      }
       if (node.operator === 'not') return { type: 'Boolean', value: !(val !== null && val !== false && val !== undefined), token: node.token };
       if (node.operator === '#' && typeof val === 'string') return { type: 'Number', value: stringToUtf8Bytes(val).length, token: node.token };
     }
@@ -1191,15 +1205,18 @@ function foldConstant(node) {
   const lv = l.type === 'Nil' ? null : l.value;
   const rv = r.type === 'Nil' ? null : r.value;
   let res;
+  let resultIsFloat = false;
+  const numericOperands = typeof lv === 'number' && typeof rv === 'number';
+  const floatOperand = isLuaFloatLiteral(l) || isLuaFloatLiteral(r);
   try {
     switch (node.operator) {
-      case '+': if (typeof lv === 'number' && typeof rv === 'number') res = lv + rv; break;
-      case '-': if (typeof lv === 'number' && typeof rv === 'number') res = lv - rv; break;
-      case '*': if (typeof lv === 'number' && typeof rv === 'number') res = lv * rv; break;
-      case '/': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = lv / rv; break;
-      case '//': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = Math.floor(lv / rv); break;
-      case '%': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = lv - Math.floor(lv / rv) * rv; break;
-      case '^': if (typeof lv === 'number' && typeof rv === 'number') res = Math.pow(lv, rv); break;
+      case '+': if (numericOperands) { res = lv + rv; resultIsFloat = floatOperand; } break;
+      case '-': if (numericOperands) { res = lv - rv; resultIsFloat = floatOperand; } break;
+      case '*': if (numericOperands) { res = lv * rv; resultIsFloat = floatOperand; } break;
+      case '/': if (numericOperands && rv !== 0) { res = lv / rv; resultIsFloat = true; } break;
+      case '//': if (numericOperands && rv !== 0) { res = Math.floor(lv / rv); resultIsFloat = floatOperand; } break;
+      case '%': if (numericOperands && rv !== 0) { res = lv - Math.floor(lv / rv) * rv; resultIsFloat = floatOperand; } break;
+      case '^': if (numericOperands) { res = Math.pow(lv, rv); resultIsFloat = true; } break;
       case '..': if (typeof lv === 'string' && typeof rv === 'string') res = lv + rv; break;
       case '==': res = lv === rv; break;
       case '~=': res = lv !== rv; break;
@@ -1215,7 +1232,12 @@ function foldConstant(node) {
   }
   if (res === null) return { type: 'Nil', token: node.token };
   if (typeof res === 'boolean') return { type: 'Boolean', value: res, token: node.token };
-  if (typeof res === 'number') return { type: 'Number', value: res, token: node.token };
+  if (typeof res === 'number') return {
+    type: 'Number',
+    value: res,
+    raw: formatFoldedLuaNumber(res, resultIsFloat),
+    token: node.token
+  };
   if (typeof res === 'string') return { type: 'String', value: res, token: node.token };
   return { ...node, left: l, right: r };
 }
@@ -1447,6 +1469,9 @@ class LuaBytecodeCompiler {
     if (['Number','String','Boolean'].includes(node.type)) {
       const r = this.alloc();
       const rawText = node.type === 'Number' && node.raw &&
+        /^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
+        ? node.raw
+        : null;
         /^(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
         ? node.raw
         : null;
