@@ -2,20 +2,24 @@
 // Thodev 1.0 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
+import { randomFillSync } from 'node:crypto';
 
 // ============================================================
 // UTILS
 // ============================================================
 function randomInteger(min, max) {
   const span = max - min + 1;
-  if (globalThis.crypto && globalThis.crypto.getRandomValues) {
-    const range = 0x100000000;
-    const limit = Math.floor(range / span) * span;
-    const a = new Uint32Array(1);
-    do { globalThis.crypto.getRandomValues(a); } while (a[0] >= limit);
-    return min + (a[0] % span);
-  }
-  return min + Math.floor(Math.random() * span);
+  const range = 0x100000000;
+  const limit = Math.floor(range / span) * span;
+  const value = new Uint32Array(1);
+  do {
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+      globalThis.crypto.getRandomValues(value);
+    } else {
+      randomFillSync(value);
+    }
+  } while (value[0] >= limit);
+  return min + (value[0] % span);
 }
 
 function xorByte(a, b) {
@@ -2305,10 +2309,14 @@ function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
-function luaDecimalEscapedString(value) {
+function luaEncodedBootstrapKey(value) {
   const bytes = new TextEncoder().encode(String(value));
-  const slash = String.fromCharCode(92);
-  return '"' + Array.from(bytes, byte => slash + String(byte).padStart(3, '0')).join('') + '"';
+  const key = randomInteger(1, 255);
+  const step = randomInteger(1, 255);
+  const encoded = Array.from(bytes, (byte, index) =>
+    (byte + key + (index + 1) * step) % 256
+  );
+  return `__D({${encoded.join(',')}},${key},${step})`;
 }
 
 function createBootstrapAlphabet() {
@@ -2448,7 +2456,7 @@ function fillRandomWords(words) {
       globalThis.crypto.getRandomValues(words.subarray(offset, Math.min(words.length, offset + 16384)));
     }
   } else {
-    for (let i = 0; i < words.length; i++) words[i] = Math.floor(Math.random() * 0x100000000);
+    randomFillSync(words);
   }
 }
 function nativeRuntimeAvailable() {
@@ -2478,6 +2486,7 @@ function makeNativePayloadPacket(bytes, pads, keys) {
   for (let i = 0; i < config.length; i++) view.setUint32(offset + i * 4, config[i], true);
   return packet;
 }
+const NATIVE_ENCODER_TIMEOUT_MS = 45000;
 async function encodePayloadAlphabetNative(bytes, keys) {
   if (!nativeRuntimeAvailable()) return null;
   const pads = new Uint32Array(bytes.length);
@@ -2485,12 +2494,18 @@ async function encodePayloadAlphabetNative(bytes, keys) {
   const packet = makeNativePayloadPacket(bytes, pads, keys);
   const expectedLength = bytes.length * 2;
   return await new Promise(resolve => {
-    let child, settled = false, total = 0;
+    let child, settled = false, total = 0, timeout = null;
     const chunks = [];
     const finish = value => {
       if (settled) return;
       settled = true;
+      if (timeout) clearTimeout(timeout);
       resolve(value);
+    };
+    const stopChild = () => {
+      try {
+        if (child && !child.killed) child.kill();
+      } catch {}
     };
     try {
       child = nodeSpawn(process.env.TDEV_VM_NATIVE_PATH, [], {
@@ -2501,15 +2516,24 @@ async function encodePayloadAlphabetNative(bytes, keys) {
       finish(null);
       return;
     }
+    timeout = setTimeout(() => {
+      stopChild();
+      finish(null);
+    }, NATIVE_ENCODER_TIMEOUT_MS);
+    timeout.unref?.();
     child.stdout.on('data', chunk => {
       const data = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice();
       total += data.length;
       if (total > expectedLength) {
-        try { child.kill(); } catch {}
+        stopChild();
         finish(null);
         return;
       }
       chunks.push(data);
+    });
+    child.stdout.once('error', () => {
+      stopChild();
+      finish(null);
     });
     child.once('error', () => finish(null));
     child.once('close', code => {
@@ -2532,8 +2556,16 @@ async function encodePayloadAlphabetNative(bytes, keys) {
       }
       finish(decoded);
     });
-    child.stdin.once('error', () => finish(null));
-    try { child.stdin.end(packet); } catch { finish(null); }
+    child.stdin.once('error', () => {
+      stopChild();
+      finish(null);
+    });
+    try {
+      child.stdin.end(packet);
+    } catch {
+      stopChild();
+      finish(null);
+    }
   });
 }
 let acceleratorInstancePromise = null;
@@ -2671,7 +2703,7 @@ function encodePayloadAlphabetJs(bytes, keys) {
     if (globalThis.crypto && globalThis.crypto.getRandomValues) {
       globalThis.crypto.getRandomValues(randomWords);
     } else {
-      for (let j = 0; j < count; j++) randomWords[j] = Math.floor(Math.random() * 0x100000000);
+      randomFillSync(randomWords);
     }
     for (let j = 0; j < count; j++) {
       const i = base + j;
@@ -3529,13 +3561,19 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
   if (runtimeProtection) {
-    const vmPrologueIndex = layer2.indexOf('local __r={};local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end');
-    if (vmPrologueIndex >= 0) layer2.splice(vmPrologueIndex + 1, 0, `local __env2=__to(__G);local __seed2=0;for __si2=1,#__env2 do __seed2=(__seed2+__byte(__env2,__si2)*__si2)%255 end;if __seed2+1~=__runtimeSeed then ${luaErrBytes('Runtime environment changed')} end;local __rp=((__K1*17+__K4*31+__K7+__runtimeSeed)%255)+1;local __rb=__byte(__char(__rp),1);if __rb~=__rp or type(__char(__rp))~=\"string\" then ${luaErrBytes('Runtime string probe failed')} end`);
+    const vmPrologueIndex = layer2.findIndex(line =>
+      typeof line === 'string' &&
+      line.startsWith('local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};')
+    );
+    if (vmPrologueIndex < 0) {
+      throw new Error('Unable to install the runtime environment integrity guard.');
+    }
+    layer2.splice(vmPrologueIndex + 1, 0, `local __env2=__to(__G);local __seed2=0;for __si2=1,#__env2 do __seed2=(__seed2+__byte(__env2,__si2)*__si2)%255 end;if __seed2+1~=__runtimeSeed then ${luaErrBytes('Runtime environment changed')} end;local __rp=((__K1*17+__K4*31+__K7+__runtimeSeed)%255)+1;local __rb=__byte(__char(__rp),1);if __rb~=__rp or type(__char(__rp))~="string" then ${luaErrBytes('Runtime string probe failed')} end`);
   }
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
-  const bootstrapCapsule = `local __CAPSULE=function(__F)local __S="";local __E=_ENV or _G or {};if __F then local __G=__F(1);if __G then __E=__G end end;return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],__F,__E[${luaDecimalEscapedString('loadstring')}],__E[${luaDecimalEscapedString('load')}] } end`;
+  const bootstrapCapsule = `local __CAPSULE=function(__F,__C)local __S="";local __E=_ENV or _G or {};if __F then local __G=__F(1);if __G then __E=__G end end;local __D=function(t,a,b)local o="";for i=1,#t do o=o..__C((t[i]-a-i*b)%256) end;return o end;return {__S[${luaEncodedBootstrapKey('byte')}],__S[${luaEncodedBootstrapKey('char')}],__S[${luaEncodedBootstrapKey('sub')}],__F,__E[${luaEncodedBootstrapKey('loadstring')}],__E[${luaEncodedBootstrapKey('load')}] } end`;
   const runtimeSrc = [
     bootstrapCapsule,
     ...layer0,
@@ -3543,7 +3581,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     ...layer2,
     'end;return __INNER(...)',
     'end;return __MIDDLE(...)',
-    'end;return __OUTER(__CAPSULE(getfenv),...)'
+    'end;return __OUTER(__CAPSULE(getfenv,string.char),...)'
   ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
