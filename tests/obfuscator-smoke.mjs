@@ -86,6 +86,24 @@ const cases = [
     language: 'lua55'
   },
   {
+    name: 'lua55-named-varargs-count-and-capture',
+    source: 'local function make(...rest) return function() return rest.n, rest[1], rest[2] end end; local read = make(7, 8); print(read())',
+    expected: '2\t7\t8',
+    language: 'lua55'
+  },
+  {
+    name: 'lua55-named-varargs-empty',
+    source: 'local function count(...rest) return rest.n end; print(count())',
+    expected: '0',
+    language: 'lua55'
+  },
+  {
+    name: 'lua55-named-varargs-table-mutable',
+    source: 'local function change(...rest) rest[1] = 42; return rest[1], rest.n end; print(change(7, 8))',
+    expected: '42\t2',
+    language: 'lua55'
+  },
+  {
     name: 'luajit-ffi-long-string-call',
     source: 'local ffi = { cdef = function(value) return value end, typeof = function(value) return value end }; ffi.cdef[[typedef struct { int x; } Point;]]; local pointType = ffi.typeof("Point"); print(pointType)',
     expected: 'Point',
@@ -246,6 +264,11 @@ await assert.rejects(
   () => obfuscateLua('global explicitGlobal', { language: 'lua55' }),
   error => error && /explicit global declarations/.test(error.message),
   'Lua 5.5 explicit globals must be rejected until their scope semantics are implemented'
+);
+await assert.rejects(
+  () => obfuscateLua('local function immutable(...rest) rest = {} end', { language: 'lua55' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Lua 5.5 named vararg binding must be read-only'
 );
 
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
