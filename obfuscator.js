@@ -3350,13 +3350,13 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
   const chains = {};
   for (const bk of [1, 2, 3]) {
     const entries = byBucket[bk].map(n => ({ n, num: opcodeMap[n], body: handlerOf[n], w: FREQ[n] || 20 }));
-    entries.sort((a, b) => b.w - a.w);
-    // xáo trộn nhẹ trong các nhóm cùng tần suất để giữ tính đa hình
-    for (let i = 0; i < entries.length; i++) {
-      if (i > 0 && entries[i].w === entries[i - 1].w && randomInteger(0, 1) === 0) {
-        [entries[i], entries[i - 1]] = [entries[i - 1], entries[i]];
-      }
+    // Weighted random order: opcode nóng có xác suất được xếp sớm cao hơn,
+    // nhưng mỗi build có một dispatch chain riêng thay vì thứ tự tĩnh theo FREQ.
+    for (const entry of entries) {
+      const sample = randomInteger(1, 1000000) / 1000000;
+      entry.order = -Math.log(sample) / entry.w;
     }
+    entries.sort((a, b) => a.order - b.order);
     chains[bk] = 'if ' + entries.map(e => `__op==${e.num} then ${e.body}`).join(' elseif ') + ` else ${luaErrBytes('Invalid virtual instruction')} end`;
   }
   return chains;
