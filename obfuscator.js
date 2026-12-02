@@ -2306,7 +2306,8 @@ function luaQuotedStringLiteral(value) {
 
 function luaDecimalEscapedString(value) {
   const bytes = new TextEncoder().encode(String(value));
-  return '"' + Array.from(bytes, byte => '\\\\' + String(byte).padStart(3, '0')).join('') + '"';
+  const slash = String.fromCharCode(92);
+  return '"' + Array.from(bytes, byte => slash + String(byte).padStart(3, '0')).join('') + '"';
 }
 
 function createBootstrapAlphabet() {
