@@ -218,6 +218,12 @@ const cases = [
     differential: true
   },
   {
+    name: 'hex-integer-folding-keeps-integer-kind',
+    source: 'print((0xDEAD + 1) .. "")',
+    language: 'auto',
+    differential: true
+  },
+  {
     name: 'lua53-wide-integer-literals',
     source: 'local left = 9007199254740993; local right = 9007199254740992; print(left == right, left - right)',
     language: 'lua53',
