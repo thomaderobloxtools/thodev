@@ -79,7 +79,7 @@ Chỉ có **một lệnh /obfuscate**. Ngay trong lệnh này chọn đúng mộ
 - Không chọn hoặc gửi đồng thời cả hai cách nhập.
 - Bot trả lời công khai trong cùng kênh bằng `Wait for obfuscator,...`, sau đó sửa tin nhắn thành kết quả.
 - Tệp kết quả luôn có tên `tdev_obfuscator.txt`.
-- File output gồm một dòng comment tiêu đề `-- Obfuscator by thodev 1.0 [https://discord.gg/66wjMuwqYq]` và một dòng code runtime.
+- File output gồm một dòng comment tiêu đề `-- Obfuscator by thodev 1.0 [https\\://discord.gg/66wjMuwqYq` và một dòng code runtime.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
 ### /help
