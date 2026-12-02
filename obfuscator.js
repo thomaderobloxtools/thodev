@@ -1142,10 +1142,29 @@ class LuaParser {
 // ============================================================
 // CONSTANT FOLDER
 // ============================================================
+function isUnsafeIntegerLiteral(node) {
+  if (!node || node.type !== 'Number' || Number.isSafeInteger(node.value) || !Number.isInteger(node.value)) {
+    return false;
+  }
+  return typeof node.raw === 'string' &&
+    /^(?:[0-9]+|0[xX][0-9a-fA-F]+)$/.test(node.raw);
+}
+
+function compareLuaByteStrings(left, right) {
+  const length = Math.min(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const a = left.charCodeAt(i);
+    const b = right.charCodeAt(i);
+    if (a !== b) return a < b ? -1 : 1;
+  }
+  return left.length === right.length ? 0 : (left.length < right.length ? -1 : 1);
+}
+
 function foldConstant(node) {
   if (!node || typeof node !== 'object') return node;
   if (node.type === 'Unary') {
     const v = foldConstant(node.value);
+    if (isUnsafeIntegerLiteral(v)) return { ...node, value: v };
     if (['Number','Boolean','Nil','String'].includes(v.type)) {
       const val = v.type === 'Nil' ? null : v.value;
       if (node.operator === '-' && typeof val === 'number') return { type: 'Number', value: -val, token: node.token };
@@ -1166,7 +1185,10 @@ function foldConstant(node) {
   }
   const r = foldConstant(node.right);
   const lits = ['Number','Boolean','Nil','String'];
-  if (!lits.includes(l.type) || !lits.includes(r.type)) return { ...node, left: l, right: r };
+  if (!lits.includes(l.type) || !lits.includes(r.type) ||
+      isUnsafeIntegerLiteral(l) || isUnsafeIntegerLiteral(r)) {
+    return { ...node, left: l, right: r };
+  }
   const lv = l.type === 'Nil' ? null : l.value;
   const rv = r.type === 'Nil' ? null : r.value;
   let res;
@@ -1179,16 +1201,19 @@ function foldConstant(node) {
       case '//': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = Math.floor(lv / rv); break;
       case '%': if (typeof lv === 'number' && typeof rv === 'number' && rv !== 0) res = lv - Math.floor(lv / rv) * rv; break;
       case '^': if (typeof lv === 'number' && typeof rv === 'number') res = Math.pow(lv, rv); break;
-      case '..': if (['string','number'].includes(typeof lv) && ['string','number'].includes(typeof rv)) res = String(lv) + String(rv); break;
+      case '..': if (typeof lv === 'string' && typeof rv === 'string') res = lv + rv; break;
       case '==': res = lv === rv; break;
       case '~=': res = lv !== rv; break;
-      case '<': if (typeof lv === typeof rv && ['number','string'].includes(typeof lv)) res = lv < rv; break;
-      case '<=': if (typeof lv === typeof rv && ['number','string'].includes(typeof lv)) res = lv <= rv; break;
-      case '>': if (typeof lv === typeof rv && ['number','string'].includes(typeof lv)) res = lv > rv; break;
-      case '>=': if (typeof lv === typeof rv && ['number','string'].includes(typeof lv)) res = lv >= rv; break;
+      case '<': if (typeof lv === 'number' && typeof rv === 'number') res = lv < rv; else if (typeof lv === 'string' && typeof rv === 'string') res = compareLuaByteStrings(lv, rv) < 0; break;
+      case '<=': if (typeof lv === 'number' && typeof rv === 'number') res = lv <= rv; else if (typeof lv === 'string' && typeof rv === 'string') res = compareLuaByteStrings(lv, rv) <= 0; break;
+      case '>': if (typeof lv === 'number' && typeof rv === 'number') res = lv > rv; else if (typeof lv === 'string' && typeof rv === 'string') res = compareLuaByteStrings(lv, rv) > 0; break;
+      case '>=': if (typeof lv === 'number' && typeof rv === 'number') res = lv >= rv; else if (typeof lv === 'string' && typeof rv === 'string') res = compareLuaByteStrings(lv, rv) >= 0; break;
     }
   } catch (e) { return { ...node, left: l, right: r }; }
-  if (res === undefined || (typeof res === 'number' && !Number.isFinite(res))) return { ...node, left: l, right: r };
+  if (res === undefined || (typeof res === 'number' && !Number.isFinite(res)) ||
+      (typeof res === 'number' && Number.isInteger(res) && !Number.isSafeInteger(res))) {
+    return { ...node, left: l, right: r };
+  }
   if (res === null) return { type: 'Nil', token: node.token };
   if (typeof res === 'boolean') return { type: 'Boolean', value: res, token: node.token };
   if (typeof res === 'number') return { type: 'Number', value: res, token: node.token };
@@ -1422,7 +1447,10 @@ class LuaBytecodeCompiler {
     if (node.type === 'Paren') return this.compileExpr(node.value);
     if (['Number','String','Boolean'].includes(node.type)) {
       const r = this.alloc();
-      const rawText = node.type === 'Number' && node.raw && /^[-+]?[0-9]+\.[0-9]+$/.test(node.raw) && Number(node.raw) === node.value ? node.raw : null;
+      const rawText = node.type === 'Number' && node.raw && (
+        isUnsafeIntegerLiteral(node) ||
+        (/^[-+]?[0-9]+\\.[0-9]+$/.test(node.raw) && Number(node.raw) === node.value)
+      ) ? node.raw : null;
       this.emit('LOADK', r, this.addConstant(node.type, node.value, rawText));
       return r;
     }
