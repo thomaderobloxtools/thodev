@@ -1146,8 +1146,7 @@ function isUnsafeIntegerLiteral(node) {
   if (!node || node.type !== 'Number' || Number.isSafeInteger(node.value) || !Number.isInteger(node.value)) {
     return false;
   }
-  return typeof node.raw === 'string' &&
-    /^(?:[0-9]+|0[xX][0-9a-fA-F]+)$/.test(node.raw);
+  return typeof node.raw === 'string' && node.raw.length > 0;
 }
 
 function compareLuaByteStrings(left, right) {
@@ -1447,7 +1446,10 @@ class LuaBytecodeCompiler {
     if (node.type === 'Paren') return this.compileExpr(node.value);
     if (['Number','String','Boolean'].includes(node.type)) {
       const r = this.alloc();
-      const rawText = node.type === 'Number' && node.raw && (
+      const rawText = node.type === 'Number' && node.raw &&
+        /^(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
+        ? node.raw
+        : null;
         isUnsafeIntegerLiteral(node) ||
         (/^[-+]?[0-9]+\\.[0-9]+$/.test(node.raw) && Number(node.raw) === node.value)
       ) ? node.raw : null;
@@ -3055,7 +3057,11 @@ function calculateHash(p, opcodeMaps, keys, h = 5381) {
       add(1);
       const bytes = Array.from(k.value, c => c.charCodeAt(0));
       for (let bi = 0; bi < bytes.length; bi++) add(encodeConstantByte(bytes[bi], keys, ci + 1, bi + 1));
-    } else if (k.type === 'Number') { add(2); add(k.value); }
+    } else if (k.type === 'Number') {
+      add(2);
+      const numericText = k.text || (Object.is(k.value, -0) ? '-0.0' : String(k.value));
+      for (const byte of stringToUtf8Bytes(numericText)) add(byte);
+    }
     else if (k.type === 'Boolean') { add(3); add(k.value ? 1 : 0); }
     else add(0);
   }
@@ -3534,7 +3540,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local cc=__rv();if cc>${encodeNumberExpression(1000000, runtimeProtection)} then ${luaErrBytes('Invalid constant count')} end`,
     'for i=1,cc do local k=__rv()',
     'if k==1 then local nc=__rv();local chs={}for z=1,nc do chs[z]=__rb() end;p[11][i]={1,chs}',
-    `elseif k==2 then local nb=__rb();local num=__tonumber(__decode({nb},i));if num==nil then ${luaErrBytes('Invalid number')} end;p[11][i]={2,num}`,
+    `elseif k==2 then local nb=__rb();local numericText=__decode({nb},i);local num=__tonumber(numericText);if num==nil then ${luaErrBytes('Invalid number')} end;p[11][i]={2,num,numericText}`,
     'elseif k==3 then local bv=__rv();local ci=i;local bi=1;local m1=(__K1+((ci%256)*43)%256+((bi%256)*29)%256)%256;local m2=__x32(__K2,(((ci%128)*19+(bi%128)*71))%256);local m3=(__K1+__K2+((((ci%251)*(bi%251))%251)*13)%251+ci%97)%256;p[11][i]={3,__x32(__x32(__x32(bv,m1),m2),m3)~=0}',
     'elseif k==0 then p[11][i]={0}',
     `else ${luaErrBytes('Invalid constant type')} end end`,
@@ -3545,7 +3551,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'return p end',
     'local __PROGRAM=__rp()',
     `if __cur<=#__raw then ${luaErrBytes('Trailing data')} end`,
-    'local function __hash(p,h)local function add(v)h=(h*33.0+((v%2147483647.0)+2147483647.0)%2147483647.0)%2147483647.0 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);add(p[14]);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then add(it[2]) elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
+    'local function __hash(p,h)local function add(v)h=(h*33.0+((v%2147483647.0)+2147483647.0)%2147483647.0)%2147483647.0 end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);add(p[14]);for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then for bi=1,#it[3] do add(__byte(it[3],bi)) end elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
     `if __hash(__PROGRAM,5381.0)~=${encodeNumberExpression(integrityHash, runtimeProtection)} then ${luaErrBytes('Bytecode integrity failed')} end`,
     `local __ph1=${seedExpr};local __ph2=${ph2Expr};for __i=1,#__raw do local __v=__byte(__raw,__i);__ph1=(__ph1*65599.0+__v+__K1+((__i%251)*__K2))%2147483647.0;__ph2=(__ph2*131071.0+(__v+1.0)*((__i%65521)+1.0)+__K9+((__i%251)*__K6))%2147483629.0 end;if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
     '__K6=nil',
@@ -3559,7 +3565,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local n=#p[6];if n>${encodeNumberExpression(1000000, runtimeProtection)} or #p[7]~=n or #p[8]~=n or #p[9]~=n or #p[10]~=n or #p[5]>${encodeNumberExpression(65535, runtimeProtection)} or #p[11]>${encodeNumberExpression(1000000, runtimeProtection)} or #p[12]>${encodeNumberExpression(65535, runtimeProtection)} or #p[13]~=n then ${luaErrBytes('Invalid array size')} end`,
     `for i=1,#p[5] do local u=p[5][i];if type(u)~=__typeTable or not __validInteger(u[1],0,1) or not __validInteger(u[2],1,9007199254740991) then ${luaErrBytes('Invalid upvalue index')} end;if u[1]==0 and (not parentMax or u[2]>parentMax) then ${luaErrBytes('Invalid upvalue index')} end;if u[1]==1 and (not parentUpvalues or u[2]>parentUpvalues) then ${luaErrBytes('Invalid upvalue index')} end end`,
     `for reg,flag in __pairs(p[15]) do if not __validInteger(reg,1,p[2]) or flag~=true then ${luaErrBytes('Invalid fresh register map')} end end`,
-    `for i=1,#p[11] do local c=p[11][i];if type(c)~=__typeTable or not __validInteger(c[1],0,3) then ${luaErrBytes('Invalid constant type')} end;if c[1]==1 then if type(c[2])~=__typeTable then ${luaErrBytes('Invalid string constant')} end;for z=1,#c[2] do if type(c[2][z])~="string" then ${luaErrBytes('Invalid string constant')} end end elseif c[1]==2 and type(c[2])~="number" then ${luaErrBytes('Invalid number constant')} elseif c[1]==3 and type(c[2])~="boolean" then ${luaErrBytes('Invalid boolean constant')} end end`,
+    `for i=1,#p[11] do local c=p[11][i];if type(c)~=__typeTable or not __validInteger(c[1],0,3) then ${luaErrBytes('Invalid constant type')} end;if c[1]==1 then if type(c[2])~=__typeTable then ${luaErrBytes('Invalid string constant')} end;for z=1,#c[2] do if type(c[2][z])~="string" then ${luaErrBytes('Invalid string constant')} end end elseif c[1]==2 and (type(c[2])~="number" or type(c[3])~="string") then ${luaErrBytes('Invalid number constant')} elseif c[1]==3 and type(c[2])~="boolean" then ${luaErrBytes('Invalid boolean constant')} end end`,
     `local roll=__K7;for i=1,n do local raw=p[6][i];if not __validInteger(raw,0,255) then ${luaErrBytes('Invalid opcode')} end;for j=7,10 do if not __validInteger(p[j][i],0,9007199254740991) then ${luaErrBytes('Invalid operand')} end end;local key=__x32(__K3,((i*53+__K4*7+roll)%256));local op=__x32(raw,key);if not __knownVMOps[op] then ${luaErrBytes('Invalid opcode')} end;roll=(raw+roll*17+i)%256;local guard=(raw*31+(p[7][i]%65521)*17+(p[8][i]%65521)*23+(p[9][i]%65521)*43+(p[10][i]%65521)*59+i*71+__K8*97+__K9*131)%65521;if not __validInteger(p[13][i],0,65520) or p[13][i]~=guard then ${luaErrBytes('Flow integrity check')} end;local fields=__vmRegisterFields[op];if fields then for z=1,#fields do local v=p[6+fields[z]][i];if v>p[2] then ${luaErrBytes('Invalid register')} end end end`,
     `local om=p[14]==1 and __OPAL_OPS or __ONYX_OPS;if op==om[${opcodeSlot.JMP}] then local t=p[7][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==om[${opcodeSlot.JMPIF}] or op==om[${opcodeSlot.JMPIFNOT}] then local t=p[8][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==om[${opcodeSlot.FORLOOP}] then local t=p[10][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end elseif op==om[${opcodeSlot.TFORLOOP}] then local t=p[9][i];if t<1 or t>n+1 then ${luaErrBytes('Invalid jump')} end end`,
     `if op==om[${opcodeSlot.SUPER_MOVE}] then local packed=p[10][i];local opId=packed%32;local dest=__floor(packed/32);if opId>${encodeNumberExpression(18, runtimeProtection)} or dest<1 or dest>p[2] or packed>${encodeNumberExpression(32000018, runtimeProtection)} then ${luaErrBytes('Invalid superoperator descriptor')} end end`,
