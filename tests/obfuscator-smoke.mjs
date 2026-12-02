@@ -275,7 +275,8 @@ try {
     assert.ok(outputLines[1].startsWith('return (function('), testCase.name + ': nested closure bootstrap missing');
     const slash = String.fromCharCode(92);
     assert.ok(outputLines[1].includes(slash + '098' + slash + '121' + slash + '116' + slash + '101') && outputLines[1].includes(slash + '099' + slash + '104' + slash + '097' + slash + '114') && outputLines[1].includes(slash + '115' + slash + '117' + slash + '098'), testCase.name + ': bootstrap string helpers were not hidden behind encoded keys');
-    assert.ok(!outputLines[1].includes('getfenv,loadstring,load,') && !outputLines[1].includes('end)((" ").byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
+    assert.ok(!outputLines[1].includes('getfenv,loadstring,load,') && !outputLines[1].includes('("").byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
+    assert.ok(!/\b(?:getfenv|loadstring|load)\b/.test(outputLines[1]), testCase.name + ': bootstrap loader identifiers are still exposed as plain names');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
