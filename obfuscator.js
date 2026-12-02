@@ -1472,10 +1472,6 @@ class LuaBytecodeCompiler {
         /^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
         ? node.raw
         : null;
-        /^(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
-        ? node.raw
-        : null;
-
       this.emit('LOADK', r, this.addConstant(node.type, node.value, rawText));
       return r;
     }
