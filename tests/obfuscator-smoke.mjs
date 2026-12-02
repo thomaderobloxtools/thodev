@@ -199,6 +199,48 @@ const cases = [
     expected: 'THODEV_STATIC_SCAN_SENTINEL_7F3B9A',
     language: 'auto'
   }
+  {
+    name: 'bytewise-unicode-string-order',
+    source: 'local bmp = ""; local supplementary = "𐀀"; print(bmp < supplementary, bmp > supplementary)',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'numeric-concat-runtime-format',
+    source: 'print(1.0 .. "", 1.5 .. "", 1e20 .. "")',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'lua53-wide-integer-literals',
+    source: 'local left = 9007199254740993; local right = 9007199254740992; print(left == right, left - right)',
+    language: 'lua53',
+    differential: true
+  },
+  {
+    name: 'closure-per-iteration-capture',
+    source: 'local callbacks = {}; for i = 1, 3 do local value = i; callbacks[i] = function() return value end end; print(callbacks[1](), callbacks[2](), callbacks[3]())',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'metatable-index-side-effects',
+    source: 'local log = {}; local object = setmetatable({}, { __index = function(_, key) log[#log + 1] = "get:" .. key; return 40 end, __newindex = function(t, key, value) log[#log + 1] = "set:" .. key; rawset(t, key, value) end }); object.answer = 42; local value = object.missing; print(value, table.concat(log, ","))',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'coroutine-yield-multiple-values',
+    source: 'local co = coroutine.create(function(seed) local sent = coroutine.yield(seed + 1, nil, seed + 3); return sent * 2 end); local ok, first, middle, last = coroutine.resume(co, 10); local done, final = coroutine.resume(co, 21); print(ok, first, middle == nil, last, done, final)',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'multi-assignment-evaluates-extra-values',
+    source: 'local calls = 0; local function nextValue(value) calls = calls + 1; return value end; local a, b = nextValue(1), nextValue(2), nextValue(3); print(a, b, calls)',
+    language: 'auto',
+    differential: true
+  },
 ];
 
 
@@ -403,6 +445,10 @@ try {
 
     const outputPath = join(temporaryDirectory, testCase.name + '.lua');
     await writeFile(outputPath, output, 'utf8');
+    const sourcePath = join(temporaryDirectory, testCase.name + '-source.lua');
+    if (testCase.differential) {
+      await writeFile(sourcePath, testCase.source, 'utf8');
+    }
 
     let execution;
     try {
@@ -417,7 +463,17 @@ try {
       throw error;
     }
 
-    assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
+    if (testCase.differential) {
+      const sourceExecution = execFileSync(luaBin, [sourcePath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(execution.trim(), sourceExecution.trim(),
+        testCase.name + ': obfuscated execution differs from original source execution');
+    } else {
+      assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
+    }
     process.stdout.write('PASS ' + luaBin + ' ' + testCase.name + '\n');
 
     const supportsEnvironmentSandbox = luaBin === 'lua5.1' || luaBin === 'luajit' || /(^|[\\/])luau(?:\.exe)?$/.test(luaBin);
