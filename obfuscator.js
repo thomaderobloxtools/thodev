@@ -1160,8 +1160,9 @@ function compareLuaByteStrings(left, right) {
 }
 
 function isLuaFloatLiteral(node) {
-  return !!node && node.type === 'Number' &&
-    typeof node.raw === 'string' && /[.eEpP]/.test(node.raw);
+  if (!node || node.type !== 'Number' || typeof node.raw !== 'string') return false;
+  if (/^0[xX]/.test(node.raw)) return /[.pP]/.test(node.raw);
+  return /[.eE]/.test(node.raw) || node.raw.includes('.');
 }
 
 function formatFoldedLuaNumber(value, asFloat) {
