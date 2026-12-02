@@ -3364,7 +3364,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     // Bootstrap nhận một capsule duy nhất; các helper chuỗi và loader được tra
     // bằng khóa escape thập phân. _ENV/_G vẫn là điểm neo môi trường để tương thích
     // giữa Lua 5.1, các bản Lua mới và Luau.
-    'return (function(__BOOT,...) local __byte,__char,__sub,__getfenv,__loadstring,__load=__BOOT[1],__BOOT[2],__BOOT[3],__BOOT[4],__BOOT[5],__BOOT[6];__BOOT=nil',
+    'local __OUTER=function(__BOOT,...) local __byte,__char,__sub,__getfenv,__loadstring,__load=__BOOT[1],__BOOT[2],__BOOT[3],__BOOT[4],__BOOT[5],__BOOT[6];__BOOT=nil',
     `local __BDEC=function(s,a,b,c,d,n,f)local __floor=function(v)return v-(v%1) end;local __BITS=#"0123456789abcdefghijklmnopqrstuv";local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__byte(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then error("E41",0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__byte(s,g*5+z)];if digit==nil then error("E42",0) end;v=v*94+digit end;if v>4294967295 then error("E43",0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__char(value)end;return __acc end`,
     `local __GETFENV=__getfenv;local __G=nil;if __GETFENV then __G=__GETFENV(1) end;if not __G then __G=_ENV or _G end;if not __G then local __EVAL=__loadstring or __load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then return end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
@@ -3377,7 +3377,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __sC=${encodeNumberExpression(puzzleValues[2], runtimeProtection)}`,
     `local __sD=${encodeNumberExpression(puzzleValues[3], runtimeProtection)}`,
     `local __KM=${luaByteStringLiteral(keys.capsule)}`,
-    'return (function(...)'
+    'local __MIDDLE=function(...)'
   ];
   const blobDeclIndex = layer0.indexOf('local __BLOB={}');
   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 0)) {
@@ -3421,7 +3421,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __DSEED=${encodeNumberExpression(dseed, runtimeProtection)}`,
     `local __keyD=(__K1*131+__K2*61+__K3*29+__K4*17+7)%65537;local __keyW0=(__K5+__K6*7919+13)%4294967296;local __keyW1=(__K4*104729+__K5*227+5)%4294967296;local __keyW2=(__K6*3571+__K7*101+3)%4294967296;local __keyW3=(__K5*__K6+__K7*__K7+9973)%4294967296;if __DSEED~=__keyD or __W0~=__keyW0 or __W1~=__keyW1 or __W2~=__keyW2 or __W3~=__keyW3 then ${luaErrBytes('Payload key integrity failed')} end`,
     `local __ksb=function(b)local w0,w1,w2,w3=__half(__W0,__W1,(__W2+__floor(b)*65579.0)%4294967296.0,__W3,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,w2,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);local ks={};local tt={w0,w1,w2,w3};for i=1,4 do local w=tt[i];ks[(i-1)*4+1]=__floor(w)%256;ks[(i-1)*4+2]=__floor(w/256)%256;ks[(i-1)*4+3]=__floor(w/65536)%256;ks[(i-1)*4+4]=__floor(w/16777216)%256 end;return ks end`,
-    'return (function(...)'
+    'local __INNER=function(...)'
   ];
   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 1)) {
     layer1.splice(randomInteger(8, layer1.length - 1), 0, assignment);
@@ -3534,14 +3534,15 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
-  const bootstrapArgs = `(function()local __S="";local __E=_ENV or _G or {};local __F=__E[${luaDecimalEscapedString('getfenv')}];local __G=(__F and __F(1)) or __E;return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],__F,__G[${luaDecimalEscapedString('loadstring')}],__G[${luaDecimalEscapedString('load')}] } end)()`;
+  const bootstrapCapsule = `local __CAPSULE=function()local __S="";local __E=_ENV or _G or {};local __F=__E[${luaDecimalEscapedString('getfenv')}];local __G=(__F and __F(1)) or __E;return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],__F,__G[${luaDecimalEscapedString('loadstring')}],__G[${luaDecimalEscapedString('load')}] } end`;
   const runtimeSrc = [
+    bootstrapCapsule,
     ...layer0,
     ...layer1,
     ...layer2,
-    'end)(...)',
-    'end)(...)',
-    'end)(' + bootstrapArgs + ',...)'
+    'end;return __INNER(...)',
+    'end;return __MIDDLE(...)',
+    'end;return __OUTER(__CAPSULE(),...)'
   ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
