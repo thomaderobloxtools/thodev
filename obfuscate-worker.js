@@ -52,7 +52,6 @@ try {
       ? String(error.tokenValue).slice(0, 48)
       : null,
     sourceBytes: Number.isInteger(sourceBytes) ? sourceBytes : null,
-    sourceSha256: typeof sourceSha256 === 'string' ? sourceSha256 : null,
-    inputMode: workerData.inputMode === 'modal' ? 'modal' : 'file-or-direct'
+    sourceSha256: typeof sourceSha256 === 'string' ? sourceSha256 : null
   });
 }
