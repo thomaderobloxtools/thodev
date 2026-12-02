@@ -15,6 +15,7 @@ import {
   TextInputStyle
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
+import { normalizeInputCode } from './input-normalizer.js';
 import { extname } from 'node:path';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
@@ -45,7 +46,7 @@ const HELP_TEXT = [
   '**Obfuscator Usage:**',
   '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
   '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
-  '• `Input Code`: press Enter after selecting it to open the separate multiline form (maximum 4,000 characters).'
+  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.'
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -308,6 +309,7 @@ function formatError(error) {
     if (error.tokenType) details.push('token=' + error.tokenType + (error.tokenValue ? ':' + JSON.stringify(error.tokenValue) : ''));
     if (Number.isInteger(error.sourceBytes)) details.push('input=' + error.sourceBytes + 'B');
     if (error.sourceSha256) details.push('sha256=' + error.sourceSha256.slice(0, 16));
+    if (error.inputMode) details.push('input=' + error.inputMode);
     return error.message + ' (line ' + error.line + ', col ' + error.column +
       (details.length ? '; ' + details.join('; ') : '') + ')';
   }
@@ -410,7 +412,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
 function createInputModal() {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
-    .setLabel('Lua / Luau source code')
+    .setLabel('Lua/Luau code (max 4,000 chars)')
     .setStyle(TextInputStyle.Paragraph)
     .setPlaceholder('print("hello")')
     .setMinLength(1)
@@ -448,7 +450,15 @@ client.on(Events.InteractionCreate, async interaction => {
     if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
       if (!interaction.inGuild()) return;
 
-      const source = interaction.fields.getTextInputValue('source');
+      const rawSource = interaction.fields.getTextInputValue('source');
+      if (rawSource.length >= INPUT_CODE_MAX_LENGTH) {
+        await interaction.reply({
+          content: 'Input Code has reached Discord’s 4,000-character limit. The pasted script may be incomplete; use Upload File for the full source.'
+        });
+        return;
+      }
+
+      const source = normalizeInputCode(rawSource);
       if (!source.trim()) {
         await interaction.reply({ content: 'Source code is empty.' });
         return;
