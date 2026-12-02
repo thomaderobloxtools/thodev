@@ -212,6 +212,12 @@ const cases = [
     differential: true
   },
   {
+    name: 'float-constant-folding-keeps-runtime-kind',
+    source: 'print((1.0 + 2.0) .. "", (1 / 2) .. "", (-1.0) .. "", (5.0 // 2.0) .. "")',
+    language: 'auto',
+    differential: true
+  },
+  {
     name: 'lua53-wide-integer-literals',
     source: 'local left = 9007199254740993; local right = 9007199254740992; print(left == right, left - right)',
     language: 'lua53',
