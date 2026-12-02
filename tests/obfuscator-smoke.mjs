@@ -201,7 +201,7 @@ const cases = [
   },
   {
     name: 'bytewise-unicode-string-order',
-    source: 'local bmp = ""; local supplementary = "𐀀"; print(bmp < supplementary, bmp > supplementary)',
+    source: 'print("" < "𐀀", "" > "𐀀")',
     language: 'auto',
     differential: true
   },
