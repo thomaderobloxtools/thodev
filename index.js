@@ -15,6 +15,7 @@ import {
   TextInputStyle
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
+import { normalizeInputCode } from './input-normalizer.js';
 import { extname } from 'node:path';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
@@ -45,7 +46,7 @@ const HELP_TEXT = [
   '**Obfuscator Usage:**',
   '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
   '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
-  '• `Input Code`: press Enter after selecting it to open the separate multiline form (maximum 4,000 characters).'
+  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.'
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -280,6 +281,11 @@ function runObfuscator(sourceBytes, language, onProgress) {
         error.name = result.name || 'Error';
         if (Number.isInteger(result.line)) error.line = result.line;
         if (Number.isInteger(result.column)) error.column = result.column;
+        if (typeof result.dialect === 'string') error.dialect = result.dialect;
+        if (typeof result.tokenType === 'string') error.tokenType = result.tokenType;
+        if (typeof result.tokenValue === 'string') error.tokenValue = result.tokenValue;
+        if (Number.isInteger(result.sourceBytes)) error.sourceBytes = result.sourceBytes;
+        if (typeof result.sourceSha256 === 'string') error.sourceSha256 = result.sourceSha256;
         finish(error);
       }
     });
@@ -298,7 +304,13 @@ function runObfuscator(sourceBytes, language, onProgress) {
 
 function formatError(error) {
   if (error && error.name === 'LuaToolError') {
-    return error.message + ' (line ' + error.line + ', col ' + error.column + ')';
+    const details = [];
+    if (error.dialect) details.push('dialect=' + error.dialect);
+    if (error.tokenType) details.push('token=' + error.tokenType + (error.tokenValue ? ':' + JSON.stringify(error.tokenValue) : ''));
+    if (Number.isInteger(error.sourceBytes)) details.push('input=' + error.sourceBytes + 'B');
+    if (error.sourceSha256) details.push('sha256=' + error.sourceSha256.slice(0, 16));
+    return error.message + ' (line ' + error.line + ', col ' + error.column +
+      (details.length ? '; ' + details.join('; ') : '') + ')';
   }
 
   return error && error.message ? error.message : 'Đã xảy ra lỗi khi obfuscate.';
@@ -399,7 +411,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
 function createInputModal() {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
-    .setLabel('Lua / Luau source code')
+    .setLabel('Lua/Luau code (max 4,000 chars)')
     .setStyle(TextInputStyle.Paragraph)
     .setPlaceholder('print("hello")')
     .setMinLength(1)
@@ -437,7 +449,15 @@ client.on(Events.InteractionCreate, async interaction => {
     if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
       if (!interaction.inGuild()) return;
 
-      const source = interaction.fields.getTextInputValue('source');
+      const rawSource = interaction.fields.getTextInputValue('source');
+      if (rawSource.length >= INPUT_CODE_MAX_LENGTH) {
+        await interaction.reply({
+          content: 'Input Code has reached Discord’s 4,000-character limit. The pasted script may be incomplete; use Upload File for the full source.'
+        });
+        return;
+      }
+
+      const source = normalizeInputCode(rawSource);
       if (!source.trim()) {
         await interaction.reply({ content: 'Source code is empty.' });
         return;
