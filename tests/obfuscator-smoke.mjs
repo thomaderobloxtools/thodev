@@ -224,6 +224,13 @@ const cases = [
     differential: true
   },
   {
+    name: 'hex-float-serialization-keeps-float-kind',
+    source: 'print(0x1p3 .. "")',
+    language: 'lua53',
+    differential: true,
+    onlyRuntime: 'lua5.3'
+  },
+  {
     name: 'lua53-wide-integer-literals',
     source: 'local left = 9007199254740993; local right = 9007199254740992; print(left == right, left - right)',
     language: 'lua53',
@@ -420,6 +427,7 @@ const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
   for (const testCase of cases) {
+    if (testCase.onlyRuntime && testCase.onlyRuntime !== luaBin) continue;
     const progressValues = [];
     const output = await obfuscateLua(testCase.source, {
       runtimeProtection: true,
