@@ -3,6 +3,9 @@ import { TextDecoder } from 'node:util';
 import { createHash } from 'node:crypto';
 import { obfuscateLua } from './obfuscator.js';
 
+let sourceBytes = null;
+let sourceSha256 = null;
+
 try {
   const source = workerData.sourceBytes
     ? new TextDecoder('utf-8', { fatal: true }).decode(workerData.sourceBytes)
@@ -12,8 +15,8 @@ try {
     throw new Error('Tệp đang trống.');
   }
 
-  const sourceBytes = Buffer.byteLength(source, 'utf8');
-  const sourceSha256 = createHash('sha256').update(source, 'utf8').digest('hex');
+  sourceBytes = Buffer.byteLength(source, 'utf8');
+  sourceSha256 = createHash('sha256').update(source, 'utf8').digest('hex');
 
   const output = await obfuscateLua(source, {
     runtimeProtection: true,
@@ -49,6 +52,7 @@ try {
       ? String(error.tokenValue).slice(0, 48)
       : null,
     sourceBytes: Number.isInteger(sourceBytes) ? sourceBytes : null,
-    sourceSha256: typeof sourceSha256 === 'string' ? sourceSha256 : null
+    sourceSha256: typeof sourceSha256 === 'string' ? sourceSha256 : null,
+    inputMode: workerData.inputMode === 'modal' ? 'modal' : 'file-or-direct'
   });
 }
