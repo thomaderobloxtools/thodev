@@ -299,7 +299,8 @@ try {
     const slash = String.fromCharCode(92);
     assert.ok(outputLines[1].includes(slash + '098' + slash + '121' + slash + '116' + slash + '101') && outputLines[1].includes(slash + '099' + slash + '104' + slash + '097' + slash + '114') && outputLines[1].includes(slash + '115' + slash + '117' + slash + '098'), testCase.name + ': bootstrap string helpers were not hidden behind encoded keys');
     assert.ok(!outputLines[1].includes('getfenv,loadstring,load,') && !outputLines[1].includes('end)(') && !outputLines[1].includes('("").byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
-    assert.ok(!/\b(?:getfenv|loadstring|load)\b/.test(outputLines[1]), testCase.name + ': bootstrap loader identifiers are still exposed as plain names');
+    assert.equal((outputLines[1].match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through getfenv');
+    assert.ok(!/\b(?:loadstring|load)\b/.test(outputLines[1]), testCase.name + ': loader identifiers should remain resolved through the captured environment');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
@@ -323,6 +324,29 @@ try {
 
     assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
     process.stdout.write('PASS ' + luaBin + ' ' + testCase.name + '\n');
+
+    const supportsEnvironmentSandbox = luaBin === 'lua5.1' || luaBin === 'luajit' || /(^|[\\/])luau(?:\.exe)?$/.test(luaBin);
+    if (testCase.name === 'plain-lua' && supportsEnvironmentSandbox) {
+      const sandboxPath = join(temporaryDirectory, 'plain-lua-roblox-environment.lua');
+      const sandboxSource = [
+        'local __base = getfenv(0)',
+        'local __env = setmetatable({ _G = {} }, { __index = __base })',
+        'local __run = function(...)',
+        output,
+        'end',
+        'setfenv(__run, __env)',
+        '__run()'
+      ].join('\n');
+      await writeFile(sandboxPath, sandboxSource, 'utf8');
+      const sandboxExecution = execFileSync(luaBin, [sandboxPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(sandboxExecution.trim(), testCase.expected,
+        testCase.name + ': output must work when Roblox-style _G is a separate shared table');
+      process.stdout.write('PASS ' + luaBin + ' plain-lua-roblox-environment\n');
+    }
   }
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });

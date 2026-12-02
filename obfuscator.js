@@ -3535,7 +3535,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
-  const bootstrapCapsule = `local __CAPSULE=function()local __S="";local __E=_ENV or _G or {};local __F=__E[${luaDecimalEscapedString('getfenv')}];local __G=(__F and __F(1)) or __E;return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],__F,__G[${luaDecimalEscapedString('loadstring')}],__G[${luaDecimalEscapedString('load')}] } end`;
+  const bootstrapCapsule = `local __CAPSULE=function(__F)local __S="";local __E=_ENV or _G or {};if __F then local __G=__F(1);if __G then __E=__G end end;return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],__F,__E[${luaDecimalEscapedString('loadstring')}],__E[${luaDecimalEscapedString('load')}] } end`;
   const runtimeSrc = [
     bootstrapCapsule,
     ...layer0,
@@ -3543,7 +3543,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     ...layer2,
     'end;return __INNER(...)',
     'end;return __MIDDLE(...)',
-    'end;return __OUTER(__CAPSULE(),...)'
+    'end;return __OUTER(__CAPSULE(getfenv),...)'
   ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
