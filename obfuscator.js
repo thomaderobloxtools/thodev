@@ -1469,9 +1469,13 @@ class LuaBytecodeCompiler {
     if (node.type === 'Paren') return this.compileExpr(node.value);
     if (['Number','String','Boolean'].includes(node.type)) {
       const r = this.alloc();
-      const rawText = node.type === 'Number' && node.raw &&
-        /^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
-        ? node.raw
+      const isHexFloat = node.type === 'Number' && typeof node.raw === 'string' &&
+        /^0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?\d+$/.test(node.raw);
+      const rawText = node.type === 'Number' && node.raw
+        ? (isHexFloat ? formatFoldedLuaNumber(node.value, true) :
+          (/^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F]+)$/i.test(node.raw)
+            ? node.raw
+            : null))
         : null;
       this.emit('LOADK', r, this.addConstant(node.type, node.value, rawText));
       return r;
