@@ -200,7 +200,13 @@ async function readResponseLimited(response, maxBytes) {
 async function downloadSource(attachment, allowedBytes) {
   const url = new URL(attachment.url);
 
-  if (!ALLOWED_HOSTS.has(url.hostname)) {
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !ALLOWED_HOSTS.has(url.hostname)
+  ) {
     throw new Error('Nguồn tệp không hợp lệ.');
   }
 
