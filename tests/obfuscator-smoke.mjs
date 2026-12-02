@@ -198,7 +198,68 @@ const cases = [
     source: 'local protectedValue = "THODEV_STATIC_SCAN_SENTINEL_7F3B9A"; print(protectedValue)',
     expected: 'THODEV_STATIC_SCAN_SENTINEL_7F3B9A',
     language: 'auto'
-  }
+  },
+  {
+    name: 'bytewise-unicode-string-order',
+    source: 'print("" < "𐀀", "" > "𐀀")',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'numeric-concat-runtime-format',
+    source: 'print(1.0 .. "", 1.5 .. "", 1e20 .. "")',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'float-constant-folding-keeps-runtime-kind',
+    source: 'print((1.0 + 2.0) .. "", (1 / 2) .. "", (-1.0) .. "")',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'hex-integer-folding-keeps-integer-kind',
+    source: 'print((0xDEAD + 1) .. "")',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'hex-float-serialization-keeps-float-kind',
+    source: 'print(0x1p3 .. "")',
+    language: 'lua53',
+    differential: true,
+    onlyRuntime: 'lua5.3'
+  },
+  {
+    name: 'lua53-wide-integer-literals',
+    source: 'local left = 9007199254740993; local right = 9007199254740992; print(left == right, left - right)',
+    language: 'lua53',
+    differential: true
+  },
+  {
+    name: 'closure-per-iteration-capture',
+    source: 'local callbacks = {}; for i = 1, 3 do local value = i; callbacks[i] = function() return value end end; print(callbacks[1](), callbacks[2](), callbacks[3]())',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'metatable-index-side-effects',
+    source: 'local log = {}; local object = setmetatable({}, { __index = function(_, key) log[#log + 1] = "get:" .. key; return 40 end, __newindex = function(t, key, value) log[#log + 1] = "set:" .. key; rawset(t, key, value) end }); object.answer = 42; local value = object.missing; print(value, table.concat(log, ","))',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'coroutine-yield-multiple-values',
+    source: 'local co = coroutine.create(function(seed) local sent = coroutine.yield(seed + 1, nil, seed + 3); return sent * 2 end); local ok, first, middle, last = coroutine.resume(co, 10); local done, final = coroutine.resume(co, 21); print(ok, first, middle == nil, last, done, final)',
+    language: 'auto',
+    differential: true
+  },
+  {
+    name: 'multi-assignment-evaluates-extra-values',
+    source: 'local calls = 0; local function nextValue(value) calls = calls + 1; return value end; local a, b = nextValue(1), nextValue(2), nextValue(3); print(a, b, calls)',
+    language: 'auto',
+    differential: true
+  },
 ];
 
 
@@ -366,6 +427,7 @@ const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
   for (const testCase of cases) {
+    if (testCase.onlyRuntime && testCase.onlyRuntime !== luaBin) continue;
     const progressValues = [];
     const output = await obfuscateLua(testCase.source, {
       runtimeProtection: true,
@@ -383,6 +445,12 @@ try {
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
+    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
+      testCase.name + ': empty global environment fallback must not be emitted');
+    assert.ok(!/\bmath\s*\.\s*floor\b/.test(output),
+      testCase.name + ': direct math.floor runtime dependency must not be emitted');
+    assert.ok(!/\btable\s*\.\s*concat\b/.test(output),
+      testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
         testCase.name + ': plaintext string constant leaked into generated output');
@@ -403,6 +471,10 @@ try {
 
     const outputPath = join(temporaryDirectory, testCase.name + '.lua');
     await writeFile(outputPath, output, 'utf8');
+    const sourcePath = join(temporaryDirectory, testCase.name + '-source.lua');
+    if (testCase.differential) {
+      await writeFile(sourcePath, testCase.source, 'utf8');
+    }
 
     let execution;
     try {
@@ -417,7 +489,17 @@ try {
       throw error;
     }
 
-    assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
+    if (testCase.differential) {
+      const sourceExecution = execFileSync(luaBin, [sourcePath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(execution.trim(), sourceExecution.trim(),
+        testCase.name + ': obfuscated execution differs from original source execution');
+    } else {
+      assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
+    }
     process.stdout.write('PASS ' + luaBin + ' ' + testCase.name + '\n');
 
     const supportsEnvironmentSandbox = luaBin === 'lua5.1' || luaBin === 'luajit' || /(^|[\\/])luau(?:\.exe)?$/.test(luaBin);
@@ -466,6 +548,32 @@ try {
         maxBuffer: 4 * 1024 * 1024
       });
       process.stdout.write('PASS ' + luaBin + ' runtime-environment-integrity-guard\n');
+      const noMathPath = join(temporaryDirectory, 'plain-lua-without-math-global.lua');
+      const noMathSource = [
+        'local __base = getfenv(0)',
+        'local __env = setmetatable({ _G = {} }, {',
+        '  __index = function(_, key)',
+        '    if key == "math" then error("unexpected math global lookup") end',
+        '    return __base[key]',
+        '  end',
+        '})',
+        'local __run = function(...)',
+        output,
+        'end',
+        'setfenv(__run, __env)',
+        '__run()'
+      ].join('\n');
+      await writeFile(noMathPath, noMathSource, 'utf8');
+      const noMathExecution = execFileSync(luaBin, [noMathPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(noMathExecution.trim(), testCase.expected,
+        testCase.name + ': runtime must not depend on the math global');
+      assert.ok(!/local __E=_ENV or _G or \{\}/.test(output),
+        testCase.name + ': bootstrap must not fabricate an empty global environment');
+      process.stdout.write('PASS ' + luaBin + ' runtime-without-math-global\n');
     }
   }
   if (luaBin === 'lua5.1') {
