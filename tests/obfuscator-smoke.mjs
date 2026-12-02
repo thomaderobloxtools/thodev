@@ -437,6 +437,12 @@ try {
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
+    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
+      testCase.name + ': empty global environment fallback must not be emitted');
+    assert.ok(!/\bmath\s*\.\s*floor\b/.test(output),
+      testCase.name + ': direct math.floor runtime dependency must not be emitted');
+    assert.ok(!/\btable\s*\.\s*concat\b/.test(output),
+      testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
         testCase.name + ': plaintext string constant leaked into generated output');
