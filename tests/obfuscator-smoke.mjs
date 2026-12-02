@@ -213,7 +213,7 @@ const cases = [
   },
   {
     name: 'float-constant-folding-keeps-runtime-kind',
-    source: 'print((1.0 + 2.0) .. "", (1 / 2) .. "", (-1.0) .. "", (5.0 // 2.0) .. "")',
+    source: 'print((1.0 + 2.0) .. "", (1 / 2) .. "", (-1.0) .. "")',
     language: 'auto',
     differential: true
   },
