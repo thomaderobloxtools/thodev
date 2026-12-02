@@ -527,7 +527,6 @@ function tokenizeLua(source, options = {}) {
   const hasGlobal = significant.some((t, i) => t.value === 'global' &&
     (significant[i + 1]?.type === 'IDENTIFIER' || ['<','*'].includes(significant[i + 1]?.value))
   );
-  const hasNamedVararg = significant.some((t, i) => t.value === '...' && significant[i + 1]?.type === 'IDENTIFIER');
   if (hasGoto && ['lua52','lua53','lua54','lua55','luajit'].includes(dialect)) {
     raiseTokenError(significant.find(t => t.value === 'goto' || t.value === '::'),
       'Cú pháp goto/label đã được nhận diện, nhưng VM hiện chưa mô phỏng nhảy nhãn an toàn. Hãy thay bằng cấu trúc vòng lặp tương đương.');
@@ -536,9 +535,9 @@ function tokenizeLua(source, options = {}) {
     raiseTokenError(significant.find(t => t.value === 'close'),
       'Lua 5.4 <close> cần gọi __close khi thoát scope; VM chưa hỗ trợ đầy đủ semantics này nên source bị từ chối để tránh đổi hành vi.');
   }
-  if (dialect === 'lua55' && (hasGlobal || hasNamedVararg)) {
-    raiseTokenError(significant.find(t => t.value === 'global' || t.value === '...'),
-      'Lua 5.5 global declarations / named vararg tables hiện chưa được VM hỗ trợ đầy đủ. Source được từ chối thay vì tạo output có thể chạy sai.');
+  if (hasGlobal) {
+    raiseTokenError(significant.find(t => t.value === 'global'),
+      'Lua 5.5 explicit global declarations chưa được VM hỗ trợ đầy đủ. Source được từ chối để tránh thay đổi semantics.');
   }
   if (dialect === 'luau') {
     for (const token of tokens) {
@@ -912,11 +911,18 @@ class LuaParser {
     this.expect('(');
     const params = addSelf ? ['self'] : [];
     let isVararg = false;
+    let namedVararg = null;
     if (!this.check(')')) {
       while (true) {
         if (this.check('...')) {
           this.advance();
           isVararg = true;
+          if (this.current().type === 'IDENTIFIER') {
+            if (this.dialect !== 'lua55') {
+              raiseTokenError(this.current(), 'Named variadic arguments (...) require Lua 5.5.');
+            }
+            namedVararg = this.advance().value;
+          }
           if (this.match(':')) this.skipType();
           break;
         }
@@ -929,7 +935,7 @@ class LuaParser {
     if (this.match(':')) this.skipType();
     const body = this.parseBlock(new Set(['end']));
     this.expect('end');
-    return { type: 'Function', parameters: params, isVararg, body };
+    return { type: 'Function', parameters: params, isVararg, namedVararg, body };
   }
   parseExpression(minPrec = 1) {
     let left = this.parseUnaryExpression();
@@ -1985,6 +1991,13 @@ class LuaBytecodeCompiler {
     if (this.functionNode) {
       for (const p of this.functionNode.parameters) this.declareLocal(p);
       this.beginScope();
+      if (this.functionNode.namedVararg) {
+        const namedRegister = this.declareLocal(this.functionNode.namedVararg);
+        this.emit('NEWTABLE', namedRegister);
+        const varargRegister = this.alloc();
+        this.emit('VARARGTABLE', varargRegister);
+        this.emit('SETLIST', namedRegister, 1, varargRegister);
+      }
       for (const s of this.functionNode.body) this.compileStmt(s);
       this.endScope();
     }
@@ -2289,6 +2302,11 @@ function createPayloadSBox() {
 
 function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+}
+
+function luaDecimalEscapedString(value) {
+  const bytes = new TextEncoder().encode(String(value));
+  return '"' + Array.from(bytes, byte => '\\\\' + String(byte).padStart(3, '0')).join('') + '"';
 }
 
 function createBootstrapAlphabet() {
@@ -3346,7 +3364,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     // ("").byte/char/sub lấy thư viện chuỗi qua metatable của string literal;
     // bảng môi trường toàn cục được lấy qua 1 chunk nhỏ nạp bằng loadstring/load
     // (nguồn chunk build từ char-code nên _ENV/_G không bao giờ xuất hiện trong file).
-    'return (function(__byte,__char,__sub,__getfenv,__loadstring,__load,...)',
+    'return (function(__BOOT,...) local __byte,__char,__sub,__getfenv,__loadstring,__load=__BOOT[1],__BOOT[2],__BOOT[3],__BOOT[4],__BOOT[5],__BOOT[6];__BOOT=nil',
     `local __BDEC=function(s,a,b,c,d,n,f)local __floor=function(v)return v-(v%1) end;local __BITS=#"0123456789abcdefghijklmnopqrstuv";local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__byte(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then error("E41",0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__byte(s,g*5+z)];if digit==nil then error("E42",0) end;v=v*94+digit end;if v>4294967295 then error("E43",0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__char(value)end;return __acc end`,
     `local __GETFENV=__getfenv;local __G=nil;if __GETFENV then __G=__GETFENV(1) end;if not __G then __G=_ENV or _G end;if not __G then local __EVAL=__loadstring or __load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G then return end;local __tonumber=__G[${luaEncodedIdentifierLiteral('tonumber')}];local __to=__G[${luaEncodedIdentifierLiteral('tostring')}];local __TAB=__G[${luaEncodedIdentifierLiteral('table')}];local __concat=__TAB[${luaEncodedIdentifierLiteral('concat')}];local __envText=__to(__G);local __runtimeSeed=0;for __si=1,#__envText do __runtimeSeed=(__runtimeSeed+__byte(__envText,__si)*__si)%255 end;__runtimeSeed=__runtimeSeed+1`,
     'local __BLOB={}',
@@ -3516,13 +3534,14 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
+  const bootstrapArgs = `(function()local __S="";local __G=(getfenv and getfenv(1)) or _ENV or _G or {};return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],getfenv,__G[${luaDecimalEscapedString('loadstring')}],__G[${luaDecimalEscapedString('load')}] } end)()`;
   const runtimeSrc = [
     ...layer0,
     ...layer1,
     ...layer2,
     'end)(...)',
     'end)(...)',
-    'end)(("").byte,("").char,("").sub,getfenv,loadstring,load,...)'
+    'end)(' + bootstrapArgs + ',...)'
   ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
@@ -3611,8 +3630,8 @@ function renameSymbols(src) {
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {
-    const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    const rest = first + '0123456789_';
+    const first = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
+    const rest = first + '23456789_';
     let c;
     do {
       const len = randomInteger(7, 14);
