@@ -2456,7 +2456,9 @@ function fillRandomWords(words) {
       globalThis.crypto.getRandomValues(words.subarray(offset, Math.min(words.length, offset + 16384)));
     }
   } else {
-    randomFillSync(words);
+    for (let offset = 0; offset < words.length; offset += 16384) {
+      randomFillSync(words.subarray(offset, Math.min(words.length, offset + 16384)));
+    }
   }
 }
 function nativeRuntimeAvailable() {
