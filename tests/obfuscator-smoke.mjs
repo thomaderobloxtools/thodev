@@ -21,10 +21,13 @@ assert.ok(botSource.includes("interaction.options.getString('option', true)"), '
 assert.ok(botSource.includes("rawSource.length >= INPUT_CODE_MAX_LENGTH"), 'modal must warn at Discord’s hard character limit');
 assert.ok(botSource.includes("normalizeInputCode(rawSource)"), 'modal source must be normalized before parsing');
 assert.ok(botSource.includes("use Upload File for the full source."), 'modal must explain the full-file path for long scripts');
-assert.equal(normalizeInputCode('\uFEFFlocal a = 1\r\nprint(a)'), 'local a = 1\nprint(a)', 'BOM and CRLF should be normalized');
-assert.equal(normalizeInputCode('local a = 1\rprint(a)'), 'local a = 1\nprint(a)', 'lone CR should be normalized');
+const CR = String.fromCharCode(13);
+const LF = String.fromCharCode(10);
+const BOM = String.fromCharCode(0xfeff);
+assert.equal(normalizeInputCode(BOM + 'local a = 1' + CR + LF + 'print(a)'), 'local a = 1' + LF + 'print(a)', 'BOM and CRLF should be normalized');
+assert.equal(normalizeInputCode('local a = 1' + CR + 'print(a)'), 'local a = 1' + LF + 'print(a)', 'lone CR should be normalized');
 const fence = String.fromCharCode(96).repeat(3);
-assert.equal(normalizeInputCode(fence + 'lua\r\nprint("ok")\r\n' + fence), 'print("ok")', 'outer Markdown code fences should be removed');
+assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + LF + fence), 'print("ok")', 'outer Markdown code fences should be removed');
 
 
 const cases = [
