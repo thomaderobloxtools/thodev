@@ -198,7 +198,7 @@ const cases = [
     source: 'local protectedValue = "THODEV_STATIC_SCAN_SENTINEL_7F3B9A"; print(protectedValue)',
     expected: 'THODEV_STATIC_SCAN_SENTINEL_7F3B9A',
     language: 'auto'
-  }
+  },
   {
     name: 'bytewise-unicode-string-order',
     source: 'local bmp = ""; local supplementary = "𐀀"; print(bmp < supplementary, bmp > supplementary)',
