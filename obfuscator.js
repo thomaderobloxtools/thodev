@@ -3535,7 +3535,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
-  const bootstrapArgs = `(function()local __S="";local __G=(getfenv and getfenv(1)) or _ENV or _G or {};return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],getfenv,__G[${luaDecimalEscapedString('loadstring')}],__G[${luaDecimalEscapedString('load')}] } end)()`;
+  const bootstrapArgs = `(function()local __S="";local __E=_ENV or _G or {};local __F=__E[${luaDecimalEscapedString('getfenv')}];local __G=(__F and __F(1)) or __E;return {__S[${luaDecimalEscapedString('byte')}],__S[${luaDecimalEscapedString('char')}],__S[${luaDecimalEscapedString('sub')}],__F,__G[${luaDecimalEscapedString('loadstring')}],__G[${luaDecimalEscapedString('load')}] } end)()`;
   const runtimeSrc = [
     ...layer0,
     ...layer1,
