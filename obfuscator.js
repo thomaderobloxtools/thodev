@@ -1993,6 +1993,7 @@ class LuaBytecodeCompiler {
       this.beginScope();
       if (this.functionNode.namedVararg) {
         const namedRegister = this.declareLocal(this.functionNode.namedVararg);
+        this.locals[this.locals.length - 1].isConst = true;
         this.emit('NEWTABLE', namedRegister);
         const varargRegister = this.alloc();
         this.emit('VARARGTABLE', varargRegister);
@@ -3095,7 +3096,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
   const CALLVAR_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)==__typeTable and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
   const CLOSURE_BODY = 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then __cap[__i]=__r[__d[2]] else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end);';
   const FORPREP_BODY = 'local __stv=__get(__r,__c);if __stv==0 then ' + luaErrBytes("'for' step is zero") + ' end;__set(__r,__a,__get(__r,__a)-__stv);';
-  const SETLIST_BODY = 'local __v=__get(__r,__c);local __t=__get(__r,__a);if __v and __v[__VARARG_TAG] then local __values=__v.values;for __i=1,__values.n do __t[__b+__i-1]=__values[__i] end else __t[__b]=__v end;';
+  const SETLIST_BODY = 'local __v=__get(__r,__c);local __t=__get(__r,__a);if __v and __v[__VARARG_TAG] then local __values=__v.values;for __i=1,__values.n do __t[__b+__i-1]=__values[__i] end;__t.n=__values.n else __t[__b]=__v end;';
 
   const V = {
     LOADK: ['__set(__r,__a,__read(__p,__b));', t => { const x = t(); return `local ${x}=__read(__p,__b);__set(__r,__a,${x});`; }],
