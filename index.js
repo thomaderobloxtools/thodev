@@ -309,7 +309,6 @@ function formatError(error) {
     if (error.tokenType) details.push('token=' + error.tokenType + (error.tokenValue ? ':' + JSON.stringify(error.tokenValue) : ''));
     if (Number.isInteger(error.sourceBytes)) details.push('input=' + error.sourceBytes + 'B');
     if (error.sourceSha256) details.push('sha256=' + error.sourceSha256.slice(0, 16));
-    if (error.inputMode) details.push('input=' + error.inputMode);
     return error.message + ' (line ' + error.line + ', col ' + error.column +
       (details.length ? '; ' + details.join('; ') : '') + ')';
   }
