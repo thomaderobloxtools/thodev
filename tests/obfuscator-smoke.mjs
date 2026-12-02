@@ -534,6 +534,32 @@ try {
         maxBuffer: 4 * 1024 * 1024
       });
       process.stdout.write('PASS ' + luaBin + ' runtime-environment-integrity-guard\n');
+      const noMathPath = join(temporaryDirectory, 'plain-lua-without-math-global.lua');
+      const noMathSource = [
+        'local __base = getfenv(0)',
+        'local __env = setmetatable({ _G = {} }, {',
+        '  __index = function(_, key)',
+        '    if key == "math" then error("unexpected math global lookup") end',
+        '    return __base[key]',
+        '  end',
+        '})',
+        'local __run = function(...)',
+        output,
+        'end',
+        'setfenv(__run, __env)',
+        '__run()'
+      ].join('\n');
+      await writeFile(noMathPath, noMathSource, 'utf8');
+      const noMathExecution = execFileSync(luaBin, [noMathPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(noMathExecution.trim(), testCase.expected,
+        testCase.name + ': runtime must not depend on the math global');
+      assert.ok(!/local __E=_ENV or _G or \{\}/.test(output),
+        testCase.name + ': bootstrap must not fabricate an empty global environment');
+      process.stdout.write('PASS ' + luaBin + ' runtime-without-math-global\n');
     }
   }
   if (luaBin === 'lua5.1') {
