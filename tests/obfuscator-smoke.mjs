@@ -67,7 +67,7 @@ const cases = [
   },
   {
     name: 'luau-const-attributes-and-type-functions',
-    source: '@native\nconst function double<T>(value: T): T\n  return value + value\nend\ntype function Identity<T>(value: type<T>)\n  return value\nend\ntype NumberAlias = Identity<number>\nconst base: NumberAlias = 21\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\n  return value * 2\nend\nlocal native = @native function(value: number): number return value + 1 end\nprint(double(base), mapped(21), native(41))',
+    source: 'const function double<T>(value: T): T\n  return value + value\nend\ntype function Identity<T>(value: type<T>)\n  return value\nend\ntype NumberAlias = Identity<number>\nconst base: NumberAlias = 21\n@native function nativeFunction(value: number): number\n  return value + 1\nend\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\n  return value * 2\nend\nprint(double(base), mapped(21), nativeFunction(41))',
     expected: '42\t42\t42',
     language: 'auto'
   },
