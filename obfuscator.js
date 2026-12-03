@@ -2468,6 +2468,19 @@ function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
+function luaFragmentedKey(value) {
+  const text = String(value);
+  const parts = [];
+  let offset = 0;
+  while (offset < text.length) {
+    const remaining = text.length - offset;
+    const size = remaining <= 3 ? remaining : Math.min(randomInteger(2, 3), remaining - 2);
+    parts.push(text.slice(offset, offset + size));
+    offset += size;
+  }
+  return '[' + parts.map(luaQuotedStringLiteral).join('..') + ']';
+}
+
 function luaEncodedBootstrapKey(value) {
   const encoded = encodeRuntimeByteStream(new TextEncoder().encode(String(value)));
   const rc = getArxConstants();
@@ -3755,7 +3768,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
-  const bootstrapCapsule = `local __CAPSULE=function(__F)local __S="";local __E=nil;if __F then local __G=__F(1);if __G then __E=__G end end;if not __E then __E=_ENV or _G end;if not __E or not __E.string or not __E.string.char or not __E.string.byte or not __E.error then return nil end;local __C=__E.string.char;local __B=__E.string.byte;local __ERR=__E.error;local __D=function(s,a,b,c,d,n,f,r1,r2,r3,r4)local __floor=function(v)return v-(v%1) end;local __BITS=32;local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+r1)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r2)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+r3)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r4)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__B(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then __ERR(${luaQuotedStringLiteral(getBootstrapErrorCodes().E1)},0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__B(s,g*5+z)];if digit==nil then __ERR(${luaQuotedStringLiteral(getBootstrapErrorCodes().E2)},0) end;v=v*94+digit end;if v>4294967295 then __ERR(${luaQuotedStringLiteral(getBootstrapErrorCodes().E3)},0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__C(value)end;return __acc end;return {__S[${luaEncodedBootstrapKey('byte')}],__S[${luaEncodedBootstrapKey('char')}],__S[${luaEncodedBootstrapKey('sub')}],__F,__E[${luaEncodedBootstrapKey('loadstring')}],__E[${luaEncodedBootstrapKey('load')}],__ERR } end`;
+  const bootstrapCapsule = `local __CAPSULE=function(__F)local __S="";local __E=nil;if __F then local __G=__F(1);if __G then __E=__G end end;if not __E then __E=_ENV or _G end;if not __E then return nil end;local __T=__E${luaFragmentedKey('string')};if not __T then return nil end;local __C=__T${luaFragmentedKey('char')};local __B=__T${luaFragmentedKey('byte')};local __ERR=__E${luaFragmentedKey('error')};if not __C or not __B or not __ERR then return nil end;local __D=function(s,a,b,c,d,n,f,r1,r2,r3,r4)local __floor=function(v)return v-(v%1) end;local __BITS=32;local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+r1)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r2)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+r3)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r4)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__B(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then __ERR(${luaQuotedStringLiteral(getBootstrapErrorCodes().E1)},0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__B(s,g*5+z)];if digit==nil then __ERR(${luaQuotedStringLiteral(getBootstrapErrorCodes().E2)},0) end;v=v*94+digit end;if v>4294967295 then __ERR(${luaQuotedStringLiteral(getBootstrapErrorCodes().E3)},0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__C(value)end;return __acc end;return {__S[${luaEncodedBootstrapKey('byte')}],__S[${luaEncodedBootstrapKey('char')}],__S[${luaEncodedBootstrapKey('sub')}],__F,__E[${luaEncodedBootstrapKey('loadstring')}],__E[${luaEncodedBootstrapKey('load')}],__ERR} end`;
   const runtimeSrc = [
     bootstrapCapsule,
     ...layer0,
@@ -3768,7 +3781,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\n' + renamedRuntime;
+  const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
