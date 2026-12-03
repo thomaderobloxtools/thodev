@@ -145,11 +145,11 @@ function pumpQueue() {
 }
 
 function makeProgressMessage(percent) {
-  const filled = Math.max(0, Math.min(10, Math.round(percent / 10)));
+  const normalized = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  const filled = Math.max(0, Math.min(10, Math.round(normalized / 10)));
   const bar = '▓'.repeat(filled) + '░'.repeat(10 - filled);
-  return 'Wait for obfuscator...\n[' + bar + ']';
+  return 'Wait Process...\n[' + bar + '] ' + normalized + '%';
 }
-
 function formatBytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
