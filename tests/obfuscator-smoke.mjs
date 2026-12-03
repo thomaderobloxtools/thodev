@@ -459,6 +459,10 @@ try {
     }
     assert.ok(!output.includes('0123456789abcdefghijklmnopqrstuv'),
       testCase.name + ': internal 32-bit XOR width marker should not be emitted');
+    for (const oldBootstrapErrorMarker of ['E41', 'E42', 'E43']) {
+      assert.ok(!output.includes(oldBootstrapErrorMarker),
+        testCase.name + ': fixed bootstrap failure marker leaked into generated output');
+    }
     assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(output),
       testCase.name + ': getfenv must not be passed directly as the capsule argument');
     assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
