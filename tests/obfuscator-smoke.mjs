@@ -623,10 +623,17 @@ try {
   const randomizedExpected = randomizedExpectedTotal + '\t' + 'THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'.length;
   const randomizedOutputs = new Set();
   let randomizedOutputBytes = 0;
-  const randomizedStartedAt = process.hrtime.bigint();
-  let randomizedExecutionMs = 0;
+  const randomizedGenerationSamples = [];
+  const randomizedExecutionSamples = [];
+  const medianMs = samples => {
+    const sorted = samples.slice().sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
   for (let iteration = 0; iteration < 5; iteration++) {
+    const generationStartedAt = process.hrtime.bigint();
     const randomizedOutput = await obfuscateLua(randomizedSource, { language: 'lua51', runtimeProtection: true });
+    randomizedGenerationSamples.push(Number(process.hrtime.bigint() - generationStartedAt) / 1000000);
     randomizedOutputs.add(randomizedOutput);
     randomizedOutputBytes += Buffer.byteLength(randomizedOutput, 'utf8');
     assert.ok(!randomizedOutput.includes('THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'), 'randomized string sentinel must remain encrypted');
@@ -634,13 +641,11 @@ try {
     await writeFile(randomizedPath, randomizedOutput, 'utf8');
     const runStartedAt = process.hrtime.bigint();
     const randomizedExecution = execFileSync(luaBin, [randomizedPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
-    randomizedExecutionMs += Number(process.hrtime.bigint() - runStartedAt) / 1000000;
+    randomizedExecutionSamples.push(Number(process.hrtime.bigint() - runStartedAt) / 1000000);
     assert.equal(randomizedExecution.trim(), randomizedExpected, 'randomized build ' + iteration + ' changed source behavior');
   }
-  const randomizedObfuscationMs = Number(process.hrtime.bigint() - randomizedStartedAt) / 1000000 - randomizedExecutionMs;
   assert.ok(randomizedOutputs.size > 1, 'independent builds must produce polymorphic outputs');
-  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\\n');
-
+  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | median-generation=' + medianMs(randomizedGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(randomizedExecutionSamples).toFixed(1) + 'ms\n');
   const cffStatements = ['local total = 0'];
   let cffExpectedTotal = 0;
   for (let i = 1; i <= 48; i++) {
@@ -658,20 +663,27 @@ try {
     maxBuffer: 4 * 1024 * 1024
   });
   assert.equal(cffSourceExecution.trim(), String(cffExpectedTotal), 'CFF stress source produced an unexpected result');
+  const cffGenerationSamples = [];
+  const cffExecutionSamples = [];
+  let cffOutputBytes = 0;
   for (let iteration = 0; iteration < 3; iteration++) {
+    const cffGenerationStartedAt = process.hrtime.bigint();
     const cffOutput = await obfuscateLua(cffStressSource, { language: 'lua51', runtimeProtection: true });
+    cffGenerationSamples.push(Number(process.hrtime.bigint() - cffGenerationStartedAt) / 1000000);
+    cffOutputBytes += Buffer.byteLength(cffOutput, 'utf8');
     const cffOutputPath = join(temporaryDirectory, 'cff-stress-' + iteration + '.lua');
     await writeFile(cffOutputPath, cffOutput, 'utf8');
+    const cffRunStartedAt = process.hrtime.bigint();
     const cffExecution = execFileSync(luaBin, [cffOutputPath], {
       encoding: 'utf8',
       timeout: 30000,
       maxBuffer: 4 * 1024 * 1024
     });
+    cffExecutionSamples.push(Number(process.hrtime.bigint() - cffRunStartedAt) / 1000000);
     assert.equal(cffExecution.trim(), cffSourceExecution.trim(),
       'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
   }
-  process.stdout.write('PASS control-flow-stress x3 | branches=48\n');
-
+  process.stdout.write('PASS control-flow-stress x3 | branches=48 | avg-output=' + (cffOutputBytes / 3).toFixed(0) + 'B | median-generation=' + medianMs(cffGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(cffExecutionSamples).toFixed(1) + 'ms\n');
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
     const tamperOutput = await obfuscateLua(tamperCase.source, {
