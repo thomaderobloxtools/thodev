@@ -3155,6 +3155,35 @@ function assignOpcodeBuckets(opcodeMap) {
   return buckets;
 }
 
+function buildWeightedDispatchTree(entries, fallback) {
+  const sorted = entries.slice().sort((a, b) => a.num - b.num);
+
+  const build = (lo, hi) => {
+    if (lo > hi) return fallback;
+
+    let totalWeight = 0;
+    for (let i = lo; i <= hi; i++) totalWeight += Math.max(1, sorted[i].w || 1);
+
+    let accumulatedWeight = 0;
+    let pivot = lo;
+    for (let i = lo; i <= hi; i++) {
+      accumulatedWeight += Math.max(1, sorted[i].w || 1);
+      pivot = i;
+      if (accumulatedWeight * 2 >= totalWeight) break;
+    }
+
+    if (pivot > lo && randomInteger(0, 1) === 1) pivot--;
+    else if (pivot < hi && randomInteger(0, 1) === 1) pivot++;
+
+    const entry = sorted[pivot];
+    const left = build(lo, pivot - 1);
+    const right = build(pivot + 1, hi);
+    return `if __op==${entry.num} then ${entry.body} else if __op<${entry.num} then ${left} else ${right} end end`;
+  };
+
+  return build(0, sorted.length - 1);
+}
+
 // ---------- biến thể thân lệnh (VM mutation) ----------
 function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
   let tmpCounter = 0;
@@ -3354,14 +3383,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
   const chains = {};
   for (const bk of [1, 2, 3]) {
     const entries = byBucket[bk].map(n => ({ n, num: opcodeMap[n], body: handlerOf[n], w: FREQ[n] || 20 }));
-    // Weighted random order: opcode nóng có xác suất được xếp sớm cao hơn,
-    // nhưng mỗi build có một dispatch chain riêng thay vì thứ tự tĩnh theo FREQ.
-    for (const entry of entries) {
-      const sample = randomInteger(1, 1000000) / 1000000;
-      entry.order = -Math.log(sample) / entry.w;
-    }
-    entries.sort((a, b) => a.order - b.order);
-    chains[bk] = 'if ' + entries.map(e => `__op==${e.num} then ${e.body}`).join(' elseif ') + ` else ${luaErrBytes('Invalid virtual instruction')} end`;
+    chains[bk] = buildWeightedDispatchTree(entries, '__invalidOpcode()');
   }
   return chains;
 }
@@ -3596,6 +3618,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__selfGuard(__PROGRAM)',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
     `local __route=${routeLiteral}`,
+    `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
     'local function __VM(__p,__arguments,__up,...)',
     'local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
@@ -3606,7 +3629,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __fg=(__opRaw*31+(__a%65521)*17+(__b%65521)*23+(__c%65521)*43+(__d%65521)*59+__pcIdx*71+__K8*97+__K9*131)%65521',
     `if __p[13][__pcIdx]~=__fg then ${luaErrBytes('Flow integrity')} end`,
     'local __bk=__route[__op]',
-    `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} elseif __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end else if __bk==1 then ${chainsONYX[1]} elseif __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end`,
+    `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
