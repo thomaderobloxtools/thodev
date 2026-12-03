@@ -3654,7 +3654,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     ...layer2,
     'end;return __INNER(...)',
     'end;return __MIDDLE(...)',
-    'end;return __OUTER(__CAPSULE(function(level) if getfenv then return getfenv(level) end end),...)'
+    'end;return __OUTER(__CAPSULE(function(level) local __GETENV=getfenv;if __GETENV then return __GETENV(level) end end),...)'
   ].join(' ');
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
