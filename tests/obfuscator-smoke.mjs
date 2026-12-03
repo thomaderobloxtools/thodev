@@ -453,6 +453,8 @@ try {
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
+    assert.ok(!/\\b[A-Za-z_][A-Za-z0-9_]*\\s*\\(\\s*getfenv\\s*\\)/.test(output),
+      testCase.name + ': getfenv must not be passed directly as the capsule argument');
     assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
       testCase.name + ': empty global environment fallback must not be emitted');
     assert.ok(!/\bmath\s*\.\s*floor\b/.test(output),
