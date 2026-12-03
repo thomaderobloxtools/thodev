@@ -622,11 +622,13 @@ try {
   for (let i = 1; i <= 120; i++) randomizedExpectedTotal += i % 3 === 0 ? i * 2 : i;
   const randomizedExpected = randomizedExpectedTotal + '\t' + 'THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'.length;
   const randomizedOutputs = new Set();
+  let randomizedOutputBytes = 0;
   const randomizedStartedAt = process.hrtime.bigint();
   let randomizedExecutionMs = 0;
   for (let iteration = 0; iteration < 5; iteration++) {
     const randomizedOutput = await obfuscateLua(randomizedSource, { language: 'lua51', runtimeProtection: true });
     randomizedOutputs.add(randomizedOutput);
+    randomizedOutputBytes += Buffer.byteLength(randomizedOutput, 'utf8');
     assert.ok(!randomizedOutput.includes('THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'), 'randomized string sentinel must remain encrypted');
     const randomizedPath = join(temporaryDirectory, 'randomized-build-' + iteration + '.lua');
     await writeFile(randomizedPath, randomizedOutput, 'utf8');
@@ -637,7 +639,7 @@ try {
   }
   const randomizedObfuscationMs = Number(process.hrtime.bigint() - randomizedStartedAt) / 1000000 - randomizedExecutionMs;
   assert.ok(randomizedOutputs.size > 1, 'independent builds must produce polymorphic outputs');
-  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\n');
+  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\n');
 
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
