@@ -67,8 +67,8 @@ const cases = [
   },
   {
     name: 'luau-const-attributes-and-type-functions',
-    source: '@native\\nconst function double<T>(value: T): T\\n  return value + value\\nend\\ntype function Identity<T>(value: type<T>)\\n  return value\\nend\\ntype NumberAlias = Identity<number>\\nconst base: NumberAlias = 21\\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\\n  return value * 2\\nend\\nlocal native = @native function(value: number): number return value + 1 end\\nprint(double(base), mapped(21), native(41))',
-    expected: '42\\t42\\t42',
+    source: '@native\nconst function double<T>(value: T): T\n  return value + value\nend\ntype function Identity<T>(value: type<T>)\n  return value\nend\ntype NumberAlias = Identity<number>\nconst base: NumberAlias = 21\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\n  return value * 2\nend\nlocal native = @native function(value: number): number return value + 1 end\nprint(double(base), mapped(21), native(41))',
+    expected: '42\t42\t42',
     language: 'auto'
   },
   {
@@ -617,10 +617,10 @@ try {
     'end',
     'local marker = "THODEV_RANDOMIZED_BUILD_SENTINEL_9C71"',
     'print(total, #marker)'
-  ].join('\\n');
+  ].join('\n');
   let randomizedExpectedTotal = 0;
   for (let i = 1; i <= 120; i++) randomizedExpectedTotal += i % 3 === 0 ? i * 2 : i;
-  const randomizedExpected = randomizedExpectedTotal + '\\t' + 'THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'.length;
+  const randomizedExpected = randomizedExpectedTotal + '\t' + 'THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'.length;
   const randomizedOutputs = new Set();
   const randomizedStartedAt = process.hrtime.bigint();
   let randomizedExecutionMs = 0;
@@ -637,7 +637,7 @@ try {
   }
   const randomizedObfuscationMs = Number(process.hrtime.bigint() - randomizedStartedAt) / 1000000 - randomizedExecutionMs;
   assert.ok(randomizedOutputs.size > 1, 'independent builds must produce polymorphic outputs');
-  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\\n');
+  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\n');
 
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
