@@ -158,6 +158,9 @@ function detectLuauSyntax(tokens) {
   for (let i = 0; i < sig.length; i++) {
     const t = sig[i], next = sig[i + 1], after = sig[i + 2];
     if (t.value === '@') return t;
+    if (isValue(t, 'const') && (isValue(next, 'function') || (isId(next) && ['=', ':', ','].includes(after?.value)))) return t;
+    if (isValue(t, 'type') && isValue(next, 'function')) return t;
+    if (isValue(t, 'export') && isValue(next, 'type') && isValue(after, 'function')) return t;
     const labelOpen = t.value === '::' && next?.type === 'IDENTIFIER' && after?.value === '::' &&
       (!sig[i - 1] || sig[i - 1].line < t.line || [';', 'then', 'do', 'else', 'elseif'].includes(sig[i - 1].value));
     const labelClose = t.value === '::' && sig[i - 1]?.type === 'IDENTIFIER' && sig[i - 2]?.value === '::';
@@ -719,6 +722,34 @@ class LuaParser {
   skipGenericsIfAny() {
     if (this.check('<')) this.skipBalanced('<', '>');
   }
+  parseFunctionAttributes() {
+    const attributes = [];
+    while (this.match('@')) {
+      if (this.match('[')) {
+        if (this.check(']')) raiseTokenError(this.current(), 'Danh sách thuộc tính Luau không được để trống.');
+        while (!this.check(']') && this.current().type !== 'EOF') {
+          const attribute = this.expectIdentifier();
+          if (!['native', 'deprecated'].includes(attribute.value)) {
+            raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
+          }
+          attributes.push(attribute.value);
+          if (this.check('(')) this.skipBalanced('(', ')');
+          else if (this.current().type === 'STRING') this.advance();
+          else if (this.check('{')) this.skipBalanced('{', '}');
+          if (!this.match(',')) break;
+        }
+        this.expect(']');
+      } else {
+        const attribute = this.expectIdentifier();
+        if (!['native', 'deprecated'].includes(attribute.value)) {
+          raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
+        }
+        attributes.push(attribute.value);
+        if (this.check('(')) this.skipBalanced('(', ')');
+      }
+    }
+    return attributes;
+  }
   parse() { const body = this.parseBlock(new Set(['<eof>'])); this.expect('<eof>'); return { type: 'Chunk', body }; }
   parseBlock(stops) {
     const s = [];
@@ -731,13 +762,34 @@ class LuaParser {
   }
   parseStatement() {
     const token = this.current();
-    if (this.match('@')) {
-      const attribute = this.expectIdentifier();
-      if (!['native', 'deprecated'].includes(attribute.value)) {
-        raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
+    if (this.check('@')) {
+      this.parseFunctionAttributes();
+      const nextIsFunction = this.check('function');
+      const nextIsLocalFunction = this.check('local') && this.peek().value === 'function';
+      if (!nextIsFunction && !nextIsLocalFunction) {
+        raiseTokenError(this.current(), 'Thuộc tính Luau chỉ có thể đứng trước khai báo hàm.');
       }
-      if (this.check('(')) this.skipBalanced('(', ')');
       return this.parseStatement();
+    }
+    if (this.check('const') && this.dialect === 'luau') {
+      this.advance();
+      if (this.match('function')) {
+        const name = this.expectIdentifier();
+        this.skipGenericsIfAny();
+        const functionNode = this.parseFunctionBody(false);
+        return { type: 'LocalFunction', name: name.value, functionNode, isConst: true, token };
+      }
+      const names = [];
+      const readName = () => {
+        const name = this.expectIdentifier();
+        names.push(name.value);
+        if (this.match(':')) this.skipType();
+      };
+      readName();
+      while (this.match(',')) readName();
+      if (!this.match('=')) raiseTokenError(this.current(), 'Luau const declarations require an initializer.');
+      const values = this.parseExpressionList();
+      return { type: 'Local', names, attributes: names.map(() => 'const'), values, token };
     }
     if (this.match('local')) {
       if (this.match('function')) {
@@ -846,6 +898,23 @@ class LuaParser {
     if (this.check('continue') && this.current().type === 'KEYWORD') {
       const t = this.advance();
       return { type: 'Continue', token: t };
+    }
+    if (this.check('type') && this.current().type === 'IDENTIFIER' && this.peek().value === 'function') {
+      this.advance();
+      this.advance();
+      this.expectIdentifier();
+      this.skipGenericsIfAny();
+      this.parseFunctionBody(false);
+      return { type: 'Nop', token };
+    }
+    if (this.check('export') && this.peek().value === 'type' && this.tokens[this.index + 2]?.value === 'function') {
+      this.advance();
+      this.advance();
+      this.advance();
+      this.expectIdentifier();
+      this.skipGenericsIfAny();
+      this.parseFunctionBody(false);
+      return { type: 'Nop', token };
     }
     if (this.check('type') && this.current().type === 'IDENTIFIER' && this.peek().type === 'IDENTIFIER') {
       this.advance(); this.advance(); this.skipGenericsIfAny();
@@ -990,6 +1059,12 @@ class LuaParser {
         return expression;
       });
       result = { type: 'InterpolatedString', parts, token };
+    }
+    else if (this.check('@')) {
+      this.parseFunctionAttributes();
+      this.expect('function');
+      this.skipGenericsIfAny();
+      result = this.parseFunctionBody(false);
     }
     else if (this.match('function')) {
       this.skipGenericsIfAny();
@@ -1846,6 +1921,7 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'LocalFunction') {
       const r = this.declareLocal(s.name);
+      if (s.isConst && this.locals.length > 0) this.locals[this.locals.length - 1].isConst = true;
       if (this.loopStack.length > 0) this.emit('NEWBOX', r);
       this.emit('LOADNIL', r);
       const fi = this.compileChild(s.functionNode);
