@@ -453,6 +453,12 @@ try {
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
+    for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
+      assert.ok(!output.includes(oldRoundConstant),
+        testCase.name + ': fixed ARX round constant leaked into generated output');
+    }
+    assert.ok(!output.includes('0123456789abcdefghijklmnopqrstuv'),
+      testCase.name + ': internal 32-bit XOR width marker should not be emitted');
     assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(output),
       testCase.name + ': getfenv must not be passed directly as the capsule argument');
     assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
