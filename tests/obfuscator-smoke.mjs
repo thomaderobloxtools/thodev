@@ -20,7 +20,7 @@ assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Inpu
 assert.ok(botSource.includes("status: 'idle'"), 'bot presence must use Discord idle status');
 assert.ok(botSource.includes("Wait Process...\\n[' + bar + '] ' + normalized + '%';"), 'progress must show the Wait Process label, ten-cell bar and percentage');
 assert.ok(botSource.includes('Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))'), 'progress percentage must be clamped to 0-100');
-assert.equal((botSource.match(/allowedMentions: \\{ parse: \\[\\] \\}/g) || []).length, 3, 'all user-derived error replies must disable mention parsing');
+assert.equal(botSource.split('allowedMentions: { parse: [] }').length - 1, 3, 'all user-derived error replies must disable mention parsing');
 assert.ok(!botSource.includes("status: 'online'"), 'bot presence must not use online status');
 assert.ok(botSource.includes("interaction.options.getString('option', true)"), 'choice must be required');
 assert.ok(botSource.includes("rawSource.length >= INPUT_CODE_MAX_LENGTH"), 'modal must warn at Discord’s hard character limit');
