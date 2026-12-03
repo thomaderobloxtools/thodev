@@ -3983,7 +3983,8 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  flattenControlFlow(prototype, randomInteger(2, 3));
+  const cffPassCount = prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
+  flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
