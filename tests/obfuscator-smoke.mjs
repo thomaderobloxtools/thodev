@@ -461,6 +461,8 @@ try {
       testCase.name + ': internal 32-bit XOR width marker should not be emitted');
     assert.ok(!/(?:__ERR|error)\s*\(\s*["']E4[123]["']\s*,\s*0\s*\)/.test(output),
       testCase.name + ': fixed bootstrap failure marker leaked into a decoder error branch');
+    assert.ok(!/\\berror\\s*\\(/.test(output),
+      testCase.name + ': bootstrap decoder must use the captured error function, not a global lookup');
     assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(output),
       testCase.name + ': getfenv must not be passed directly as the capsule argument');
     assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
