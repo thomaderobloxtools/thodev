@@ -438,7 +438,7 @@ client.once(Events.ClientReady, readyClient => {
       name: '/help | /obfuscate',
       type: ActivityType.Playing
     }],
-    status: 'online'
+    status: 'idle'
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
