@@ -145,11 +145,11 @@ function pumpQueue() {
 }
 
 function makeProgressMessage(percent) {
-  const filled = Math.max(0, Math.min(10, Math.round(percent / 10)));
+  const normalized = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  const filled = Math.max(0, Math.min(10, Math.round(normalized / 10)));
   const bar = '▓'.repeat(filled) + '░'.repeat(10 - filled);
-  return 'Wait for obfuscator...\n[' + bar + ']';
+  return 'Wait Process...\n[' + bar + '] ' + normalized + '%';
 }
-
 function formatBytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
@@ -403,7 +403,8 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
 
     const reply = {
       content: 'Obfuscation failed: ' + message,
-      files: []
+      files: [],
+      allowedMentions: { parse: [] }
     };
 
     if (replied) {
@@ -534,9 +535,9 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.isRepliable()) {
       if (interaction.replied || interaction.deferred) {
-        await interaction.editReply({ content: message, files: [] }).catch(() => {});
+        await interaction.editReply({ content: message, files: [], allowedMentions: { parse: [] } }).catch(() => {});
       } else {
-        await interaction.reply({ content: message }).catch(() => {});
+        await interaction.reply({ content: message, allowedMentions: { parse: [] } }).catch(() => {});
       }
     }
   }

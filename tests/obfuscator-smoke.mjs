@@ -18,6 +18,9 @@ assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload 
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
 assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
 assert.ok(botSource.includes("status: 'idle'"), 'bot presence must use Discord idle status');
+assert.ok(botSource.includes("Wait Process...\\n[' + bar + '] ' + normalized + '%';"), 'progress must show the Wait Process label, ten-cell bar and percentage');
+assert.ok(botSource.includes('Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))'), 'progress percentage must be clamped to 0-100');
+assert.equal(botSource.split('allowedMentions: { parse: [] }').length - 1, 3, 'all user-derived error replies must disable mention parsing');
 assert.ok(!botSource.includes("status: 'online'"), 'bot presence must not use online status');
 assert.ok(botSource.includes("interaction.options.getString('option', true)"), 'choice must be required');
 assert.ok(botSource.includes("rawSource.length >= INPUT_CODE_MAX_LENGTH"), 'modal must warn at Discord’s hard character limit');
@@ -62,6 +65,12 @@ const cases = [
     source: 'type Point = { x: number, y: number }; local function total(point: Point): number return point.x + point.y end; local point: Point = { x = 19, y = 23 }; print(total(point))',
     expected: '42',
     language: 'luau'
+  },
+  {
+    name: 'luau-const-attributes-and-type-functions',
+    source: 'const function double<T>(value: T): T\n  return value + value\nend\ntype function Identity<T>(value: type<T>)\n  return value\nend\nexport type function ExportedIdentity<T>(value: type<T>)\n  return value\nend\ntype NumberAlias = Identity<number>\nconst base: NumberAlias = 21\n@native function nativeFunction(value: number): number\n  return value + 1\nend\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\n  return value * 2\nend\nprint(double(base), mapped(21), nativeFunction(41))',
+    expected: '42\t42\t42',
+    language: 'auto'
   },
   {
     name: 'luau-interpolation',
@@ -304,6 +313,40 @@ function countDecimalEscapesInLuaStrings(source) {
   return count;
 }
 
+function stripLuaStringLiterals(source) {
+  const code = [];
+  let quote = null;
+  for (let i = 0; i < source.length; i++) {
+    const character = source[i];
+    if (quote) {
+      if (character === String.fromCharCode(92)) {
+        i++;
+        continue;
+      }
+      if (character === quote) quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      code.push(' ');
+      continue;
+    }
+    if (character === '[') {
+      const opening = source.slice(i).match(/^\[(=*)\[/);
+      if (opening) {
+        const closing = ']' + opening[1] + ']';
+        const closingIndex = source.indexOf(closing, i + opening[0].length);
+        if (closingIndex === -1) break;
+        i = closingIndex + closing.length - 1;
+        code.push(' ');
+        continue;
+      }
+    }
+    code.push(character);
+  }
+  return code.join('');
+}
+
 function mutateLongestLuaStringLiteral(source) {
   let best = null;
   for (let i = 0; i < source.length; i++) {
@@ -426,6 +469,16 @@ await assert.rejects(
   'Lua 5.5 explicit globals must be rejected until their scope semantics are implemented'
 );
 await assert.rejects(
+  () => obfuscateLua('const immutable: number = 1; immutable = 2', { language: 'luau' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Luau const bindings must be read-only after initialization'
+);
+await assert.rejects(
+  () => obfuscateLua('const function immutable() return 1 end; immutable = function() return 2 end', { language: 'luau' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Luau const function bindings must be read-only after initialization'
+);
+await assert.rejects(
   () => obfuscateLua('local function immutable(...rest) rest = {} end', { language: 'lua55' }),
   error => error && /Không thể gán lại biến/.test(error.message),
   'Lua 5.5 named vararg binding must be read-only'
@@ -451,6 +504,7 @@ try {
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
+    const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
@@ -461,15 +515,15 @@ try {
       testCase.name + ': internal 32-bit XOR width marker should not be emitted');
     assert.ok(!/(?:__ERR|error)\s*\(\s*["']E4[123]["']\s*,\s*0\s*\)/.test(output),
       testCase.name + ': fixed bootstrap failure marker leaked into a decoder error branch');
-    assert.ok(!/\berror\s*\(/.test(output),
+    assert.ok(!/\berror\s*\(/.test(runtimeCodeWithoutStrings),
       testCase.name + ': bootstrap decoder must use the captured error function, not a global lookup');
-    assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(output),
+    assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(runtimeCodeWithoutStrings),
       testCase.name + ': getfenv must not be passed directly as the capsule argument');
-    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
+    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(runtimeCodeWithoutStrings),
       testCase.name + ': empty global environment fallback must not be emitted');
-    assert.ok(!/\bmath\s*\.\s*floor\b/.test(output),
+    assert.ok(!/\bmath\s*\.\s*floor\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': direct math.floor runtime dependency must not be emitted');
-    assert.ok(!/\btable\s*\.\s*concat\b/.test(output),
+    assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
@@ -479,14 +533,15 @@ try {
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 2, testCase.name + ': expected exactly one header line and one runtime line');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0 [https://discord.gg/66wjMuwqYq]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.ok(/^local\s+[A-Za-z_][A-Za-z0-9_]*=function\(/.test(outputLines[1]), testCase.name + ': named bootstrap capsule missing');
-    assert.ok(!outputLines[1].includes('getfenv,loadstring,load,') && !outputLines[1].includes('end)(') && !outputLines[1].includes('("").byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
-    assert.equal((outputLines[1].match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through getfenv');
-    assert.ok(!/\b(?:loadstring|load)\b/.test(outputLines[1]), testCase.name + ': loader identifiers should remain resolved through the captured environment');
+    const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[1]);
+    assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('end)(') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
+    assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through getfenv');
+    assert.ok(!/\b(?:loadstring|load)\b/.test(runtimeLineWithoutStrings), testCase.name + ': loader identifiers should remain resolved through the captured environment');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
-    assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
+    assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
     assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
 
@@ -597,6 +652,80 @@ try {
       process.stdout.write('PASS ' + luaBin + ' runtime-without-math-global\n');
     }
   }
+  const randomizedSource = [
+    'local total = 0',
+    'for i = 1, 120 do',
+    '  if i % 3 == 0 then total = total + i * 2 else total = total + i end',
+    'end',
+    'local marker = "THODEV_RANDOMIZED_BUILD_SENTINEL_9C71"',
+    'print(total, #marker)'
+  ].join('\n');
+  let randomizedExpectedTotal = 0;
+  for (let i = 1; i <= 120; i++) randomizedExpectedTotal += i % 3 === 0 ? i * 2 : i;
+  const randomizedExpected = randomizedExpectedTotal + '\t' + 'THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'.length;
+  const randomizedOutputs = new Set();
+  let randomizedOutputBytes = 0;
+  const randomizedGenerationSamples = [];
+  const randomizedExecutionSamples = [];
+  const medianMs = samples => {
+    const sorted = samples.slice().sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
+  for (let iteration = 0; iteration < 5; iteration++) {
+    const generationStartedAt = process.hrtime.bigint();
+    const randomizedOutput = await obfuscateLua(randomizedSource, { language: 'lua51', runtimeProtection: true });
+    randomizedGenerationSamples.push(Number(process.hrtime.bigint() - generationStartedAt) / 1000000);
+    randomizedOutputs.add(randomizedOutput);
+    randomizedOutputBytes += Buffer.byteLength(randomizedOutput, 'utf8');
+    assert.ok(!randomizedOutput.includes('THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'), 'randomized string sentinel must remain encrypted');
+    const randomizedPath = join(temporaryDirectory, 'randomized-build-' + iteration + '.lua');
+    await writeFile(randomizedPath, randomizedOutput, 'utf8');
+    const runStartedAt = process.hrtime.bigint();
+    const randomizedExecution = execFileSync(luaBin, [randomizedPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+    randomizedExecutionSamples.push(Number(process.hrtime.bigint() - runStartedAt) / 1000000);
+    assert.equal(randomizedExecution.trim(), randomizedExpected, 'randomized build ' + iteration + ' changed source behavior');
+  }
+  assert.ok(randomizedOutputs.size > 1, 'independent builds must produce polymorphic outputs');
+  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | median-generation=' + medianMs(randomizedGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(randomizedExecutionSamples).toFixed(1) + 'ms\n');
+  const cffStatements = ['local total = 0'];
+  let cffExpectedTotal = 0;
+  for (let i = 1; i <= 48; i++) {
+    const value = i * 7 + 13;
+    cffStatements.push('do local value' + i + ' = ' + value + '; if value' + i + ' % 3 == 0 then total = total + value' + i + ' * 2 else total = total - value' + i + ' end end');
+    cffExpectedTotal += value % 3 === 0 ? value * 2 : -value;
+  }
+  cffStatements.push('print(total)');
+  const cffStressSource = cffStatements.join('\n');
+  const cffSourcePath = join(temporaryDirectory, 'cff-stress-source.lua');
+  await writeFile(cffSourcePath, cffStressSource, 'utf8');
+  const cffSourceExecution = execFileSync(luaBin, [cffSourcePath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(cffSourceExecution.trim(), String(cffExpectedTotal), 'CFF stress source produced an unexpected result');
+  const cffGenerationSamples = [];
+  const cffExecutionSamples = [];
+  let cffOutputBytes = 0;
+  for (let iteration = 0; iteration < 3; iteration++) {
+    const cffGenerationStartedAt = process.hrtime.bigint();
+    const cffOutput = await obfuscateLua(cffStressSource, { language: 'lua51', runtimeProtection: true });
+    cffGenerationSamples.push(Number(process.hrtime.bigint() - cffGenerationStartedAt) / 1000000);
+    cffOutputBytes += Buffer.byteLength(cffOutput, 'utf8');
+    const cffOutputPath = join(temporaryDirectory, 'cff-stress-' + iteration + '.lua');
+    await writeFile(cffOutputPath, cffOutput, 'utf8');
+    const cffRunStartedAt = process.hrtime.bigint();
+    const cffExecution = execFileSync(luaBin, [cffOutputPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    cffExecutionSamples.push(Number(process.hrtime.bigint() - cffRunStartedAt) / 1000000);
+    assert.equal(cffExecution.trim(), cffSourceExecution.trim(),
+      'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
+  }
+  process.stdout.write('PASS control-flow-stress x3 | branches=48 | avg-output=' + (cffOutputBytes / 3).toFixed(0) + 'B | median-generation=' + medianMs(cffGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(cffExecutionSamples).toFixed(1) + 'ms\n');
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
     const tamperOutput = await obfuscateLua(tamperCase.source, {

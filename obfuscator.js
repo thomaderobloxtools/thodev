@@ -158,6 +158,9 @@ function detectLuauSyntax(tokens) {
   for (let i = 0; i < sig.length; i++) {
     const t = sig[i], next = sig[i + 1], after = sig[i + 2];
     if (t.value === '@') return t;
+    if (isValue(t, 'const') && (isValue(next, 'function') || (isId(next) && ['=', ':', ','].includes(after?.value)))) return t;
+    if (isValue(t, 'type') && isValue(next, 'function')) return t;
+    if (isValue(t, 'export') && isValue(next, 'type') && isValue(after, 'function')) return t;
     const labelOpen = t.value === '::' && next?.type === 'IDENTIFIER' && after?.value === '::' &&
       (!sig[i - 1] || sig[i - 1].line < t.line || [';', 'then', 'do', 'else', 'elseif'].includes(sig[i - 1].value));
     const labelClose = t.value === '::' && sig[i - 1]?.type === 'IDENTIFIER' && sig[i - 2]?.value === '::';
@@ -719,6 +722,34 @@ class LuaParser {
   skipGenericsIfAny() {
     if (this.check('<')) this.skipBalanced('<', '>');
   }
+  parseFunctionAttributes() {
+    const attributes = [];
+    while (this.match('@')) {
+      if (this.match('[')) {
+        if (this.check(']')) raiseTokenError(this.current(), 'Danh sách thuộc tính Luau không được để trống.');
+        while (!this.check(']') && this.current().type !== 'EOF') {
+          const attribute = this.expectIdentifier();
+          if (!['native', 'deprecated'].includes(attribute.value)) {
+            raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
+          }
+          attributes.push(attribute.value);
+          if (this.check('(')) this.skipBalanced('(', ')');
+          else if (this.current().type === 'STRING') this.advance();
+          else if (this.check('{')) this.skipBalanced('{', '}');
+          if (!this.match(',')) break;
+        }
+        this.expect(']');
+      } else {
+        const attribute = this.expectIdentifier();
+        if (!['native', 'deprecated'].includes(attribute.value)) {
+          raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
+        }
+        attributes.push(attribute.value);
+        if (this.check('(')) this.skipBalanced('(', ')');
+      }
+    }
+    return attributes;
+  }
   parse() { const body = this.parseBlock(new Set(['<eof>'])); this.expect('<eof>'); return { type: 'Chunk', body }; }
   parseBlock(stops) {
     const s = [];
@@ -731,13 +762,34 @@ class LuaParser {
   }
   parseStatement() {
     const token = this.current();
-    if (this.match('@')) {
-      const attribute = this.expectIdentifier();
-      if (!['native', 'deprecated'].includes(attribute.value)) {
-        raiseTokenError(attribute, 'Thuộc tính Luau chưa được hỗ trợ: @' + attribute.value);
+    if (this.check('@')) {
+      this.parseFunctionAttributes();
+      const nextIsFunction = this.check('function');
+      const nextIsLocalFunction = this.check('local') && this.peek().value === 'function';
+      if (!nextIsFunction && !nextIsLocalFunction) {
+        raiseTokenError(this.current(), 'Thuộc tính Luau chỉ có thể đứng trước khai báo hàm.');
       }
-      if (this.check('(')) this.skipBalanced('(', ')');
       return this.parseStatement();
+    }
+    if (this.check('const') && this.dialect === 'luau') {
+      this.advance();
+      if (this.match('function')) {
+        const name = this.expectIdentifier();
+        this.skipGenericsIfAny();
+        const functionNode = this.parseFunctionBody(false);
+        return { type: 'LocalFunction', name: name.value, functionNode, isConst: true, token };
+      }
+      const names = [];
+      const readName = () => {
+        const name = this.expectIdentifier();
+        names.push(name.value);
+        if (this.match(':')) this.skipType();
+      };
+      readName();
+      while (this.match(',')) readName();
+      if (!this.match('=')) raiseTokenError(this.current(), 'Luau const declarations require an initializer.');
+      const values = this.parseExpressionList();
+      return { type: 'Local', names, attributes: names.map(() => 'const'), values, token };
     }
     if (this.match('local')) {
       if (this.match('function')) {
@@ -846,6 +898,23 @@ class LuaParser {
     if (this.check('continue') && this.current().type === 'KEYWORD') {
       const t = this.advance();
       return { type: 'Continue', token: t };
+    }
+    if (this.check('type') && this.current().type === 'IDENTIFIER' && this.peek().value === 'function') {
+      this.advance();
+      this.advance();
+      this.expectIdentifier();
+      this.skipGenericsIfAny();
+      this.parseFunctionBody(false);
+      return { type: 'Nop', token };
+    }
+    if (this.check('export') && this.peek().value === 'type' && this.tokens[this.index + 2]?.value === 'function') {
+      this.advance();
+      this.advance();
+      this.advance();
+      this.expectIdentifier();
+      this.skipGenericsIfAny();
+      this.parseFunctionBody(false);
+      return { type: 'Nop', token };
     }
     if (this.check('type') && this.current().type === 'IDENTIFIER' && this.peek().type === 'IDENTIFIER') {
       this.advance(); this.advance(); this.skipGenericsIfAny();
@@ -990,6 +1059,12 @@ class LuaParser {
         return expression;
       });
       result = { type: 'InterpolatedString', parts, token };
+    }
+    else if (this.check('@')) {
+      this.parseFunctionAttributes();
+      this.expect('function');
+      this.skipGenericsIfAny();
+      result = this.parseFunctionBody(false);
     }
     else if (this.match('function')) {
       this.skipGenericsIfAny();
@@ -1846,6 +1921,7 @@ class LuaBytecodeCompiler {
     }
     if (s.type === 'LocalFunction') {
       const r = this.declareLocal(s.name);
+      if (s.isConst && this.locals.length > 0) this.locals[this.locals.length - 1].isConst = true;
       if (this.loopStack.length > 0) this.emit('NEWBOX', r);
       this.emit('LOADNIL', r);
       const fi = this.compileChild(s.functionNode);
@@ -2183,11 +2259,10 @@ function flattenControlFlow(prototype, passes = 2) {
   let changed = false;
   for (let pass = 0; pass < passes; pass++) {
     const walk = p => {
-      flattenControlFlowPrototype(p, pass + 1);
+      if (flattenControlFlowPrototype(p, pass + 1)) changed = true;
       for (const child of p.functions || []) walk(child);
     };
     walk(prototype);
-    changed = true;
   }
   return changed;
 }
@@ -2881,10 +2956,10 @@ function applyVmInstructionMutation(prototype) {
       const name = p.soa.opcodes[i];
       if (stackFamily) {
         const stackVariant = VM_STACK_BY_BASE[name];
-        if (stackVariant && randomInteger(0, 99) < 74) p.soa.opcodes[i] = stackVariant;
+        if (stackVariant && randomInteger(0, 99) < 80) p.soa.opcodes[i] = stackVariant;
       } else {
         const polyVariant = VM_POLYMORPHIC_BY_BASE[name];
-        if (polyVariant && randomInteger(0, 99) < 58) p.soa.opcodes[i] = polyVariant;
+        if (polyVariant && randomInteger(0, 99) < 66) p.soa.opcodes[i] = polyVariant;
       }
     }
     for (const child of p.functions || []) visit(child);
@@ -2911,7 +2986,7 @@ function injectJunkCode(p) {
 
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
-  const maxJunk = Math.min(Math.floor(n * 0.32) + 16, 9000);
+  const maxJunk = Math.min(Math.floor(n * 0.34) + 16, 9000);
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
@@ -2945,7 +3020,7 @@ function injectJunkPrototype(p) {
   let inserted = leadingJunk;
   for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
   for (let i = 0; i < n; i++) {
-    if (inserted < maxJunk && randomInteger(0, 99) < 20) {
+    if (inserted < maxJunk && randomInteger(0, 99) < 22) {
       const j = makeJunk();
       // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
       // tránh nil arithmetic khi register chưa từng được ghi
@@ -3436,7 +3511,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const bootstrapLiteralPool = { values: [], ids: new Map() };
   activeBootstrapLiteralPool = bootstrapLiteralPool;
   try {
-  const payloadFragmentCount = Math.min(12, Math.max(6, Math.ceil(encodedPayload.length / 18000)));
+  const payloadFragmentCount = Math.min(16, Math.max(8, Math.ceil(encodedPayload.length / 14000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
   const payloadAssignments = payloadFragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
   const payloadAlphaKey = randomInteger(1, 255);
@@ -3693,7 +3768,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const typeFixedSrc = replaceTypeCalls(runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.0 [https://discord.gg/66wjMuwqYq]\n' + renamedRuntime;
+  const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\n' + renamedRuntime;
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -3908,7 +3983,8 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  flattenControlFlow(prototype, 2);
+  const cffPassCount = prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
+  flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
