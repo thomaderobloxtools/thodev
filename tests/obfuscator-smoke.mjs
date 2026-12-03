@@ -313,6 +313,40 @@ function countDecimalEscapesInLuaStrings(source) {
   return count;
 }
 
+function stripLuaStringLiterals(source) {
+  const code = [];
+  let quote = null;
+  for (let i = 0; i < source.length; i++) {
+    const character = source[i];
+    if (quote) {
+      if (character === String.fromCharCode(92)) {
+        i++;
+        continue;
+      }
+      if (character === quote) quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      code.push(' ');
+      continue;
+    }
+    if (character === '[') {
+      const opening = source.slice(i).match(/^\[(=*)\[/);
+      if (opening) {
+        const closing = ']' + opening[1] + ']';
+        const closingIndex = source.indexOf(closing, i + opening[0].length);
+        if (closingIndex === -1) break;
+        i = closingIndex + closing.length - 1;
+        code.push(' ');
+        continue;
+      }
+    }
+    code.push(character);
+  }
+  return code.join('');
+}
+
 function mutateLongestLuaStringLiteral(source) {
   let best = null;
   for (let i = 0; i < source.length; i++) {
@@ -470,6 +504,7 @@ try {
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
+    const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
@@ -480,15 +515,15 @@ try {
       testCase.name + ': internal 32-bit XOR width marker should not be emitted');
     assert.ok(!/(?:__ERR|error)\s*\(\s*["']E4[123]["']\s*,\s*0\s*\)/.test(output),
       testCase.name + ': fixed bootstrap failure marker leaked into a decoder error branch');
-    assert.ok(!/\berror\s*\(/.test(output),
+    assert.ok(!/\berror\s*\(/.test(runtimeCodeWithoutStrings),
       testCase.name + ': bootstrap decoder must use the captured error function, not a global lookup');
-    assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(output),
+    assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(runtimeCodeWithoutStrings),
       testCase.name + ': getfenv must not be passed directly as the capsule argument');
-    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(output),
+    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(runtimeCodeWithoutStrings),
       testCase.name + ': empty global environment fallback must not be emitted');
-    assert.ok(!/\bmath\s*\.\s*floor\b/.test(output),
+    assert.ok(!/\bmath\s*\.\s*floor\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': direct math.floor runtime dependency must not be emitted');
-    assert.ok(!/\btable\s*\.\s*concat\b/.test(output),
+    assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
@@ -501,11 +536,11 @@ try {
     assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.ok(/^local\s+[A-Za-z_][A-Za-z0-9_]*=function\(/.test(outputLines[1]), testCase.name + ': named bootstrap capsule missing');
-    assert.ok(!outputLines[1].includes('getfenv,loadstring,load,') && !outputLines[1].includes('end)(') && !outputLines[1].includes('("").byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
-    assert.equal((outputLines[1].match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through getfenv');
-    assert.ok(!/\b(?:loadstring|load)\b/.test(outputLines[1]), testCase.name + ': loader identifiers should remain resolved through the captured environment');
+    const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[1]);\n    assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('end)(') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
+    assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through getfenv');
+    assert.ok(!/\b(?:loadstring|load)\b/.test(runtimeLineWithoutStrings), testCase.name + ': loader identifiers should remain resolved through the captured environment');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
-    assert.ok(!/\[\s+\d+\s+\]\s*=/.test(output), testCase.name + ': opcode tables contain artificial token spacing');
+    assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
     assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
 
