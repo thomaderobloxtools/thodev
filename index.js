@@ -403,7 +403,8 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
 
     const reply = {
       content: 'Obfuscation failed: ' + message,
-      files: []
+      files: [],
+      allowedMentions: { parse: [] }
     };
 
     if (replied) {
@@ -534,9 +535,9 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.isRepliable()) {
       if (interaction.replied || interaction.deferred) {
-        await interaction.editReply({ content: message, files: [] }).catch(() => {});
+        await interaction.editReply({ content: message, files: [], allowedMentions: { parse: [] } }).catch(() => {});
       } else {
-        await interaction.reply({ content: message }).catch(() => {});
+        await interaction.reply({ content: message, allowedMentions: { parse: [] } }).catch(() => {});
       }
     }
   }
