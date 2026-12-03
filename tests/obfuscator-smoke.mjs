@@ -536,7 +536,8 @@ try {
     assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.ok(/^local\s+[A-Za-z_][A-Za-z0-9_]*=function\(/.test(outputLines[1]), testCase.name + ': named bootstrap capsule missing');
-    const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[1]);\n    assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('end)(') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
+    const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[1]);
+    assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('end)(') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list or immediate closure call is still exposed');
     assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through getfenv');
     assert.ok(!/\b(?:loadstring|load)\b/.test(runtimeLineWithoutStrings), testCase.name + ': loader identifiers should remain resolved through the captured environment');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
