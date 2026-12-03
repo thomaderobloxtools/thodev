@@ -67,7 +67,7 @@ const cases = [
   },
   {
     name: 'luau-const-attributes-and-type-functions',
-    source: 'const function double<T>(value: T): T\n  return value + value\nend\ntype function Identity<T>(value: type<T>)\n  return value\nend\ntype NumberAlias = Identity<number>\nconst base: NumberAlias = 21\n@native function nativeFunction(value: number): number\n  return value + 1\nend\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\n  return value * 2\nend\nprint(double(base), mapped(21), nativeFunction(41))',
+    source: 'const function double<T>(value: T): T\n  return value + value\nend\ntype function Identity<T>(value: type<T>)\n  return value\nend\nexport type function ExportedIdentity<T>(value: type<T>)\n  return value\nend\ntype NumberAlias = Identity<number>\nconst base: NumberAlias = 21\n@native function nativeFunction(value: number): number\n  return value + 1\nend\nlocal mapped = @[native, deprecated("superseded")] function(value: number): number\n  return value * 2\nend\nprint(double(base), mapped(21), nativeFunction(41))',
     expected: '42\t42\t42',
     language: 'auto'
   },
@@ -437,6 +437,11 @@ await assert.rejects(
   () => obfuscateLua('const immutable: number = 1; immutable = 2', { language: 'luau' }),
   error => error && /Không thể gán lại biến/.test(error.message),
   'Luau const bindings must be read-only after initialization'
+);
+await assert.rejects(
+  () => obfuscateLua('const function immutable() return 1 end; immutable = function() return 2 end', { language: 'luau' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Luau const function bindings must be read-only after initialization'
 );
 await assert.rejects(
   () => obfuscateLua('local function immutable(...rest) rest = {} end', { language: 'lua55' }),
