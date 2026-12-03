@@ -2293,10 +2293,24 @@ function randomizeRegisterLayout(p) {
 
 // Hằng số round của cipher ARX tự chế (định nghĩa 1 lần, nhúng dưới dạng DECIMAL
 // để tương thích Lua 5.1 vốn không có literal 0x)
-const ARX_RC_A1 = 2654435769;
-const ARX_RC_A2 = 2246822519;
-const ARX_RC_B1 = 3040145981;
-const ARX_RC_B2 = 2722418392;
+const DEFAULT_ARX_CONSTANTS = Object.freeze({
+  A1: 2654435769,
+  A2: 2246822519,
+  B1: 3040145981,
+  B2: 2722418392
+});
+let activeArxConstants = null;
+
+function createBuildArxConstants() {
+  const values = new Set();
+  while (values.size < 4) values.add(randomInteger(1, 0xffffffff));
+  const [A1, A2, B1, B2] = values;
+  return { A1, A2, B1, B2 };
+}
+
+function getArxConstants() {
+  return activeArxConstants || DEFAULT_ARX_CONSTANTS;
+}
 
 function u32(x) { return x >>> 0; }
 function bx32(a, b) { return (u32(a) ^ u32(b)) >>> 0; }
@@ -2327,8 +2341,9 @@ function arxBytesLE(words) {
 // Keystream 16 byte cho block thứ b
 function streamBlock(W0, W1, W2, W3, b) {
   let w0 = W0, w1 = W1, w2 = add32(W2, (b * 65579) % 4294967296), w3 = W3;
-  [w0, w1, w2, w3] = arxHalf(w0, w1, w2, w3, ARX_RC_A1, ARX_RC_A2);
-  [w0, w1, w2, w3] = arxHalf(w0, w1, w2, w3, ARX_RC_B1, ARX_RC_B2);
+  const rc = getArxConstants();
+  [w0, w1, w2, w3] = arxHalf(w0, w1, w2, w3, rc.A1, rc.A2);
+  [w0, w1, w2, w3] = arxHalf(w0, w1, w2, w3, rc.B1, rc.B2);
   return arxBytesLE([w0, w1, w2, w3]);
 }
 
@@ -2365,7 +2380,8 @@ function luaQuotedStringLiteral(value) {
 
 function luaEncodedBootstrapKey(value) {
   const encoded = encodeRuntimeByteStream(new TextEncoder().encode(String(value)));
-  return `__D(${luaQuotedStringLiteral(encoded.encoded)},${encoded.seeds.join(',')},${encoded.length},${luaQuotedStringLiteral(encoded.alphabet)})`;
+  const rc = getArxConstants();
+  return `__D(${luaQuotedStringLiteral(encoded.encoded)},${encoded.seeds.join(',')},${encoded.length},${luaQuotedStringLiteral(encoded.alphabet)},${rc.A1},${rc.A2},${rc.B1},${rc.B2})`;
 }
 
 function createBootstrapAlphabet() {
@@ -2791,10 +2807,11 @@ function encodeConstantByte(value, keys, constantIndex, byteIndex) {
 // để mask phụ thuộc thực sự vào idx)
 function createKeyCapsule(keys, seeds) {
   const values = [keys.firstKey, keys.secondKey, keys.bytecodeKey, keys.operandKey, keys.payloadFirstKey, keys.payloadSecondKey, keys.rollSeed, keys.flowKeyA, keys.flowKeyB];
+  const rc = getArxConstants();
   const capsule = [];
   for (let i = 1; i <= 9; i++) {
-    let [w0, w1, w2, w3] = arxHalf(seeds.sA, seeds.sB, (seeds.sC + i) % 4294967296, seeds.sD, ARX_RC_A1, ARX_RC_A2);
-    [w0, w1, w2, w3] = arxHalf(w0, w1, (w2 + i) % 4294967296, w3, ARX_RC_B1, ARX_RC_B2);
+    let [w0, w1, w2, w3] = arxHalf(seeds.sA, seeds.sB, (seeds.sC + i) % 4294967296, seeds.sD, rc.A1, rc.A2);
+    [w0, w1, w2, w3] = arxHalf(w0, w1, (w2 + i) % 4294967296, w3, rc.B1, rc.B2);
     // mask lấy từ TOÀN BỘ 4 từ trạng thái để mọi bit của idx đều tham gia
     const mask = (w0 + w1 * 3 + w2 * 5 + w3 * 7) % 256;
     capsule.push(xorByte(values[i - 1], mask));
@@ -3515,7 +3532,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     // canary: kiểm tra tính nguyên vẹn của string.byte trước khi giải mật
     `local __cs=0;for __i=1,#__cA do __cs=(__cs+__byte(__cA,__i)*__i)%99991 end;if __cs~=${encodeNumberExpression(canSum, runtimeProtection)} then ${luaErrBytes('Canary mismatch')} end`,
     'local __KC={}for __i=1,9 do __KC[__i]=__byte(__KM,__i) end',
-    `local __capm=function(idx)local w0,w1,w2,w3=__half(__sA*1.0,__sB*1.0,(__sC+idx*1.0)%4294967296.0,__sD*1.0,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,(w2+idx*1.0)%4294967296.0,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);return __floor(w0+__floor(w1)*3.0+__floor(w2)*5.0+__floor(w3)*7.0)%256 end`,
+    `local __capm=function(idx)local w0,w1,w2,w3=__half(__sA*1.0,__sB*1.0,(__sC+idx*1.0)%4294967296.0,__sD*1.0,${encodeNumberExpression(getArxConstants().A1, runtimeProtection)},${encodeNumberExpression(getArxConstants().A2, runtimeProtection)});w0,w1,w2,w3=__half(w0,w1,(w2+idx*1.0)%4294967296.0,w3,${encodeNumberExpression(getArxConstants().B1, runtimeProtection)},${encodeNumberExpression(getArxConstants().B2, runtimeProtection)});return __floor(w0+__floor(w1)*3.0+__floor(w2)*5.0+__floor(w3)*7.0)%256 end`,
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `local __K${i}=__x32(__KC[${i}],__capm(${i}))`),
     '__KC=nil;__KM=nil;__capm=nil',
     // debug removed,
@@ -3525,7 +3542,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __W3=${encodeNumberExpression(W3, runtimeProtection)}`,
     `local __DSEED=${encodeNumberExpression(dseed, runtimeProtection)}`,
     `local __keyD=(__K1*131+__K2*61+__K3*29+__K4*17+7)%65537;local __keyW0=(__K5+__K6*7919+13)%4294967296;local __keyW1=(__K4*104729+__K5*227+5)%4294967296;local __keyW2=(__K6*3571+__K7*101+3)%4294967296;local __keyW3=(__K5*__K6+__K7*__K7+9973)%4294967296;if __DSEED~=__keyD or __W0~=__keyW0 or __W1~=__keyW1 or __W2~=__keyW2 or __W3~=__keyW3 then ${luaErrBytes('Payload key integrity failed')} end`,
-    `local __ksb=function(b)local w0,w1,w2,w3=__half(__W0,__W1,(__W2+__floor(b)*65579.0)%4294967296.0,__W3,${ARX_RC_A1}.0,${ARX_RC_A2}.0);w0,w1,w2,w3=__half(w0,w1,w2,w3,${ARX_RC_B1}.0,${ARX_RC_B2}.0);local ks={};local tt={w0,w1,w2,w3};for i=1,4 do local w=tt[i];ks[(i-1)*4+1]=__floor(w)%256;ks[(i-1)*4+2]=__floor(w/256)%256;ks[(i-1)*4+3]=__floor(w/65536)%256;ks[(i-1)*4+4]=__floor(w/16777216)%256 end;return ks end`,
+    `local __ksb=function(b)local w0,w1,w2,w3=__half(__W0,__W1,(__W2+__floor(b)*65579.0)%4294967296.0,__W3,${encodeNumberExpression(getArxConstants().A1, runtimeProtection)},${encodeNumberExpression(getArxConstants().A2, runtimeProtection)});w0,w1,w2,w3=__half(w0,w1,w2,w3,${encodeNumberExpression(getArxConstants().B1, runtimeProtection)},${encodeNumberExpression(getArxConstants().B2, runtimeProtection)});local ks={};local tt={w0,w1,w2,w3};for i=1,4 do local w=tt[i];ks[(i-1)*4+1]=__floor(w)%256;ks[(i-1)*4+2]=__floor(w/256)%256;ks[(i-1)*4+3]=__floor(w/65536)%256;ks[(i-1)*4+4]=__floor(w/16777216)%256 end;return ks end`,
     'local __INNER=function(...)'
   ];
   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 1)) {
@@ -3646,7 +3663,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   layer0.splice(2, 0, encodeBootstrapLiteralPool(bootstrapLiteralPool));
   reportProgress(94);
-  const bootstrapCapsule = `local __CAPSULE=function(__F)local __S="";local __E=nil;if __F then local __G=__F(1);if __G then __E=__G end end;if not __E then __E=_ENV or _G end;if not __E or not __E.string or not __E.string.char or not __E.string.byte or not __E.error then return nil end;local __C=__E.string.char;local __B=__E.string.byte;local __ERR=__E.error;local __D=function(s,a,b,c,d,n,f)local __floor=function(v)return v-(v%1) end;local __BITS=#"0123456789abcdefghijklmnopqrstuv";local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+2654435769)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2246822519)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+3040145981)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+2722418392)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__B(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then __ERR("E41",0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__B(s,g*5+z)];if digit==nil then __ERR("E42",0) end;v=v*94+digit end;if v>4294967295 then __ERR("E43",0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__C(value)end;return __acc end;return {__S[${luaEncodedBootstrapKey('byte')}],__S[${luaEncodedBootstrapKey('char')}],__S[${luaEncodedBootstrapKey('sub')}],__F,__E[${luaEncodedBootstrapKey('loadstring')}],__E[${luaEncodedBootstrapKey('load')}] } end`;
+  const bootstrapCapsule = `local __CAPSULE=function(__F)local __S="";local __E=nil;if __F then local __G=__F(1);if __G then __E=__G end end;if not __E then __E=_ENV or _G end;if not __E or not __E.string or not __E.string.char or not __E.string.byte or not __E.error then return nil end;local __C=__E.string.char;local __B=__E.string.byte;local __ERR=__E.error;local __D=function(s,a,b,c,d,n,f,r1,r2,r3,r4)local __floor=function(v)return v-(v%1) end;local __BITS=32;local function __xor(x,y)local r,p=0,1;for z=1,__BITS do local q=x%2;local w=y%2;if q~=w then r=r+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;return r end;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+r1)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r2)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+r3)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r4)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__B(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then __ERR("E41",0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__B(s,g*5+z)];if digit==nil then __ERR("E42",0) end;v=v*94+digit end;if v>4294967295 then __ERR("E43",0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __acc="";local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__acc=__acc..__C(value)end;return __acc end;return {__S[${luaEncodedBootstrapKey('byte')}],__S[${luaEncodedBootstrapKey('char')}],__S[${luaEncodedBootstrapKey('sub')}],__F,__E[${luaEncodedBootstrapKey('loadstring')}],__E[${luaEncodedBootstrapKey('load')}] } end`;
   const runtimeSrc = [
     bootstrapCapsule,
     ...layer0,
@@ -3842,6 +3859,9 @@ function computeStreamKeys(keys) {
 }
 
 export async function obfuscateLua(source, options = {}) {
+  const previousArxConstants = activeArxConstants;
+  activeArxConstants = createBuildArxConstants();
+  try {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   let tokens;
   try {
@@ -3905,4 +3925,7 @@ export async function obfuscateLua(source, options = {}) {
     runtimeProtection: !(options && options.runtimeProtection === false),
     onProgress: reportProgress
   });
+  } finally {
+    activeArxConstants = previousArxConstants;
+  }
 }
