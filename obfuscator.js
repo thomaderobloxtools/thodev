@@ -2259,11 +2259,10 @@ function flattenControlFlow(prototype, passes = 2) {
   let changed = false;
   for (let pass = 0; pass < passes; pass++) {
     const walk = p => {
-      flattenControlFlowPrototype(p, pass + 1);
+      if (flattenControlFlowPrototype(p, pass + 1)) changed = true;
       for (const child of p.functions || []) walk(child);
     };
     walk(prototype);
-    changed = true;
   }
   return changed;
 }
@@ -2957,10 +2956,10 @@ function applyVmInstructionMutation(prototype) {
       const name = p.soa.opcodes[i];
       if (stackFamily) {
         const stackVariant = VM_STACK_BY_BASE[name];
-        if (stackVariant && randomInteger(0, 99) < 74) p.soa.opcodes[i] = stackVariant;
+        if (stackVariant && randomInteger(0, 99) < 80) p.soa.opcodes[i] = stackVariant;
       } else {
         const polyVariant = VM_POLYMORPHIC_BY_BASE[name];
-        if (polyVariant && randomInteger(0, 99) < 58) p.soa.opcodes[i] = polyVariant;
+        if (polyVariant && randomInteger(0, 99) < 66) p.soa.opcodes[i] = polyVariant;
       }
     }
     for (const child of p.functions || []) visit(child);
@@ -2987,7 +2986,7 @@ function injectJunkCode(p) {
 
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
-  const maxJunk = Math.min(Math.floor(n * 0.32) + 16, 9000);
+  const maxJunk = Math.min(Math.floor(n * 0.34) + 16, 9000);
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
@@ -3021,7 +3020,7 @@ function injectJunkPrototype(p) {
   let inserted = leadingJunk;
   for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
   for (let i = 0; i < n; i++) {
-    if (inserted < maxJunk && randomInteger(0, 99) < 20) {
+    if (inserted < maxJunk && randomInteger(0, 99) < 22) {
       const j = makeJunk();
       // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
       // tránh nil arithmetic khi register chưa từng được ghi
@@ -3512,7 +3511,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const bootstrapLiteralPool = { values: [], ids: new Map() };
   activeBootstrapLiteralPool = bootstrapLiteralPool;
   try {
-  const payloadFragmentCount = Math.min(12, Math.max(6, Math.ceil(encodedPayload.length / 18000)));
+  const payloadFragmentCount = Math.min(16, Math.max(8, Math.ceil(encodedPayload.length / 14000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
   const payloadAssignments = payloadFragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
   const payloadAlphaKey = randomInteger(1, 255);
@@ -3984,7 +3983,7 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  flattenControlFlow(prototype, 2);
+  flattenControlFlow(prototype, randomInteger(2, 3));
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
