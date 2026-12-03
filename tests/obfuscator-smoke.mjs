@@ -649,7 +649,7 @@ try {
     cffExpectedTotal += value % 3 === 0 ? value * 2 : -value;
   }
   cffStatements.push('print(total)');
-  const cffStressSource = cffStatements.join('\\n');
+  const cffStressSource = cffStatements.join('\n');
   const cffSourcePath = join(temporaryDirectory, 'cff-stress-source.lua');
   await writeFile(cffSourcePath, cffStressSource, 'utf8');
   const cffSourceExecution = execFileSync(luaBin, [cffSourcePath], {
@@ -670,7 +670,7 @@ try {
     assert.equal(cffExecution.trim(), cffSourceExecution.trim(),
       'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
   }
-  process.stdout.write('PASS control-flow-stress x3 | branches=48\\n');
+  process.stdout.write('PASS control-flow-stress x3 | branches=48\n');
 
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
