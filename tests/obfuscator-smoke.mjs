@@ -639,7 +639,38 @@ try {
   }
   const randomizedObfuscationMs = Number(process.hrtime.bigint() - randomizedStartedAt) / 1000000 - randomizedExecutionMs;
   assert.ok(randomizedOutputs.size > 1, 'independent builds must produce polymorphic outputs');
-  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\n');
+  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | generation=' + randomizedObfuscationMs.toFixed(1) + 'ms | execution=' + randomizedExecutionMs.toFixed(1) + 'ms\\n');
+
+  const cffStatements = ['local total = 0'];
+  let cffExpectedTotal = 0;
+  for (let i = 1; i <= 48; i++) {
+    const value = i * 7 + 13;
+    cffStatements.push('do local value' + i + ' = ' + value + '; if value' + i + ' % 3 == 0 then total = total + value' + i + ' * 2 else total = total - value' + i + ' end end');
+    cffExpectedTotal += value % 3 === 0 ? value * 2 : -value;
+  }
+  cffStatements.push('print(total)');
+  const cffStressSource = cffStatements.join('\\n');
+  const cffSourcePath = join(temporaryDirectory, 'cff-stress-source.lua');
+  await writeFile(cffSourcePath, cffStressSource, 'utf8');
+  const cffSourceExecution = execFileSync(luaBin, [cffSourcePath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(cffSourceExecution.trim(), String(cffExpectedTotal), 'CFF stress source produced an unexpected result');
+  for (let iteration = 0; iteration < 3; iteration++) {
+    const cffOutput = await obfuscateLua(cffStressSource, { language: 'lua51', runtimeProtection: true });
+    const cffOutputPath = join(temporaryDirectory, 'cff-stress-' + iteration + '.lua');
+    await writeFile(cffOutputPath, cffOutput, 'utf8');
+    const cffExecution = execFileSync(luaBin, [cffOutputPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    assert.equal(cffExecution.trim(), cffSourceExecution.trim(),
+      'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
+  }
+  process.stdout.write('PASS control-flow-stress x3 | branches=48\\n');
 
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
