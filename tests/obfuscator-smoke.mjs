@@ -539,7 +539,8 @@ try {
     assert.ok(/end\)\(\.\.\.\)$/.test(outputLines[1]), testCase.name + ': outer return wrapper is not closed correctly');
     const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[1]);
     assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
-    assert.ok(!/\b(?:getfenv|loadstring|load|string|char|byte|error)\b/.test(runtimeLineWithoutStrings), testCase.name + ': bootstrap API names remain visible in generated code');
+    assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through one getfenv reference');
+    assert.ok(!/\b(?:loadstring|load|string|char|byte|error)\b/.test(runtimeLineWithoutStrings), testCase.name + ': bootstrap API names remain visible in generated code');
     assert.ok(outputLines[1].length > 0, testCase.name + ': missing code line');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
