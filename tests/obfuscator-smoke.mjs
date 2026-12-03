@@ -262,6 +262,12 @@ const cases = [
     language: 'auto',
     differential: true
   },
+  {
+    name: 'dispatch-heavy-arithmetic-loop',
+    source: 'local total = 0; for i = 1, 2500 do local value = (i * 7 + 13) % 23; if value < 8 then total = total + value * 3 - 1 else total = total + value / 2 end end; print(total)',
+    language: 'auto',
+    differential: true
+  },
 ];
 
 
