@@ -414,10 +414,10 @@ async function assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output,
     'setfenv(__run, __env)',
     'local __ok = pcall(__run)',
     'if __ran then error("Hooked primitive was not rejected: ' + name + '") end'
-  ].join('\\n');
+  ].join('\n');
   await writeFile(hookPath, hookSource, 'utf8');
   execFileSync(luaBin, [hookPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
-  process.stdout.write('PASS ' + luaBin + ' primitive-hook-integrity-' + name + '\\n');
+  process.stdout.write('PASS ' + luaBin + ' primitive-hook-integrity-' + name + '\n');
 }
 async function runWorker(source, language) {
   const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
@@ -544,8 +544,10 @@ try {
     assert.ok(!/\bmath\s*\.\s*floor\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': direct math.floor runtime dependency must not be emitted');
     assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
-    assert.ok(!/\*31\s*\+\s*\([^)]*%65521\)\*17/.test(runtimeCodeWithoutStrings), testCase.name + ': fixed flow-integrity formula signature must not be emitted');
+    assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
+    assert.ok(!/\*31\s*\+\s*\([^)]*%65521\)\*17/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': fixed flow-integrity formula signature must not be emitted');
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
         testCase.name + ': plaintext string constant leaked into generated output');
