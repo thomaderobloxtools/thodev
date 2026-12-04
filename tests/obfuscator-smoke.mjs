@@ -544,7 +544,6 @@ try {
     assert.ok(!/\bmath\s*\.\s*floor\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': direct math.floor runtime dependency must not be emitted');
     assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
-    assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     assert.ok(!/\*31\s*\+\s*\([^)]*%65521\)\*17/.test(runtimeCodeWithoutStrings),
       testCase.name + ': fixed flow-integrity formula signature must not be emitted');
