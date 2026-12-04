@@ -399,6 +399,26 @@ function makeTamperRegressionSource() {
   return { source: statements.join('\n'), expected: String(expected) };
 }
 
+async function assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output, name, overrides) {
+  const hookPath = join(temporaryDirectory, 'hook-' + name + '.lua');
+  const hookSource = [
+    'local __base = getfenv(0)',
+    'local __env = { _G = {} }',
+    ...overrides,
+    'setmetatable(__env, { __index = __base })',
+    'local __ran = false',
+    '__env.print = function() __ran = true end',
+    'local __run = function(...)',
+    output,
+    'end',
+    'setfenv(__run, __env)',
+    'local __ok = pcall(__run)',
+    'if __ran then error("Hooked primitive was not rejected: ' + name + '") end'
+  ].join('\\n');
+  await writeFile(hookPath, hookSource, 'utf8');
+  execFileSync(luaBin, [hookPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+  process.stdout.write('PASS ' + luaBin + ' primitive-hook-integrity-' + name + '\\n');
+}
 async function runWorker(source, language) {
   const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
   return await new Promise((resolve, reject) => {
@@ -524,6 +544,7 @@ try {
     assert.ok(!/\bmath\s*\.\s*floor\b/.test(runtimeCodeWithoutStrings),
       testCase.name + ': direct math.floor runtime dependency must not be emitted');
     assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
+    assert.ok(!/\*31\s*\+\s*\([^)]*%65521\)\*17/.test(runtimeCodeWithoutStrings), testCase.name + ': fixed flow-integrity formula signature must not be emitted');
       testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
@@ -651,6 +672,18 @@ try {
       assert.ok(!/local __E=_ENV or _G or \{\}/.test(output),
         testCase.name + ': bootstrap must not fabricate an empty global environment');
       process.stdout.write('PASS ' + luaBin + ' runtime-without-math-global\n');
+      const hookCases = [
+        ['string-byte', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.byte = function() return 0 end; __env.string = __string']],
+        ['string-char', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.char = function() return "" end; __env.string = __string']],
+        ['string-sub', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.sub = function() return "" end; __env.string = __string']],
+        ['table-concat', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.concat = function() return "" end; __env.table = __table']],
+        ['tonumber', ['__env.tonumber = function() return 0 end']],
+        ['type', ['__env.type = function() return "table" end']]
+      ];
+      for (const [hookName, overrides] of hookCases) {
+        await assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output, hookName, overrides);
+      }
+
     }
   }
   const randomizedSource = [
