@@ -16,6 +16,7 @@ import {
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
 import { normalizeInputCode } from './input-normalizer.js';
+import { formatOutputSize } from './output-format.js';
 import { extname } from 'node:path';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
@@ -153,12 +154,6 @@ function makeProgressMessage(percent) {
 }
 function formatBytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-function formatOutputSize(bytes) {
-  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
-  if (bytes >= 1024) return (bytes / 1024).toFixed(2) + ' KB';
-  return bytes + ' B';
 }
 
 async function readResponseLimited(response, maxBytes) {
