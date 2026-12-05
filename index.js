@@ -459,7 +459,7 @@ async function readResponseLimited(response, maxBytes) {
   return Buffer.concat(chunks, total);
 }
 
-async function downloadSource(attachment, allowedBytes) {
+async function downloadSource(attachment, allowedBytes, signal = null) {
   const url = new URL(attachment.url);
 
   if (
@@ -476,8 +476,10 @@ async function downloadSource(attachment, allowedBytes) {
     throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
   }
 
+  const timeoutSignal = AbortSignal.timeout(60000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(60000),
+    signal: requestSignal,
     redirect: 'error'
   });
 
@@ -781,7 +783,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     control.cancelWorker = null;
   }
 }
-function createInputModal() {
+function createInputModal(mode = 'standard') {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
     .setLabel('Lua/Luau code (max 4,000 chars)')
@@ -792,7 +794,7 @@ function createInputModal() {
     .setRequired(true);
 
   return new ModalBuilder()
-    .setCustomId(MODAL_CUSTOM_ID)
+    .setCustomId(mode === 'simple' ? SIMPLE_MODAL_CUSTOM_ID : MODAL_CUSTOM_ID)
     .setTitle('Input Code')
     .addComponents(
       new ActionRowBuilder().addComponents(sourceInput)
@@ -802,7 +804,7 @@ function createInputModal() {
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
-      name: '+obfvf | /help | /obfuscate',
+      name: '+obfvf | /help | /obfuscate | /obfuscate-simple',
       type: ActivityType.Playing
     }],
     status: 'idle'
@@ -810,7 +812,7 @@ client.once(Events.ClientReady, readyClient => {
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
   console.log('Build: Thodev ' + BOT_BUILD + ' | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
-  console.log('Bot status: +obfvf | /help | /obfuscate');
+  console.log('Bot status: +obfvf | /help | /obfuscate | /obfuscate-simple');
 });
 
 client.on(Events.Error, error => {
@@ -844,6 +846,35 @@ client.on(Events.MessageCreate, async message => {
     allowedMentions: { parse: [], repliedUser: false }
   }).catch(error => console.error('ToS message failed:', error));
 });
+
+async function handleStopButton(interaction) {
+  if (!interaction.customId.startsWith(STOP_BUTTON_PREFIX)) return false;
+
+  const processId = interaction.customId.slice(STOP_BUTTON_PREFIX.length);
+  const control = activeProcesses.get(processId);
+
+  if (!control || control.finished || control.cancelled) {
+    await interaction.reply({
+      content: 'This obfuscation process is no longer running.',
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    });
+    return true;
+  }
+
+  if (interaction.user.id !== control.ownerId) {
+    await interaction.reply({
+      content: 'Only the user who started this obfuscation can stop it.',
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    });
+    return true;
+  }
+
+  await interaction.deferUpdate();
+  cancelObfuscation(control);
+  return true;
+}
 
 async function handleTosButton(interaction) {
   if (!interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) return false;
@@ -928,12 +959,17 @@ async function requireAcceptedTerms(interaction) {
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
+    if (interaction.isButton() && interaction.customId.startsWith(STOP_BUTTON_PREFIX)) {
+      await handleStopButton(interaction);
+      return;
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) {
       await handleTosButton(interaction);
       return;
     }
 
-    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
+    if (interaction.isModalSubmit() && [MODAL_CUSTOM_ID, SIMPLE_MODAL_CUSTOM_ID].includes(interaction.customId)) {
       if (!interaction.inGuild()) return;
       if (!await requireAcceptedTerms(interaction)) return;
 
@@ -949,11 +985,13 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
+      const mode = interaction.customId === SIMPLE_MODAL_CUSTOM_ID ? 'simple' : 'standard';
       await processObfuscation(
         interaction,
         async () => Uint8Array.from(Buffer.from(source, 'utf8')),
         'auto',
-        Buffer.byteLength(source, 'utf8')
+        Buffer.byteLength(source, 'utf8'),
+        mode
       );
       return;
     }
@@ -967,7 +1005,8 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    if (interaction.commandName !== 'obfuscate') return;
+    if (!['obfuscate', 'obfuscate-simple'].includes(interaction.commandName)) return;
+    const mode = interaction.commandName === 'obfuscate-simple' ? 'simple' : 'standard';
 
     const choice = interaction.options.getString('option', true);
     const attachment = interaction.options.getAttachment('file');
@@ -978,7 +1017,7 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      await interaction.showModal(createInputModal());
+      await interaction.showModal(createInputModal(mode));
       return;
     }
 
@@ -995,8 +1034,9 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      const discordLimit = Number(interaction.attachmentSizeLimit) || MAX_SOURCE_BYTES;
-      const allowedBytes = Math.min(MAX_SOURCE_BYTES, discordLimit);
+      const sourceLimit = mode === 'simple' ? MAX_SIMPLE_SOURCE_BYTES : MAX_SOURCE_BYTES;
+      const discordLimit = Number(interaction.attachmentSizeLimit) || sourceLimit;
+      const allowedBytes = Math.min(sourceLimit, discordLimit);
 
       if (attachment.size > allowedBytes) {
         await sendCannotProcess(interaction, 'The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
@@ -1005,9 +1045,10 @@ client.on(Events.InteractionCreate, async interaction => {
 
       await processObfuscation(
         interaction,
-        () => downloadSource(attachment, allowedBytes),
+        signal => downloadSource(attachment, allowedBytes, signal),
         extension === '.luau' ? 'luau' : 'auto',
-        attachment.size
+        attachment.size,
+        mode
       );
     }
   } catch (error) {
