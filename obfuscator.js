@@ -3619,7 +3619,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   }
   const sealEntries = sealOrder.map(slot => ({
     slot,
-    value: randomInteger(10000, 999999),
+    value: randomInteger(200000, 999999),
     weight: randomInteger(17, 251)
   }));
   const sealTextPool = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789[]{}!@#$%^&*+-_=?:;,.';
@@ -3629,7 +3629,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   }
   const sealBytes = Array.from(sealText, ch => ch.charCodeAt(0));
   const sealRotation = randomInteger(7, 241);
-  const sealSalt = randomInteger(1000, 999999);
+  const sealSalt = randomInteger(1000, 50000);
   const sealModulus = randomInteger(1000003, 2000000000);
   let sealNumberMix = sealSalt;
   let sealCharacterMix = 0;
