@@ -14,12 +14,14 @@ import {
   canStartJob,
   classifyJobSize,
   createRandomOutputFilename,
-  workerResourceLimitsFor
+  workerResourceLimitsFor,
+  parseMemoryGuardMb
 } from '../bot-runtime-policy.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
+const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
 assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must not expose a mode field');
@@ -28,6 +30,14 @@ assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload 
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
 assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
+assert.equal(parseMemoryGuardMb(undefined), 440, 'memory guard must default to 440 MB');
+assert.equal(parseMemoryGuardMb('0'), 0, 'zero must disable the RSS memory guard');
+assert.equal(parseMemoryGuardMb('150'), 150, 'memory guard must accept explicit limits');
+assert.equal(parseMemoryGuardMb('5000'), 4096, 'memory guard must clamp unsafe large values');
+assert.equal(parseMemoryGuardMb('-5'), 0, 'negative memory guard values must clamp to zero');
+assert.equal(parseMemoryGuardMb('invalid'), 440, 'invalid memory guard values must use the default');
+assert.ok(!obfuscatorSource.includes('__regionHasNativeBits'), 'region authentication must not downgrade when native bit operations are missing');
+assert.ok(!obfuscatorSource.includes('__verifyFastPayloadRegions'), 'legacy runtimes must use the HMAC-SHA256 region verifier');
 assert.ok(botSource.includes('GatewayIntentBits.MessageContent'), 'the +obfvf text command must be enabled with Message Content intent');
 assert.ok(botSource.includes("message.content.trim().toLowerCase() !== TOS_COMMAND"), 'the +obfvf command must be handled from guild messages');
 assert.ok(botSource.includes('hasAcceptedTerms(message.author.id)'), 'already verified +obfvf users must be recognized');
@@ -81,7 +91,7 @@ const fence = String.fromCharCode(96).repeat(3);
 assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + LF + fence), 'print("ok")', 'outer Markdown code fences should be removed');
 
 
-const regionProbePayload = 'R'.repeat(32768 + 37);
+const regionProbePayload = 'R'.repeat(70000);
 const regionProbeKeys = {
   bytecodeKey: 23, operandKey: 31, payloadFirstKey: 47, payloadSecondKey: 53,
   firstKey: 11, secondKey: 17, flowKeyA: 59, flowKeyB: 61,
@@ -91,26 +101,15 @@ const regionProbeKeys = {
   }
 };
 const regionProbe = createPayloadRegionAuthentication(regionProbePayload, regionProbeKeys);
-assert.equal(regionProbe.regionSize, 32768, 'region authentication must use the configured bounded chunk size');
-assert.equal(regionProbe.tags.length, 2, 'region authentication must create a tag for every payload region');
-assert.equal(regionProbe.fastTags.length, 2, 'legacy runtimes must receive a keyed integrity tag for every payload region');
-const regionDomain = Buffer.from('TDEV_REGION_AUTH_V1\0', 'ascii');
-function expectedFastRegionTag(region, index, buildId, keys) {
-  const header = Buffer.allocUnsafe(8);
-  header.writeUInt32BE(index, 0);
-  header.writeUInt32BE(region.length, 4);
-  const data = Buffer.concat([regionDomain, Buffer.from(buildId), header, region]);
-  const integrity = keys.integrity;
-  let first = (keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % integrity.payloadModulusA;
-  let second = (keys.firstKey * 4099 + keys.secondKey * 131 + keys.operandKey * 17 + keys.flowKeyA) % integrity.payloadModulusB;
-  for (let offset = 0; offset < data.length; offset++) {
-    const position = offset + 1;
-    const value = data[offset];
-    first = (first * integrity.payloadMultiplierA + value + keys.firstKey + ((position % 251) * keys.secondKey)) % integrity.payloadModulusA;
-    second = (second * integrity.payloadMultiplierB + (value + 1) * ((position % integrity.payloadPositionModulus) + 1) + keys.flowKeyB + ((position % 251) * keys.payloadSecondKey)) % integrity.payloadModulusB;
-  }
-  return [first, second];
-}
+assert.ok(regionProbe.regionSize >= 16384 && regionProbe.regionSize <= 65536 && regionProbe.regionSize % 8192 === 0,
+  'region authentication must randomize its bounded region size');
+assert.equal(regionProbe.tags.length, Math.ceil(regionProbePayload.length / regionProbe.regionSize),
+  'region authentication must create a tag for every payload region');
+assert.equal(regionProbe.key.length, 32, 'region authentication key must be 256 bits');
+assert.equal(regionProbe.buildId.length, 16, 'region authentication build ID must be 128 bits');
+assert.ok(regionProbe.domain.length > Buffer.byteLength('TDEV_REGION_AUTH_V1\0', 'ascii'),
+  'region authentication domain must include per-build random bytes');
+const regionDomain = Buffer.from(regionProbe.domain);
 
 for (let index = 0; index < regionProbe.tags.length; index++) {
   const chunk = Buffer.from(regionProbePayload.slice(index * regionProbe.regionSize, (index + 1) * regionProbe.regionSize), 'ascii');
@@ -120,23 +119,20 @@ for (let index = 0; index < regionProbe.tags.length; index++) {
   const expected = createHmac('sha256', Buffer.from(regionProbe.key))
     .update(regionDomain).update(Buffer.from(regionProbe.buildId)).update(header).update(chunk).digest();
   assert.ok(timingSafeEqual(expected, Buffer.from(regionProbe.tags[index])),
-    'region authentication tag must bind the region bytes, order and length');
-  assert.deepEqual(regionProbe.fastTags[index], expectedFastRegionTag(chunk, index + 1, regionProbe.buildId, regionProbeKeys),
-    'legacy runtime region integrity values must bind the region bytes, order and length');
+    'region authentication tag must bind the region bytes, order, length and per-build domain');
 }
+
 const modifiedRegion = Buffer.from(regionProbePayload, 'ascii');
 modifiedRegion[regionProbe.regionSize + 3] ^= 1;
-const modifiedChunk = modifiedRegion.subarray(regionProbe.regionSize);
+const modifiedChunk = modifiedRegion.subarray(regionProbe.regionSize, Math.min(regionProbe.regionSize * 2, modifiedRegion.length));
 const modifiedHeader = Buffer.allocUnsafe(8);
 modifiedHeader.writeUInt32BE(2, 0);
 modifiedHeader.writeUInt32BE(modifiedChunk.length, 4);
 const modifiedTag = createHmac('sha256', Buffer.from(regionProbe.key))
   .update(regionDomain).update(Buffer.from(regionProbe.buildId)).update(modifiedHeader).update(modifiedChunk).digest();
 assert.ok(!timingSafeEqual(modifiedTag, Buffer.from(regionProbe.tags[1])),
-  'changing a byte in a region must invalidate its authentication tag');
-assert.notDeepEqual(expectedFastRegionTag(modifiedChunk, 2, regionProbe.buildId, regionProbeKeys), regionProbe.fastTags[1],
-  'changing a byte in a region must invalidate the legacy runtime integrity value');
-process.stdout.write('PASS payload-region-hmac | regions=2 | tamper-detected\\n');
+  'changing a byte in a region must invalidate its HMAC authentication tag');
+process.stdout.write('PASS payload-region-hmac | randomized regions | tamper-detected\n');
 
 const cases = [
   {
@@ -252,6 +248,27 @@ const cases = [
     source: 'local value = (29 // 5) + (7 & 3); print(value)',
     expected: '8',
     language: 'auto'
+  },
+  {
+    name: 'lua53-floor-division-by-zero-error',
+    source: 'local ok = pcall(function() return 1 // 0 end); print(ok)',
+    expected: 'false',
+    language: 'lua53',
+    onlyRuntime: 'lua5.3'
+  },
+  {
+    name: 'lua53-modulo-by-zero-error',
+    source: 'local ok = pcall(function() return 1 % 0 end); print(ok)',
+    expected: 'false',
+    language: 'lua53',
+    onlyRuntime: 'lua5.3'
+  },
+  {
+    name: 'lua53-floating-division-by-zero',
+    source: 'local ok, value = pcall(function() return 1 / 0 end); print(ok, value == math.huge)',
+    expected: 'true\\ttrue',
+    language: 'lua53',
+    onlyRuntime: 'lua5.3'
   },
   {
     name: 'lua54-const-local',
@@ -771,6 +788,23 @@ try {
     const supportsEnvironmentSandbox = luaBin === 'lua5.1' || luaBin === 'luajit' || /(^|[\\/])luau(?:\.exe)?$/.test(luaBin);
     if (testCase.name === 'plain-lua' && supportsEnvironmentSandbox) {
       const sandboxPath = join(temporaryDirectory, 'plain-lua-roblox-environment.lua');
+      if (['lua5.2', 'lua5.3', 'lua5.4', 'lua'].includes(luaBin)) {
+        const loadEnvironmentPath = join(temporaryDirectory, 'plain-lua-load-environment.lua');
+        const loadEnvironmentSource = [
+          'local __env = setmetatable({}, { __index = _G })',
+          'local __run = assert(loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
+          '__run()'
+        ].join('\n');
+        await writeFile(loadEnvironmentPath, loadEnvironmentSource, 'utf8');
+        const loadEnvironmentExecution = execFileSync(luaBin, [loadEnvironmentPath], {
+          encoding: 'utf8',
+          timeout: 30000,
+          maxBuffer: 4 * 1024 * 1024
+        });
+        assert.equal(loadEnvironmentExecution.trim(), testCase.expected,
+          testCase.name + ': output must use the _ENV supplied to loadfile on Lua 5.2+');
+        process.stdout.write('PASS ' + luaBin + ' loadfile-custom-environment\n');
+      }
       const sandboxSource = [
         'local __base = getfenv(0)',
         'local __env = setmetatable({ _G = {} }, { __index = __base })',
