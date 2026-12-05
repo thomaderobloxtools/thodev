@@ -332,6 +332,13 @@ function errorPresentation(error, duringProcessing = false) {
     return { title: 'Cannot process', description: error.message };
   }
 
+  if (error?.name === 'QueueFullError') {
+    return {
+      title: 'Cannot process',
+      description: 'The processing queue is currently full. Please try again shortly.'
+    };
+  }
+
   if (duringProcessing) {
     return {
       title: 'Error during the obfuscation process',
