@@ -711,7 +711,7 @@ try {
   assert.equal(symbolPayload.length, Buffer.byteLength(simpleSource, 'utf8') * 4, 'each source byte must map to four symbol characters');
   assert.equal(new Set(symbolPayload).size, 4, 'the payload must use all four requested symbols');
   assert.ok(!/[0-9]/.test(symbolPayload) && !symbolPayload.includes('/') && !symbolPayload.includes(String.fromCharCode(92)), 'payload must not use numeric escapes, forward slashes or backslashes');
-  assert.match(simpleOutput, /local [A-Za-z][A-Za-z0-9]*=\\{(?:[0-9]{1,2},){15}[0-9]{1,2}\\};local /, 'simple output must include randomized 16-entry nibble matrices');
+  assert.ok(/local [A-Za-z][A-Za-z0-9]*=\{(?:[0-9]{1,2},){15}[0-9]{1,2}\};local /.test(simpleOutput), 'simple output must include randomized 16-entry nibble matrices');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
   assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
   assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');
