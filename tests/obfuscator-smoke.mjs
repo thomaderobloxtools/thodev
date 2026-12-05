@@ -4,7 +4,8 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication } from '../obfuscator.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeInputCode } from '../input-normalizer.js';
 import { formatOutputSize } from '../output-format.js';
 import {
@@ -79,6 +80,33 @@ assert.equal(normalizeInputCode('local a = 1' + CR + 'print(a)'), 'local a = 1' 
 const fence = String.fromCharCode(96).repeat(3);
 assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + LF + fence), 'print("ok")', 'outer Markdown code fences should be removed');
 
+
+const regionProbePayload = 'R'.repeat(32768 + 37);
+const regionProbe = createPayloadRegionAuthentication(regionProbePayload);
+assert.equal(regionProbe.regionSize, 32768, 'region authentication must use the configured bounded chunk size');
+assert.equal(regionProbe.tags.length, 2, 'region authentication must create a tag for every payload region');
+const regionDomain = Buffer.from('TDEV_REGION_AUTH_V1\\0', 'ascii');
+for (let index = 0; index < regionProbe.tags.length; index++) {
+  const chunk = Buffer.from(regionProbePayload.slice(index * regionProbe.regionSize, (index + 1) * regionProbe.regionSize), 'ascii');
+  const header = Buffer.allocUnsafe(8);
+  header.writeUInt32BE(index + 1, 0);
+  header.writeUInt32BE(chunk.length, 4);
+  const expected = createHmac('sha256', Buffer.from(regionProbe.key))
+    .update(regionDomain).update(Buffer.from(regionProbe.buildId)).update(header).update(chunk).digest();
+  assert.ok(timingSafeEqual(expected, Buffer.from(regionProbe.tags[index])),
+    'region authentication tag must bind the region bytes, order and length');
+}
+const modifiedRegion = Buffer.from(regionProbePayload, 'ascii');
+modifiedRegion[regionProbe.regionSize + 3] ^= 1;
+const modifiedChunk = modifiedRegion.subarray(regionProbe.regionSize);
+const modifiedHeader = Buffer.allocUnsafe(8);
+modifiedHeader.writeUInt32BE(2, 0);
+modifiedHeader.writeUInt32BE(modifiedChunk.length, 4);
+const modifiedTag = createHmac('sha256', Buffer.from(regionProbe.key))
+  .update(regionDomain).update(Buffer.from(regionProbe.buildId)).update(modifiedHeader).update(modifiedChunk).digest();
+assert.ok(!timingSafeEqual(modifiedTag, Buffer.from(regionProbe.tags[1])),
+  'changing a byte in a region must invalidate its authentication tag');
+process.stdout.write('PASS payload-region-hmac | regions=2 | tamper-detected\\n');
 
 const cases = [
   {
