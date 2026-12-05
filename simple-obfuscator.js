@@ -15,13 +15,13 @@ function randomIdentifier() {
 }
 
 function createMatrix(rows = 7, columns = 38) {
-  const cells = "@$~0123456789[]\"'\\\\";
-  const prefix = ['@', '
+  const cells = '@' + String.fromCharCode(36) + '~0123456789[]"' + "'" + String.fromCharCode(92);
+  const prefix = ['@', String.fromCharCode(36), '~', '[', ']', '"', "'", String.fromCharCode(92)].join('');
+  const firstRow = prefix + Array.from({ length: columns - prefix.length }, () => cells[randomInt(0, cells.length)]).join('');
   return [firstRow, ...Array.from({ length: rows - 1 }, () =>
     Array.from({ length: columns }, () => cells[randomInt(0, cells.length)]).join('')
   )].join('\n');
 }
-
 function encodePayload(source, seed, step) {
   const bytes = Buffer.from(source, 'utf8');
   let encoded = '';
