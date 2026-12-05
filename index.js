@@ -22,6 +22,7 @@ import { normalizeInputCode } from './input-normalizer.js';
 import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourceLimitsFor, parseMemoryGuardMb } from './bot-runtime-policy.js';
 import { hasAcceptedTerms, recordTermsAcceptance, revokeTermsAcceptance } from './tos-store.js';
 import { formatOutputSize } from './output-format.js';
+import { createDownloadRequestSignal } from './download-signal.js';
 import { extname } from 'node:path';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
@@ -476,28 +477,31 @@ async function downloadSource(attachment, allowedBytes, signal = null) {
     throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
   }
 
-  const timeoutSignal = AbortSignal.timeout(60000);
-  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const response = await fetch(url, {
-    signal: requestSignal,
-    redirect: 'error'
-  });
+  const request = createDownloadRequestSignal(signal, 60000);
+  try {
+    const response = await fetch(url, {
+      signal: request.signal,
+      redirect: 'error'
+    });
 
-  if (!response.ok) {
-    const error = new Error('The attachment could not be downloaded from Discord.');
-    error.name = 'ProcessError';
-    throw error;
+    if (!response.ok) {
+      const error = new Error('The attachment could not be downloaded from Discord.');
+      error.name = 'ProcessError';
+      throw error;
+    }
+
+    const declaredLength = Number(response.headers.get('content-length') || 0);
+    if (declaredLength > allowedBytes) {
+      throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
+    }
+
+    const buffer = await readResponseLimited(response, allowedBytes);
+    if (buffer.length === 0) throw createUserInputError('The uploaded file is empty.');
+
+    return buffer;
+  } finally {
+    request.cleanup();
   }
-
-  const declaredLength = Number(response.headers.get('content-length') || 0);
-  if (declaredLength > allowedBytes) {
-    throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
-  }
-
-  const buffer = await readResponseLimited(response, allowedBytes);
-  if (buffer.length === 0) throw createUserInputError('The uploaded file is empty.');
-
-  return buffer;
 }
 
 function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, mode = 'standard', control = null) {

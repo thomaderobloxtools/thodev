@@ -58,6 +58,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check index.js
+          node --check download-signal.js
           node --check obfuscator.js
           node --check obfuscate-worker.js
           node --check simple-obfuscator.js
@@ -91,6 +92,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check index.js
+          node --check download-signal.js
           node --check obfuscator.js
           node --check obfuscate-worker.js
           node --check simple-obfuscator.js

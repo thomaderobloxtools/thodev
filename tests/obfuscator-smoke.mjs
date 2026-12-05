@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obfuscateLua, createPayloadRegionAuthentication } from '../obfuscator.js';
 import { obfuscateSimpleLua, SIMPLE_OBFUSCATOR_MAX_BYTES } from '../simple-obfuscator.js';
+import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeInputCode } from '../input-normalizer.js';
 import { formatOutputSize } from '../output-format.js';
@@ -78,6 +79,8 @@ for (let i = 0; i < 10; i++) {
   assert.match(createRandomOutputFilename(), /^\d{20}\.txt$/, 'output filenames must contain exactly 20 digits');
 }
 
+assert.ok(!botSource.includes('AbortSignal.any('), 'download cancellation must not depend on AbortSignal.any');
+assert.ok(botSource.includes('createDownloadRequestSignal(signal, 60000)'), 'attachment downloads must use the compatible linked timeout signal');
 assert.ok(botSource.includes('result.outputBytes instanceof Uint8Array'), 'bot must receive transferred output bytes');
 assert.ok(botSource.includes("status: 'idle'"), 'bot presence must use Discord idle status');
 assert.ok(botSource.includes("Wait Process...\\n[' + bar + '] ' + normalized + '%';"), 'progress must show the Wait Process label, ten-cell bar and percentage');
@@ -649,6 +652,17 @@ await assert.rejects(
   'Lua 5.5 named vararg binding must be read-only'
 );
 
+const parentDownloadController = new AbortController();
+const linkedDownload = createDownloadRequestSignal(parentDownloadController.signal, 1000);
+parentDownloadController.abort();
+assert.equal(linkedDownload.signal.aborted, true, 'parent cancellation must abort the linked download signal');
+linkedDownload.cleanup();
+
+const timedDownload = createDownloadRequestSignal(null, 5);
+await new Promise(resolve => timedDownload.signal.addEventListener('abort', resolve, { once: true }));
+assert.equal(timedDownload.signal.reason?.name, 'TimeoutError', 'download timeout must abort with a timeout error');
+timedDownload.cleanup();
+
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
@@ -689,6 +703,11 @@ try {
   assert.ok(['@', String.fromCharCode(36), '~'].every(character => simpleOutput.includes(character)), 'the numeric matrix should contain @, $, and ~');
   assert.ok(['\\', '"', "'", '[', ']', '~', '@', String.fromCharCode(36)].every(character => simpleOutput.includes(character)), 'simple output must include every requested symbol');
   assert.ok((simpleOutput.match(/\\[0-9]{3}/g) || []).length > 20, 'simple payload must use three-digit numeric escapes');
+  assert.match(simpleOutput, /local [A-Za-z][A-Za-z0-9]* = \{(?:[0-9]{1,3},){255}[0-9]{1,3}\}/, 'simple output must include a randomized 256-entry substitution matrix');
+  assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
+  assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
+  assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');
+  assert.ok(simpleOutput.includes('return '), 'simple output must preserve top-level return values');
   const simpleLetterCount = (simpleOutput.match(/[A-Za-z]/g) || []).length;
   assert.ok(simpleLetterCount < simpleOutput.length / 2, 'simple output should contain fewer letters than non-letter characters');
   assert.deepEqual(simpleProgress, [18, 86, 100], 'simple mode must report monotonic progress stages');
@@ -704,6 +723,38 @@ try {
   assert.ok(simpleWorkerResult.outputBytes instanceof Uint8Array, 'simple worker must transfer output bytes');
   const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
   assert.ok(simpleWorkerOutput.startsWith('local '), 'simple worker output must use local declarations');
+
+  const simpleReturnOutput = obfuscateSimpleLua('return "simple-return", 84');
+  const simpleReturnRunnerPath = join(temporaryDirectory, 'simple-obfuscator-return-runner.lua');
+  await writeFile(simpleReturnRunnerPath, [
+    'local value, count = (function(...)',
+    simpleReturnOutput,
+    'end)()',
+    'print(value, count)'
+  ].join('\n'), 'utf8');
+  const simpleReturnExecution = execFileSync(luaBin, [simpleReturnRunnerPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple output must preserve the original chunk return values');
+
+  const simpleLargeBytes = 64 * 1024;
+  const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
+  const simpleLargeStartedAt = process.hrtime.bigint();
+  const simpleLargeOutput = obfuscateSimpleLua(simpleLargeSource);
+  const simpleLargeGenerationMs = Number(process.hrtime.bigint() - simpleLargeStartedAt) / 1000000;
+  const simpleLargePath = join(temporaryDirectory, 'simple-obfuscator-large.lua');
+  await writeFile(simpleLargePath, simpleLargeOutput, 'utf8');
+  const simpleLargeExecutionStartedAt = process.hrtime.bigint();
+  const simpleLargeExecution = execFileSync(luaBin, [simpleLargePath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  const simpleLargeExecutionMs = Number(process.hrtime.bigint() - simpleLargeExecutionStartedAt) / 1000000;
+  assert.equal(simpleLargeExecution.trim(), String(simpleLargeBytes), 'chunked matrix decoder must preserve larger source behavior');
+  process.stdout.write('PASS simple-chunked-load | input=' + simpleLargeBytes + 'B | output=' + Buffer.byteLength(simpleLargeOutput, 'utf8') + 'B | generation=' + simpleLargeGenerationMs.toFixed(1) + 'ms | execution=' + simpleLargeExecutionMs.toFixed(1) + 'ms\n');
 
   const simpleOutputPath = join(temporaryDirectory, 'simple-obfuscator-smoke.lua');
   await writeFile(simpleOutputPath, simpleWorkerOutput, 'utf8');
