@@ -168,8 +168,13 @@ async function registerCommands() {
     : 'Đã đồng bộ slash commands toàn ứng dụng, chỉ trong server.');
 }
 
-function enqueueJob(task, estimatedBytes = 0) {
+function enqueueJob(task, estimatedBytes = 0, control = null) {
   return new Promise((resolve, reject) => {
+    if (control?.cancelled) {
+      reject(createAbortError(control.progress));
+      return;
+    }
+
     if (jobQueue.length >= MAX_QUEUED_JOBS) {
       const error = new Error('The processing queue is full. Please try again shortly.');
       error.name = 'QueueFullError';
@@ -177,16 +182,18 @@ function enqueueJob(task, estimatedBytes = 0) {
       return;
     }
 
-    jobQueue.push({
+    const entry = {
       task,
       resolve,
       reject,
+      control,
       jobClass: classifyJobSize(estimatedBytes)
-    });
+    };
+    if (control) control.queueEntry = entry;
+    jobQueue.push(entry);
     pumpQueue();
   });
 }
-
 function pumpQueue() {
   while (jobQueue.length > 0) {
     const next = jobQueue[0];
@@ -215,6 +222,26 @@ function pumpQueue() {
         pumpQueue();
       });
   }
+}
+
+function cancelObfuscation(control) {
+  if (!control || control.cancelled || control.finished) return false;
+  control.cancelled = true;
+  control.abortController?.abort();
+
+  if (typeof control.cancelWorker === 'function') {
+    control.cancelWorker();
+    return true;
+  }
+
+  const queuedIndex = jobQueue.findIndex(entry => entry.control === control);
+  if (queuedIndex >= 0) {
+    const [entry] = jobQueue.splice(queuedIndex, 1);
+    control.queueEntry = null;
+    entry.reject(createAbortError(control.progress));
+    pumpQueue();
+  }
+  return true;
 }
 
 function makeProgressMessage(percent) {
