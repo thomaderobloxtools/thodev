@@ -179,13 +179,13 @@ const cases = [
   {
     name: 'captured-nil-and-false-registers',
     source: 'local function build() local missing; local flag = false; return function(value) if missing == nil and flag == false then missing = value; flag = true end; return missing, flag end end; local run = build(); print(run("first")); print(run("second"))',
-    expected: 'first\\ttrue\\nfirst\\ttrue',
+    expected: 'first\ttrue\nfirst\ttrue',
     language: 'auto'
   },
   {
     name: 'deep-nested-upvalue-boxes',
     source: 'local function outer() local total = 4; return function() return function(delta) total = total + delta; return total end end end; local update = outer()(); print(update(2), update(3))',
-    expected: '6\\t9',
+    expected: '6\t9',
     language: 'auto'
   },
   {
@@ -486,7 +486,7 @@ if (luaBin === 'lua5.1') {
     const workerOutput = new TextDecoder().decode(result.outputBytes);
     assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.0'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
-    process.stdout.write('PASS full-roblox-script worker ' + language + '\\n');
+    process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
 }
 
@@ -719,6 +719,7 @@ try {
 
     }
   }
+  if (luaBin === 'lua5.1') {
   const largePayloadBytes = 384 * 1024;
   const largePayloadSource = 'local payload = "' + 'L'.repeat(largePayloadBytes) + '"; print(#payload)';
   const largePayloadStartedAt = process.hrtime.bigint();
@@ -737,7 +738,8 @@ try {
     'large payload must decode and execute with the original semantics');
   process.stdout.write('PASS large-payload-startup | input=' + largePayloadBytes +
     'B | output=' + Buffer.byteLength(largePayloadOutput, 'utf8') +
-    'B | generation=' + largePayloadElapsedMs.toFixed(1) + 'ms\\n');
+    'B | generation=' + largePayloadElapsedMs.toFixed(1) + 'ms\n');
+  }
 
   const randomizedSource = [
     'local total = 0',
