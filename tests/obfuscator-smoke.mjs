@@ -716,6 +716,7 @@ try {
   assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){5}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple output must include a randomized six-opcode numeric VM program');
   const numericMatrixMatches = simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || [];
   process.stdout.write('DEBUG simple-matrices=' + numericMatrixMatches.length + ' | ' + numericMatrixMatches.map(value => value.slice(0, 100)).join(' || ') + '\n');
+  process.stdout.write('DEBUG after-payload=' + simpleOutput.slice(payloadEnd + 1, payloadEnd + 650) + '\n');
   assert.equal(numericMatrixMatches.length, 4, 'simple output must include four separate 16-entry numeric matrices');
   assert.ok(simpleOutput.includes('Symbol payload integrity check failed'), 'simple runtime must validate the decoded payload');
   assert.ok(simpleOutput.includes('while '), 'simple runtime must execute its numeric bytecode VM');
