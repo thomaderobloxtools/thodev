@@ -60,6 +60,7 @@ jobs:
           node --check index.js
           node --check obfuscator.js
           node --check obfuscate-worker.js
+          node --check simple-obfuscator.js
           node --check bot-runtime-policy.js
           node --check tos-store.js
           node --check tests/obfuscator-smoke.mjs
@@ -92,6 +93,7 @@ jobs:
           node --check index.js
           node --check obfuscator.js
           node --check obfuscate-worker.js
+          node --check simple-obfuscator.js
           node --check bot-runtime-policy.js
           node --check tos-store.js
           node --check tests/obfuscator-smoke.mjs
