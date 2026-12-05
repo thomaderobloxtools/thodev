@@ -45,7 +45,7 @@ assert.deepEqual(workerResourceLimitsFor(1000), { maxOldGenerationSizeMb: 96, ma
 assert.deepEqual(workerResourceLimitsFor(500000), { maxOldGenerationSizeMb: 160, maxYoungGenerationSizeMb: 24, stackSizeMb: 8 });
 assert.deepEqual(workerResourceLimitsFor(2000000), { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32, stackSizeMb: 8 });
 for (let i = 0; i < 10; i++) {
-  assert.match(createRandomOutputFilename(), /^\\d{20}\\.txt$/, 'output filenames must contain exactly 20 digits');
+  assert.match(createRandomOutputFilename(), /^\d{20}\.txt$/, 'output filenames must contain exactly 20 digits');
 }
 
 assert.ok(botSource.includes('result.outputBytes instanceof Uint8Array'), 'bot must receive transferred output bytes');
@@ -560,8 +560,12 @@ const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 try {
   const previousDataDirectory = process.env.TDEV_DATA_DIR;
   process.env.TDEV_DATA_DIR = join(temporaryDirectory, 'tos-data');
-  const { hasAcceptedTerms: hasAcceptedTermsTest, recordTermsAcceptance: recordTermsAcceptanceTest, TOS_VERSION } =
-    await import('../tos-store.js?smoke-test');
+  const {
+    hasAcceptedTerms: hasAcceptedTermsTest,
+    recordTermsAcceptance: recordTermsAcceptanceTest,
+    revokeTermsAcceptance: revokeTermsAcceptanceTest,
+    TOS_VERSION
+  } = await import('../tos-store.js?smoke-test');
   const tosTestUser = '123456789012345678';
   assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'new users must not have accepted ToS');
   await Promise.all([
@@ -573,6 +577,8 @@ try {
   const tosRecords = JSON.parse(await readFile(join(temporaryDirectory, 'tos-data', 'tos-acceptances.json'), 'utf8'));
   assert.equal(tosRecords[tosTestUser].version, TOS_VERSION, 'accepted ToS version must be stored');
   assert.equal(Object.keys(tosRecords).length, 3, 'concurrent ToS writes must not overwrite other users');
+  await revokeTermsAcceptanceTest(tosTestUser);
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'declining ToS must revoke an earlier acceptance');
   if (previousDataDirectory === undefined) delete process.env.TDEV_DATA_DIR;
   else process.env.TDEV_DATA_DIR = previousDataDirectory;
 
