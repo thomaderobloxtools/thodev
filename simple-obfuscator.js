@@ -14,10 +14,11 @@ function randomIdentifier() {
 }
 
 function createMatrix(rows = 7, columns = 38) {
-  const cells = '@$~0123456789';
-  return Array.from({ length: rows }, () =>
+  const cells = "@$~0123456789[]\"'\\\\";
+  const firstRow = '@$~' + Array.from({ length: columns - 3 }, () => cells[randomInt(0, cells.length)]).join('');
+  return [firstRow, ...Array.from({ length: rows - 1 }, () =>
     Array.from({ length: columns }, () => cells[randomInt(0, cells.length)]).join('')
-  ).join('\n');
+  )].join('\n');
 }
 
 function encodePayload(source, seed, step) {
