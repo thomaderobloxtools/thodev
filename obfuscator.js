@@ -3349,7 +3349,7 @@ function buildWeightedDispatchTree(entries, fallback) {
 }
 
 // ---------- biến thể thân lệnh (VM mutation) ----------
-function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
+function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
   let tmpCounter = 0;
   const tmp = () => '__t' + (++tmpCounter) + 'q';
   const junk = () => {
@@ -3414,7 +3414,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap) {
     HALT: ['return;'],
     GETUPVAL: ['__set(__r,__a,__up[__b] and __up[__b][1]);', t => { const x = t(); return `local ${x}=__up[__b] and __up[__b][1];__set(__r,__a,${x});`; }],
     SETUPVAL: ['if __up[__b] then __up[__b][1]=__get(__r,__a) end;'],
-    GHOST_MIX: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx*257.0+__gy*17.0)%65521.0) else __set(__r,__a,__gx) end;'],
+    GHOST_MIX: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx*257.0+__gy*17.0)%${noiseModulus}.0) else __set(__r,__a,__gx) end;'],
     GHOST_FOLD: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx+__gy*31.0)%65521.0) else __set(__r,__a,__gy) end;'],
     GHOST_ROUTE: ['local __gx=__get(__r,__a);local __gy=__get(__r,__b);if type(__gx)=="number" and type(__gy)=="number" then local __gz=(__gx*3.0+__gy*5.0)%65521.0 end;']
   };
@@ -3590,8 +3590,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % keys.puzzles.checksumModulus;
 
-  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL);
-  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX);
+  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
+  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
   const routeEntries = [];
   for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeEntries.push(`[${num}]=${keys.buckets.OPAL[name]}`);
   for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeEntries.push(`[${num}]=${keys.buckets.ONYX[name]}`);
