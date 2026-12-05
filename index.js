@@ -19,7 +19,7 @@ import {
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
 import { normalizeInputCode } from './input-normalizer.js';
-import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourceLimitsFor } from './bot-runtime-policy.js';
+import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourceLimitsFor, parseMemoryGuardMb } from './bot-runtime-policy.js';
 import { hasAcceptedTerms, recordTermsAcceptance, revokeTermsAcceptance } from './tos-store.js';
 import { formatOutputSize } from './output-format.js';
 import { extname } from 'node:path';
@@ -30,7 +30,7 @@ const GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
-const MEMORY_GUARD_MB = Math.max(0, Math.min(4096, Number.parseInt(process.env.TDEV_MEMORY_GUARD_MB || '440', 10) || 440));
+const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
 const BOT_BUILD = '1.1';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const TOS_COMMAND = '+obfvf';
