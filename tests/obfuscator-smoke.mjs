@@ -17,6 +17,8 @@ assert.ok(botSource.includes(".setName('option')"), 'the command must expose one
 assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload File choice missing');
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
 assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
+assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
+assert.ok(botSource.includes('result.outputBytes instanceof Uint8Array'), 'bot must receive transferred output bytes');
 assert.ok(botSource.includes("status: 'idle'"), 'bot presence must use Discord idle status');
 assert.ok(botSource.includes("Wait Process...\\n[' + bar + '] ' + normalized + '%';"), 'progress must show the Wait Process label, ten-cell bar and percentage');
 assert.ok(botSource.includes('Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))'), 'progress percentage must be clamped to 0-100');
@@ -173,6 +175,18 @@ const cases = [
     source: '--!strict\nlocal game = {}\nfunction game:GetService(name: string)\n  return { Name = name }\nend\nlocal service = game:GetService("Players")\nprint(service.Name)',
     expected: 'Players',
     language: 'luau'
+  },
+  {
+    name: 'captured-nil-and-false-registers',
+    source: 'local function build() local missing; local flag = false; return function(value) if missing == nil and flag == false then missing = value; flag = true end; return missing, flag end end; local run = build(); print(run("first")); print(run("second"))',
+    expected: 'first\ttrue\nfirst\ttrue',
+    language: 'auto'
+  },
+  {
+    name: 'deep-nested-upvalue-boxes',
+    source: 'local function outer() local total = 4; return function() return function(delta) total = total + delta; return total end end end; local update = outer()(); print(update(2), update(3))',
+    expected: '6\t9',
+    language: 'auto'
   },
   {
     name: 'nested-closure-upvalue',
@@ -467,9 +481,12 @@ if (luaBin === 'lua5.1') {
     assert.equal(result.ok, true,
       'full Roblox source must pass through the same Worker path as the Discord bot (' +
       language + '): ' + (result.message || 'unknown worker error'));
-    assert.ok(typeof result.output === 'string' && result.output.length > 1000,
-      'Worker must return complete obfuscator output (' + language + ')');
-    process.stdout.write('PASS full-roblox-script worker ' + language + '\\n');
+    assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
+      'Worker must transfer complete obfuscator output bytes (' + language + ')');
+    const workerOutput = new TextDecoder().decode(result.outputBytes);
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.0'),
+      'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
+    process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
 }
 
@@ -702,6 +719,28 @@ try {
 
     }
   }
+  if (luaBin === 'lua5.1') {
+  const largePayloadBytes = 384 * 1024;
+  const largePayloadSource = 'local payload = "' + 'L'.repeat(largePayloadBytes) + '"; print(#payload)';
+  const largePayloadStartedAt = process.hrtime.bigint();
+  const largePayloadOutput = await obfuscateLua(largePayloadSource, { language: 'lua51', runtimeProtection: true });
+  const largePayloadElapsedMs = Number(process.hrtime.bigint() - largePayloadStartedAt) / 1000000;
+  assert.ok(largePayloadOutput.length > largePayloadBytes * 1.4,
+    'large string payload must remain substantially encoded, not collapse to a tiny output');
+  const largePayloadPath = join(temporaryDirectory, 'large-payload-performance.lua');
+  await writeFile(largePayloadPath, largePayloadOutput, 'utf8');
+  const largePayloadExecution = execFileSync(luaBin, [largePayloadPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(largePayloadExecution.trim(), String(largePayloadBytes),
+    'large payload must decode and execute with the original semantics');
+  process.stdout.write('PASS large-payload-startup | input=' + largePayloadBytes +
+    'B | output=' + Buffer.byteLength(largePayloadOutput, 'utf8') +
+    'B | generation=' + largePayloadElapsedMs.toFixed(1) + 'ms\n');
+  }
+
   const randomizedSource = [
     'local total = 0',
     'for i = 1, 120 do',

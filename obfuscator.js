@@ -7,38 +7,43 @@ import { randomFillSync } from 'node:crypto';
 // ============================================================
 // UTILS
 // ============================================================
+const RANDOM_WORD_POOL = new Uint32Array(4096);
+let randomWordCursor = RANDOM_WORD_POOL.length;
+
+function nextSecureRandomWord() {
+  if (randomWordCursor >= RANDOM_WORD_POOL.length) {
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+      globalThis.crypto.getRandomValues(RANDOM_WORD_POOL);
+    } else {
+      randomFillSync(RANDOM_WORD_POOL);
+    }
+    randomWordCursor = 0;
+  }
+  return RANDOM_WORD_POOL[randomWordCursor++];
+}
+
 function randomInteger(min, max) {
   const span = max - min + 1;
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || span <= 0 || span > 0x100000000) {
+    throw new RangeError('Invalid secure random integer range.');
+  }
   const range = 0x100000000;
   const limit = Math.floor(range / span) * span;
-  const value = new Uint32Array(1);
+  let value;
   do {
-    if (globalThis.crypto && globalThis.crypto.getRandomValues) {
-      globalThis.crypto.getRandomValues(value);
-    } else {
-      randomFillSync(value);
-    }
-  } while (value[0] >= limit);
-  return min + (value[0] % span);
+    value = nextSecureRandomWord();
+  } while (value >= limit);
+  return min + (value % span);
 }
 
 function xorByte(a, b) {
-  let r = 0, bit = 1, x = a, y = b;
-  for (let i = 0; i < 8; i++) {
-    if ((x % 2) !== (y % 2)) r += bit;
-    x = Math.floor(x / 2); y = Math.floor(y / 2); bit *= 2;
-  }
-  return r;
+  return (a ^ b) & 255;
 }
 
 function xorInt(a, b) {
-  let r = 0, bit = 1, x = a, y = b;
-  while (x > 0 || y > 0) {
-    if ((x % 2) !== (y % 2)) r += bit;
-    x = Math.floor(x / 2); y = Math.floor(y / 2); bit *= 2;
-    if (bit > 9007199254740992) break;
-  }
-  return r;
+  const low = ((a % 4294967296) ^ (b % 4294967296)) >>> 0;
+  const high = (Math.floor(a / 4294967296) ^ Math.floor(b / 4294967296)) >>> 0;
+  return high * 4294967296 + low;
 }
 
 function stringToUtf8Bytes(s) {
@@ -2640,9 +2645,10 @@ function makeNativePayloadPacket(bytes, pads, keys) {
   const alphabet = new TextEncoder().encode(keys.alphabet);
   const sbox = Uint8Array.from(keys.payloadSBox);
   const stream = keys.stream;
-  const config = [stream.W0, stream.W1, stream.W2, stream.W3, stream.dseed, stream.keyA, stream.keyB];
-  const packet = new Uint8Array(12 + bytes.length + pads.length * 4 + alphabet.length + sbox.length + 28);
-  packet.set([84, 68, 86, 49], 0);
+  const rc = getArxConstants();
+  const config = [stream.W0, stream.W1, stream.W2, stream.W3, stream.dseed, stream.keyA, stream.keyB, rc.A1, rc.A2, rc.B1, rc.B2];
+  const packet = new Uint8Array(12 + bytes.length + pads.length * 4 + alphabet.length + sbox.length + config.length * 4);
+  packet.set([84, 68, 86, 50], 0);
   const view = new DataView(packet.buffer);
   view.setUint32(4, bytes.length, true);
   view.setUint32(8, alphabet.length, true);
@@ -2760,9 +2766,11 @@ async function encodePayloadAlphabetWasm(bytes, keys) {
   const alphabet = new TextEncoder().encode(keys.alphabet);
   const sbox = Uint8Array.from(keys.payloadSBox);
   const stream = keys.stream;
+  const rc = getArxConstants();
   const config = Uint32Array.from([
     stream.W0, stream.W1, stream.W2, stream.W3,
-    stream.dseed, stream.keyA, stream.keyB
+    stream.dseed, stream.keyA, stream.keyB,
+    rc.A1, rc.A2, rc.B1, rc.B2
   ]);
   const decoder = new TextDecoder('ascii');
   const parts = [];
@@ -2862,10 +2870,10 @@ async function encodePayloadAlphabet(bytes, keys) {
   return jsOutput;
 }
 function encodePayloadAlphabetJs(bytes, keys) {
-  const a = keys.alphabet;
+  const alphabetBytes = Uint8Array.from(keys.alphabet, character => character.charCodeAt(0));
   const sbox = keys.payloadSBox;
+  const output = new Uint8Array(bytes.length * 2);
   const { W0, W1, W2, W3, dseed, keyA, keyB } = keys.stream;
-  let out = '';
   let prev = dseed;
   let ksCache = null;
   let ksBlockIdx = -1;
@@ -2889,10 +2897,11 @@ function encodePayloadAlphabetJs(bytes, keys) {
       const enc = sbox[s];
       const maxPad = Math.floor((94 * 94 - 1 - enc) / 256);
       const packed = enc + (randomWords[j] % (maxPad + 1)) * 256;
-      out += a[Math.floor(packed / 94)] + a[packed % 94];
+      output[i * 2] = alphabetBytes[Math.floor(packed / 94)];
+      output[i * 2 + 1] = alphabetBytes[packed % 94];
     }
   }
-  return out;
+  return new TextDecoder('ascii').decode(output);
 }
 // Mã hoá byte hằng số — 3 vòng mask phụ thuộc (ci, bi)
 function constantByteMask(keys, constantIndex, byteIndex) {
@@ -3028,7 +3037,9 @@ function injectJunkCode(p) {
 
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
-  const maxJunk = Math.min(Math.floor(n * 0.34) + 16, 9000);
+  const junkRatio = n > 50000 ? 0.08 : n > 12000 ? 0.11 : n > 2000 ? 0.15 : 0.20;
+  const maxJunk = Math.min(Math.floor(n * junkRatio) + 8, 6000);
+  const junkChance = Math.max(5, Math.min(18, Math.round(junkRatio * 85)));
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
@@ -3062,7 +3073,7 @@ function injectJunkPrototype(p) {
   let inserted = leadingJunk;
   for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
   for (let i = 0; i < n; i++) {
-    if (inserted < maxJunk && randomInteger(0, 99) < 22) {
+    if (inserted < maxJunk && randomInteger(0, 99) < junkChance) {
       const j = makeJunk();
       // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
       // tránh nil arithmetic khi register chưa từng được ghi
@@ -3088,7 +3099,6 @@ function injectJunkPrototype(p) {
   // Remap jump target: target t cũ (1-based trên dòng lệnh thật) sang đánh số mới.
   // Lệnh thật thứ i (0-based) giờ nằm tại pc = i + 1 + junkBefore[i].
   for (let i = 0; i < n; i++) {
-    const name = p.soa.opcodes[i + inserted] ? p.soa.opcodes[i + junkBefore[i]] : null;
     const newIdx = i + junkBefore[i];
     const name2 = p.soa.opcodes[newIdx];
     const field = name2 === 'JMP' ? 'regA' : name2 === 'JMPIF' || name2 === 'JMPIFNOT' ? 'regB' : name2 === 'FORLOOP' ? 'regD' : name2 === 'TFORLOOP' ? 'regC' : null;
@@ -3143,21 +3153,25 @@ function serializePrototype(p, opcodeMaps, keys) {
       const encodedOpcode = xorByte(opcodeMap[c.soa.opcodes[i]], opcodeKey);
       appendVarint(out, encodedOpcode);
       roll = (encodedOpcode + roll * 17 + pos) % 256;
-      const fields = [c.soa.regA[i], c.soa.regB[i], c.soa.regC[i], c.soa.regD[i]];
+      const fieldA = c.soa.regA[i];
+      const fieldB = c.soa.regB[i];
+      const fieldC = c.soa.regC[i];
+      const fieldD = c.soa.regD[i];
       const fg = keys.flowGuard;
-            flowGuards.push((
-              encodedOpcode * fg.coefficients[0] +
-              (fields[0] % fg.modulus) * fg.coefficients[1] +
-              (fields[1] % fg.modulus) * fg.coefficients[2] +
-              (fields[2] % fg.modulus) * fg.coefficients[3] +
-              (fields[3] % fg.modulus) * fg.coefficients[4] +
-              (pos % fg.modulus) * fg.coefficients[5] +
-              keys.flowKeyA * fg.coefficients[6] +
-              keys.flowKeyB * fg.coefficients[7]
-            ) % fg.modulus);
+      flowGuards.push((
+        encodedOpcode * fg.coefficients[0] +
+        (fieldA % fg.modulus) * fg.coefficients[1] +
+        (fieldB % fg.modulus) * fg.coefficients[2] +
+        (fieldC % fg.modulus) * fg.coefficients[3] +
+        (fieldD % fg.modulus) * fg.coefficients[4] +
+        (pos % fg.modulus) * fg.coefficients[5] +
+        keys.flowKeyA * fg.coefficients[6] +
+        keys.flowKeyB * fg.coefficients[7]
+      ) % fg.modulus);
       for (let fi = 0; fi < 4; fi++) {
+        const fieldValue = fi === 0 ? fieldA : fi === 1 ? fieldB : fi === 2 ? fieldC : fieldD;
         const mask = xorByte(keys.bytecodeKey, (pos * 37 + keys.operandKey + (fi + 1) * 53 + pos * fi * 7 + operandRoll) % 256);
-        const encodedField = xorInt(fields[fi], mask);
+        const encodedField = xorInt(fieldValue, mask);
         appendVarint(out, encodedField);
         operandRoll = (operandRoll * 33 + (encodedField % 256) + encodedOpcode + (fi + 1) * 17 + pos) % 256;
       }
@@ -3167,10 +3181,8 @@ function serializePrototype(p, opcodeMaps, keys) {
       const k = c.constants[ci];
       if (k.type === 'String') {
         appendVarint(out, 1);
-        // k.value là byte-string từ lexer (char 0-255) — KHÔNG encode UTF-8 lần nữa
-        const all = Array.from(k.value, c => c.charCodeAt(0));
-        for (const byte of all) if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
-        const len = all.length;
+        // k.value là byte-string từ lexer (char 0-255); đọc trực tiếp để tránh tạo mảng byte lớn.
+        const len = k.value.length;
         let chunkCount = 1;
         if (len >= 24) chunkCount = randomInteger(3, Math.min(7, len));
         else if (len >= 8) chunkCount = randomInteger(2, Math.min(5, len));
@@ -3189,9 +3201,12 @@ function serializePrototype(p, opcodeMaps, keys) {
         appendVarint(out, bounds.length);
         let bi = 0;
         for (const blen of bounds) {
-          const chunk = [];
-          for (let z = 0; z < blen; z++, bi++) chunk.push(encodeConstantByte(all[bi], keys, ci + 1, bi + 1));
-          appendBytes(out, chunk);
+          appendVarint(out, blen);
+          for (let z = 0; z < blen; z++, bi++) {
+            const byte = k.value.charCodeAt(bi);
+            if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
+            out.push(encodeConstantByte(byte, keys, ci + 1, bi + 1));
+          }
         }
       } else if (k.type === 'Number') {
         appendVarint(out, 2);
@@ -3234,16 +3249,22 @@ function calculateHash(p, opcodeMaps, keys, h = 5381) {
     const pos = i + 1;
     const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + roll) % 256);
     const encodedOpcode = xorByte(opcodeMap[p.soa.opcodes[i]], opcodeKey);
-    const fs = [encodedOpcode, p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i]];
-    for (const x of fs) add(x);
+    add(encodedOpcode);
+    add(p.soa.regA[i]);
+    add(p.soa.regB[i]);
+    add(p.soa.regC[i]);
+    add(p.soa.regD[i]);
     roll = (encodedOpcode + roll * 17 + pos) % 256;
   }
   for (let ci = 0; ci < p.constants.length; ci++) {
     const k = p.constants[ci];
     if (k.type === 'String') {
       add(1);
-      const bytes = Array.from(k.value, c => c.charCodeAt(0));
-      for (let bi = 0; bi < bytes.length; bi++) add(encodeConstantByte(bytes[bi], keys, ci + 1, bi + 1));
+      for (let bi = 0; bi < k.value.length; bi++) {
+        const byte = k.value.charCodeAt(bi);
+        if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
+        add(encodeConstantByte(byte, keys, ci + 1, bi + 1));
+      }
     } else if (k.type === 'Number') {
       add(2);
       const numericText = k.text || (Object.is(k.value, -0) ? '-0.0' : String(k.value));
@@ -3374,7 +3395,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
 
   const CALL_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};for __i=1,__b-1 do __args.n=__args.n+1;__args[__args.n]=__get(__r,__a+__i) end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
   const CALLVAR_BODY = 'local __fn=__get(__r,__a);local __args={["n"]=0};local __n=__b-1;for __i=1,__n do local __v=__get(__r,__a+__i);if __i==__n and type(__v)==__typeTable and __v[__VARARG_TAG] then local __vv=__v.values;for __j=1,__vv.n do __args.n=__args.n+1;__args[__args.n]=__vv[__j] end else __args.n=__args.n+1;__args[__args.n]=__v end end;local __res=__pack(__fn(__unpack(__args,1,__args.n)));if __c==65535 then __set(__r,__a,{[__VARARG_TAG]=true,["values"]=__res}) elseif __c>0 then for __i=1,__c do __set(__r,__a+__i-1,__res[__i]) end end;';
-  const CLOSURE_BODY = 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then __cap[__i]=__r[__d[2]] else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end);';
+  const CLOSURE_BODY = 'local __ch=__p[12][__b];local __cap={};for __i=1,#__ch[5] do local __d=__ch[5][__i];if __d[1]==0 then local __cell=__r[__d[2]];if not __cell then __cell={};__r[__d[2]]=__cell end;__cap[__i]=__cell else __cap[__i]=__up[__d[2]] end end;__set(__r,__a,function(...) return __VM(__ch,{...},__cap,...) end);';
   const FORPREP_BODY = 'local __stv=__get(__r,__c);if __stv==0 then ' + luaErrBytes("'for' step is zero") + ' end;__set(__r,__a,__get(__r,__a)-__stv);';
   const SETLIST_BODY = 'local __v=__get(__r,__c);local __t=__get(__r,__a);if __v and __v[__VARARG_TAG] then local __values=__v.values;for __i=1,__values.n do __t[__b+__i-1]=__values[__i] end;__t.n=__values.n else __t[__b]=__v end;';
 
@@ -3704,7 +3725,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const layer2 = [
     '__K=nil;__ALPHA=nil;__AE=nil;__AC=nil',
-    `local __typeTable=${luaEncodedIdentifierLiteral('table')}`,
+    `local __typeTable=${luaEncodedIdentifierLiteral('table')};local type=__typer`,
     'local __pack=function(...)return {["n"]=__select(\'#\',...),...} end',
     'local __VARARG_TAG={}',
     'local __env=__G',
@@ -3715,12 +3736,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
     `local __SIK=${encodeNumberExpression(inverseSBoxKey, runtimeProtection)};local __SINV={};local __SI={${inverseSBoxEncoded.join(',')}};for __i=1,256 do local __m=(__SIK+__i*37+__i*__i*11)%256;__SINV[__i]=__x32(__SI[__i],__m) end;__SI=nil;__SIK=nil`,
     `local __PAK=${encodeNumberExpression(payloadAlphaKey, runtimeProtection)};local __PA={${payloadAlphaEncoded.join(',')}};local __AP={};for __i=1,#__PA do local __m=(__PAK+__i*31+__i*__i*7)%256;__AP[__i]=__char(__x32(__PA[__i],__m)) end;local __ALPH=__concat(__AP);__PA=nil;__AP=nil;__PAK=nil`,
-    'local __ALOOK={}for __i=1,#__ALPH do __ALOOK[__sub(__ALPH,__i,__i)]=__i-1 end',
+    'local __ALOOK={}for __i=1,#__ALPH do __ALOOK[__byte(__ALPH,__i)]=__i-1 end',
     ...payloadAssignments.filter((_, index) => index % 3 === 2),
     'local __PAYL=__concat(__BLOB);__BLOB=nil',
-    'local __dec={};local __pi=0;local __dprev=__DSEED;local __ksCache=nil;local __ksBIdx=-1',
+    `local __dec={};local __pi=0;local __dprev=__DSEED;local __ksCache=nil;local __ksBIdx=-1;local __ph1=${seedExpr};local __ph2=${ph2Expr}`,
     'for __i=1,#__PAYL,2 do',
-    'local __hc=__ALOOK[__sub(__PAYL,__i,__i)];local __lc=__ALOOK[__sub(__PAYL,__i+1,__i+1)]',
+    'local __hc=__ALOOK[__byte(__PAYL,__i)];local __lc=__ALOOK[__byte(__PAYL,__i+1)]',
     `if __hc==nil or __lc==nil then ${luaErrBytes('Payload integrity failed')} end`,
     'local __packed=__hc*94+__lc;local __e=__SINV[(__packed%256)+1]',
     `if __e==nil then ${luaErrBytes('Invalid sbox')} end`,
@@ -3731,7 +3752,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __mm=(__K1+((__pi%65536)*31.0)%256+((((__pi%251)*(__pi%251))%251)*__K2)%251)%256',
     'local __plain=(__d-__mm-__dprev)%256',
     '__dprev=(__dprev+__d*31.0+(__pi%251)*17.0+__DSEED*7.0)%65537.0',
-    '__dec[__pi]=__char(__plain)',
+    '__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3];__dec[__pi]=__char(__plain)',
     'end',
     'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
@@ -3762,7 +3783,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `if __cur<=#__raw then ${luaErrBytes('Trailing data')} end`,
     'local function __hash(p,h)local function add(v)local m=__IP[1];h=(h*33.0+((v%m)+m)%m)%m end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);add(p[14]);for i=1,#__FG do add(__FG[i]) end;for i=1,#__IP do add(__IP[i]) end;for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then for bi=1,#it[3] do add(__byte(it[3],bi)) end elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
     `if __hash(__PROGRAM,5381.0)~=${encodeNumberExpression(integrityHash, runtimeProtection)} then ${luaErrBytes('Bytecode integrity failed')} end`,
-    `local __ph1=${seedExpr};local __ph2=${ph2Expr};for __i=1,#__raw do local __v=__byte(__raw,__i);__ph1=(__ph1*__IP[4]+__v+__K1+((__i%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__v+1.0)*((__i%__IP[6])+1.0)+__K9+((__i%251)*__K6))%__IP[3] end;if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
+    `if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
     '__K6=nil',
     `local __knownVMOps=${validOpsLua}`,
     `local __vmRegisterFields=${registerFieldsLua}`,
@@ -3788,7 +3809,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __route=${routeLiteral}`,
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
     'local function __VM(__p,__arguments,__up,...)',
-    'local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
+    'local __boxed={};for __i=1,__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
     'while true do',
@@ -3804,7 +3825,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   if (runtimeProtection) {
     const vmPrologueIndex = layer2.findIndex(line =>
       typeof line === 'string' &&
-      line.startsWith('local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};')
+      line.startsWith('local __boxed={};')
     );
     if (vmPrologueIndex < 0) {
       throw new Error('Unable to install the runtime primitive snapshot check.');
@@ -4043,7 +4064,7 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  const cffPassCount = prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
+  const cffPassCount = prototype.soa.opcodes.length > 50000 ? 2 : prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
   flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
