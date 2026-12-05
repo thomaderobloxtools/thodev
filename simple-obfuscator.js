@@ -2,6 +2,8 @@ import { randomInt } from 'node:crypto';
 
 const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const DECODE_BLOCK_SIZE = 128;
+const OUTPUT_HEADER = '--// Obfuscator by thodev 1.0 [thodev.site]';
+const SYMBOLS = ['@', '$', '[', ']'];
 
 function randomIdentifier() {
   const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -14,57 +16,61 @@ function randomIdentifier() {
   return value;
 }
 
-function createSubstitutionMatrix() {
-  const permutation = Array.from({ length: 256 }, (_, index) => index);
-  for (let index = permutation.length - 1; index > 0; index--) {
+function shuffle(values) {
+  const output = values.slice();
+  for (let index = output.length - 1; index > 0; index--) {
     const other = randomInt(0, index + 1);
-    [permutation[index], permutation[other]] = [permutation[other], permutation[index]];
+    [output[index], output[other]] = [output[other], output[index]];
+  }
+  return output;
+}
+
+function createNibbleMatrix() {
+  const high = shuffle(Array.from({ length: 16 }, (_, index) => index));
+  const low = shuffle(Array.from({ length: 16 }, (_, index) => index));
+  const highInverse = new Array(16);
+  const lowInverse = new Array(16);
+
+  for (let index = 0; index < 16; index++) {
+    highInverse[high[index]] = index;
+    lowInverse[low[index]] = index;
   }
 
-  const inverse = new Array(256);
-  for (let index = 0; index < permutation.length; index++) {
-    inverse[permutation[index]] = index;
-  }
+  const symbols = shuffle(SYMBOLS);
+  const symbolCodes = symbols.map(value => value.charCodeAt(0));
+  const symbolMap = '{' + symbolCodes.map((code, index) => '[' + code + ']=' + index).join(',') + '}';
 
   return {
-    permutation,
-    inverseLiteral: '{' + inverse.join(',') + '}'
+    high,
+    low,
+    symbolCodes,
+    highInverseLiteral: '{' + highInverse.join(',') + '}',
+    lowInverseLiteral: '{' + lowInverse.join(',') + '}',
+    symbolMapLiteral: symbolMap
   };
 }
 
-function createMatrixNoise(rows = 7, columns = 38) {
-  const cells = '@$~0123456789[]"' + "'" + String.fromCharCode(92);
-  const prefix = ['@', '$', '~', '[', ']', '"', "'", String.fromCharCode(92)].join('');
-  const firstRow = prefix + Array.from(
-    { length: columns - prefix.length },
-    () => cells[randomInt(0, cells.length)]
-  ).join('');
-  return [firstRow, ...Array.from({ length: rows - 1 }, () =>
-    Array.from({ length: columns }, () => cells[randomInt(0, cells.length)]).join('')
-  )].join('\n');
-}
-
-function modularInverse256(value) {
-  for (let candidate = 1; candidate < 256; candidate += 2) {
-    if ((value * candidate) % 256 === 1) return candidate;
-  }
-  throw new Error('Unable to create a reversible byte multiplier.');
-}
-
-function encodePayload(source, seed, step, salt, multiplier, permutation) {
+function encodePayload(source, matrix, keys) {
   const bytes = Buffer.from(source, 'utf8');
-  const escapes = Array.from({ length: 256 }, (_, value) =>
-    '\\' + String(value).padStart(3, '0')
-  );
-  let encoded = '';
+  const output = Buffer.allocUnsafe(bytes.length * 4);
+  const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
+  const symbolCodes = matrix.symbolCodes;
 
   for (let index = 0; index < bytes.length; index++) {
-    const key = (seed + index * step + (index % 7) * salt) % 256;
-    const mixed = (bytes[index] * multiplier + key) % 256;
-    encoded += escapes[permutation[mixed]];
+    const value = bytes[index];
+    const highKey = (seedHigh + index * stepHigh + (index % 11) * saltHigh) % 16;
+    const lowKey = (seedLow + index * stepLow + (index % 7) * saltLow) % 16;
+    const encodedHigh = matrix.high[((value >> 4) + highKey) & 15];
+    const encodedLow = matrix.low[((value & 15) + lowKey) & 15];
+    const offset = index * 4;
+
+    output[offset] = symbolCodes[encodedHigh >> 2];
+    output[offset + 1] = symbolCodes[encodedHigh & 3];
+    output[offset + 2] = symbolCodes[encodedLow >> 2];
+    output[offset + 3] = symbolCodes[encodedLow & 3];
   }
 
-  return encoded;
+  return output.toString('ascii');
 }
 
 export function obfuscateSimpleLua(source, options = {}) {
@@ -84,90 +90,85 @@ export function obfuscateSimpleLua(source, options = {}) {
   }
 
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const seed = randomInt(1, 256);
-  const step = randomInt(1, 256);
-  const salt = randomInt(1, 256);
-  const multiplier = randomInt(0, 128) * 2 + 1;
-  const inverseMultiplier = modularInverse256(multiplier);
-  const matrix = createSubstitutionMatrix();
-  const payload = encodePayload(source, seed, step, salt, multiplier, matrix.permutation);
+  const keys = [
+    randomInt(0, 16), randomInt(1, 16), randomInt(1, 16),
+    randomInt(0, 16), randomInt(1, 16), randomInt(1, 16)
+  ];
+  const matrix = createNibbleMatrix();
+  const payload = encodePayload(source, matrix, keys);
 
-  const names = Array.from({ length: 17 }, randomIdentifier);
+  const names = Array.from({ length: 16 }, randomIdentifier);
   const [
-    payloadName,
-    matrixName,
-    noiseName,
-    bufferName,
-    blockName,
-    indexName,
-    stateName,
-    byteName,
-    keyName,
-    mappedName,
-    sourceName,
-    environmentName,
-    loaderName,
-    chunkName,
-    errorName,
-    unpackerName,
-    positionName
+    payloadName, highMatrixName, lowMatrixName, symbolMapName,
+    bufferName, blockName, positionName, indexName, stateName,
+    firstName, secondName, highName, lowName, environmentName,
+    loaderName, chunkName
   ] = names;
 
   const stateA = randomInt(11, 70);
   let stateB = randomInt(71, 130);
   while (stateB === stateA) stateB = randomInt(71, 130);
 
+  const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
+
   reportProgress(18);
 
-  const output = [
-    'local ' + payloadName + ' = "' + payload + '"',
-    'local ' + matrixName + ' = ' + matrix.inverseLiteral,
-    'local ' + noiseName + ' = [=[' + createMatrixNoise() + ']=]',
-    'local ' + bufferName + ' = {}',
-    'local ' + blockName + ' = {}',
-    'local ' + indexName + ' = 1',
-    'local ' + stateName + ' = ' + stateA,
-    'local ' + unpackerName + ' = table.unpack or unpack',
-    'while ' + stateName + ' ~= 0 do',
-    ' if ' + stateName + ' == ' + stateA + ' then',
-    '  if ' + indexName + ' <= #' + payloadName + ' then',
-    '   local ' + positionName + ' = ' + indexName + ' + ' + (DECODE_BLOCK_SIZE - 1),
-    '   if ' + positionName + ' > #' + payloadName + ' then ' + positionName + ' = #' + payloadName + ' end',
-    '   for ' + byteName + ' = ' + indexName + ', ' + positionName + ' do',
-    '    local ' + mappedName + ' = string.byte(' + payloadName + ', ' + byteName + ')',
-    '    local ' + keyName + ' = (' + seed + ' + (' + byteName + ' - 1) * ' + step + ' + (((' + byteName + ' - 1) % 7) * ' + salt + ')) % 256',
-    '    ' + blockName + '[#' + blockName + ' + 1] = ((' + matrixName + '[' + mappedName + ' + 1] - ' + keyName + ') * ' + inverseMultiplier + ') % 256',
-    '   end',
-    '   ' + bufferName + '[#' + bufferName + ' + 1] = string.char(' + unpackerName + '(' + blockName + ', 1, #' + blockName + '))',
-    '   ' + blockName + ' = {}',
-    '   ' + indexName + ' = ' + positionName + ' + 1',
-    '   ' + stateName + ' = ' + stateB,
-    '  else',
-    '   ' + stateName + ' = 0',
-    '  end',
-    ' elseif ' + stateName + ' == ' + stateB + ' then',
-    '  ' + stateName + ' = ' + stateA,
-    ' else',
-    '  ' + stateName + ' = 0',
-    ' end',
+  const statements = [
+    'local ' + payloadName + '="' + payload + '"',
+    'local ' + highMatrixName + '=' + matrix.highInverseLiteral,
+    'local ' + lowMatrixName + '=' + matrix.lowInverseLiteral,
+    'local ' + symbolMapName + '=' + matrix.symbolMapLiteral,
+    'local ' + bufferName + '={}',
+    'local ' + blockName + '={}',
+    'local ' + positionName + '=1',
+    'local ' + indexName + '=0',
+    'local ' + stateName + '=' + stateA,
+    'while ' + stateName + '~=0 do',
+    'if ' + stateName + '==' + stateA + ' then',
+    'if ' + positionName + '<=#' + payloadName + ' then',
+    'local ' + firstName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + ')]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+1)]',
+    'local ' + secondName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+2)]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+3)]',
+    'local ' + highName + '=(' + highMatrixName + '[' + firstName + '+1]-(' + seedHigh + '+' + indexName + '*' + stepHigh + '+((' + indexName + '%11)*' + saltHigh + '))%16)%16',
+    'local ' + lowName + '=(' + lowMatrixName + '[' + secondName + '+1]-(' + seedLow + '+' + indexName + '*' + stepLow + '+((' + indexName + '%7)*' + saltLow + '))%16)%16',
+    blockName + '[#' + blockName + '+1]=' + highName + '*16+' + lowName,
+    positionName + '=' + positionName + '+4',
+    indexName + '=' + indexName + '+1',
+    'if #' + blockName + '>=' + DECODE_BLOCK_SIZE + ' or ' + positionName + '>#' + payloadName + ' then',
+    bufferName + '[#' + bufferName + '+1]=string.char((table.unpack or unpack)(' + blockName + ',1,#' + blockName + '))',
+    blockName + '={}',
     'end',
-    'local ' + sourceName + ' = table.concat(' + bufferName + ')',
-    'local ' + environmentName,
-    'if getfenv then ' + environmentName + ' = getfenv(1) else ' + environmentName + ' = _ENV end',
-    'local ' + loaderName + ' = loadstring',
-    'local ' + chunkName + ', ' + errorName,
-    'if ' + loaderName + ' and setfenv then',
-    ' ' + chunkName + ', ' + errorName + ' = ' + loaderName + '(' + sourceName + ')',
-    ' if ' + chunkName + ' then setfenv(' + chunkName + ', ' + environmentName + ') end',
+    stateName + '=' + stateB,
     'else',
-    ' ' + chunkName + ', ' + errorName + ' = load(' + sourceName + ', nil, "t", ' + environmentName + ')',
+    stateName + '=0',
     'end',
-    'if not ' + chunkName + ' then error(' + errorName + ' or "Unable to load the protected chunk") end',
+    'elseif ' + stateName + '==' + stateB + ' then',
+    stateName + '=' + stateA,
+    'else',
+    stateName + '=0',
+    'end',
+    'end',
+    'local ' + environmentName + '=getfenv and getfenv(1) or _ENV',
+    'local ' + loaderName + '=loadstring',
+    'local ' + chunkName,
+    'if ' + loaderName + ' and setfenv then',
+    chunkName + '=' + loaderName + '(table.concat(' + bufferName + '))',
+    'if ' + chunkName + ' then setfenv(' + chunkName + ',' + environmentName + ') end',
+    'else',
+    chunkName + '=load(table.concat(' + bufferName + '),nil,"t",' + environmentName + ')',
+    'end',
+    'if not ' + chunkName + ' then error("Unable to load protected chunk") end',
     'return ' + chunkName + '(...)'
-  ].join('\n');
+  ];
 
   reportProgress(86);
-  const result = output + '\n';
+  const minifiedBody = statements.map((statement, index) => {
+    if (index === 0) return statement;
+    const previous = statements[index - 1];
+    const opensBlock = previous === 'else' || previous.endsWith(' do') || previous.endsWith(' then');
+    const closesBranch = statement === 'else' || statement === 'end' || statement.startsWith('elseif ');
+    return (opensBlock || closesBranch ? ' ' : ';') + statement;
+  }).join('');
+  const result = OUTPUT_HEADER + '\n' + minifiedBody;
   reportProgress(100);
   return result;
 }
