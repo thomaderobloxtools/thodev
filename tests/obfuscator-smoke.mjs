@@ -82,9 +82,18 @@ assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + L
 
 
 const regionProbePayload = 'R'.repeat(32768 + 37);
-const regionProbe = createPayloadRegionAuthentication(regionProbePayload);
+const regionProbeKeys = {
+  bytecodeKey: 23, operandKey: 31, payloadFirstKey: 47, payloadSecondKey: 53,
+  firstKey: 11, secondKey: 17, flowKeyA: 59, flowKeyB: 61,
+  integrity: {
+    hashModulus: 2147483629, payloadModulusA: 2147483587, payloadModulusB: 2147483563,
+    payloadMultiplierA: 65599, payloadMultiplierB: 131071, payloadPositionModulus: 65521
+  }
+};
+const regionProbe = createPayloadRegionAuthentication(regionProbePayload, regionProbeKeys);
 assert.equal(regionProbe.regionSize, 32768, 'region authentication must use the configured bounded chunk size');
 assert.equal(regionProbe.tags.length, 2, 'region authentication must create a tag for every payload region');
+assert.equal(regionProbe.fastTags.length, 2, 'legacy runtimes must receive a keyed integrity tag for every payload region');
 const regionDomain = Buffer.from('TDEV_REGION_AUTH_V1\0', 'ascii');
 for (let index = 0; index < regionProbe.tags.length; index++) {
   const chunk = Buffer.from(regionProbePayload.slice(index * regionProbe.regionSize, (index + 1) * regionProbe.regionSize), 'ascii');
