@@ -2648,7 +2648,7 @@ function makeNativePayloadPacket(bytes, pads, keys) {
   const rc = getArxConstants();
   const config = [stream.W0, stream.W1, stream.W2, stream.W3, stream.dseed, stream.keyA, stream.keyB, rc.A1, rc.A2, rc.B1, rc.B2];
   const packet = new Uint8Array(12 + bytes.length + pads.length * 4 + alphabet.length + sbox.length + config.length * 4);
-  packet.set([84, 68, 86, 49], 0);
+  packet.set([84, 68, 86, 50], 0);
   const view = new DataView(packet.buffer);
   view.setUint32(4, bytes.length, true);
   view.setUint32(8, alphabet.length, true);
