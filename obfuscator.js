@@ -2,7 +2,7 @@
 // Thodev 1.0 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { randomFillSync } from 'node:crypto';
+import { createHmac, randomFillSync } from 'node:crypto';
 
 // ============================================================
 // UTILS
@@ -3574,6 +3574,93 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
 }
 
 // ---------- sinh runtime hoàn chỉnh ----------
+const PAYLOAD_REGION_AUTH_BYTES = 32768;
+const PAYLOAD_REGION_AUTH_DOMAIN = Buffer.from('TDEV_REGION_AUTH_V1\\0', 'ascii');
+const REGION_SHA256_K = [1116352408,1899447441,3049323471,3921009573,961987163,1508970993,2453635748,2870763221,3624381080,310598401,607225278,1426881987,1925078388,2162078206,2614888103,3248222580,3835390401,4022224774,264347078,604807628,770255983,1249150122,1555081692,1996064986,2554220882,2821834349,2952996808,3210313671,3336571891,3584528711,113926993,338241895,666307205,773529912,1294757372,1396182291,1695183700,1986661051,2177026350,2456956037,2730485921,2820302411,3259730800,3345764771,3516065817,3600352804,4094571909,275423344,430227734,506948616,659060556,883997877,958139571,1322822218,1537002063,1747873779,1955562222,2024104815,2227730452,2361852424,2428436474,2756734187,3204031479,3329325298];
+const REGION_SHA256_INITIAL = [1779033703,3144134277,1013904242,2773480762,1359893119,2600822924,528734635,1541459225];
+
+export function createPayloadRegionAuthentication(encodedPayload) {
+  if (typeof encodedPayload !== 'string' || encodedPayload.length === 0 || !/^[\\x21-\\x7e]+$/.test(encodedPayload)) {
+    throw new TypeError('Region authentication requires a non-empty printable-ASCII payload.');
+  }
+  const key = Buffer.alloc(32);
+  const buildId = Buffer.alloc(16);
+  randomFillSync(key);
+  randomFillSync(buildId);
+  const tags = [];
+  for (let offset = 0, index = 1; offset < encodedPayload.length; offset += PAYLOAD_REGION_AUTH_BYTES, index++) {
+    const region = Buffer.from(encodedPayload.slice(offset, offset + PAYLOAD_REGION_AUTH_BYTES), 'ascii');
+    const header = Buffer.allocUnsafe(8);
+    header.writeUInt32BE(index, 0);
+    header.writeUInt32BE(region.length, 4);
+    const tag = createHmac('sha256', key)
+      .update(PAYLOAD_REGION_AUTH_DOMAIN)
+      .update(buildId)
+      .update(header)
+      .update(region)
+      .digest();
+    tags.push(Array.from(tag));
+  }
+  return {
+    key: Array.from(key),
+    buildId: Array.from(buildId),
+    tags,
+    regionSize: PAYLOAD_REGION_AUTH_BYTES,
+    roundMask: randomInteger(1, 4294967295)
+  };
+}
+
+function buildPayloadRegionAuthRuntime(metadata) {
+  const maskedRoundConstants = REGION_SHA256_K.map(value => ((value ^ metadata.roundMask) >>> 0));
+  const maskedInitialState = REGION_SHA256_INITIAL.map(value => ((value ^ metadata.roundMask) >>> 0));
+  const testKey = Array(20).fill(0x0b);
+  const testDigest = Array.from(Buffer.from('b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7', 'hex'));
+  const tagEntries = metadata.tags.map((tag, index) =>
+    '[' + (index + 1) + ']=' + luaByteStringLiteral(tag)
+  ).join(',');
+  return [
+    'local __regionKey=' + luaByteStringLiteral(metadata.key),
+    'local __regionBuildId=' + luaByteStringLiteral(metadata.buildId),
+    'local __regionDomain=' + luaByteStringLiteral(Array.from(PAYLOAD_REGION_AUTH_DOMAIN)),
+    'local __regionTags={' + tagEntries + '}',
+    'local __regionSize=' + encodeNumberExpression(metadata.regionSize),
+    'local __regionRoundMask=' + encodeNumberExpression(metadata.roundMask),
+    'local __regionRoundEncoded={' + maskedRoundConstants.join(',') + '}',
+    'local __regionInitialEncoded={' + maskedInitialState.join(',') + '}',
+    'local __regionXorLut={' + "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,1,0,3,2,5,4,7,6,9,8,11,10,13,12,15,14,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13,3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12,4,5,6,7,0,1,2,3,12,13,14,15,8,9,10,11,5,4,7,6,1,0,3,2,13,12,15,14,9,8,11,10,6,7,4,5,2,3,0,1,14,15,12,13,10,11,8,9,7,6,5,4,3,2,1,0,15,14,13,12,11,10,9,8,8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7,9,8,11,10,13,12,15,14,1,0,3,2,5,4,7,6,10,11,8,9,14,15,12,13,2,3,0,1,6,7,4,5,11,10,9,8,15,14,13,12,3,2,1,0,7,6,5,4,12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3,13,12,15,14,9,8,11,10,5,4,7,6,1,0,3,2,14,15,12,13,10,11,8,9,6,7,4,5,2,3,0,1,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0" + '}',
+    'local __regionAndLut={' + "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,0,2,2,0,0,2,2,0,0,2,2,0,0,2,2,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,0,0,0,4,4,4,4,0,0,0,0,4,4,4,4,0,1,0,1,4,5,4,5,0,1,0,1,4,5,4,5,0,0,2,2,4,4,6,6,0,0,2,2,4,4,6,6,0,1,2,3,4,5,6,7,0,1,2,3,4,5,6,7,0,0,0,0,0,0,0,0,8,8,8,8,8,8,8,8,0,1,0,1,0,1,0,1,8,9,8,9,8,9,8,9,0,0,2,2,0,0,2,2,8,8,10,10,8,8,10,10,0,1,2,3,0,1,2,3,8,9,10,11,8,9,10,11,0,0,0,0,4,4,4,4,8,8,8,8,12,12,12,12,0,1,0,1,4,5,4,5,8,9,8,9,12,13,12,13,0,0,2,2,4,4,6,6,8,8,10,10,12,12,14,14,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15" + '}',
+    'local function __regionOp(a,b,lookup)local result,power=0,1;a=__u32(a);b=__u32(b);for i=1,8 do local x=a%16;local y=b%16;result=result+lookup[x*16+y+1]*power;a=__floor(a/16);b=__floor(b/16);power=power*16 end;return result end',
+    'local __regionXor=function(a,b)if __bitlib and __bitlib.bxor then return __u32(__bitlib.bxor(a,b)) end;return __regionOp(a,b,__regionXorLut) end',
+    'local __regionAnd=function(a,b)if __bitlib and __bitlib.band then return __u32(__bitlib.band(a,b)) end;return __regionOp(a,b,__regionAndLut) end',
+    'local __regionOr=function(a,b)if __bitlib and __bitlib.bor then return __u32(__bitlib.bor(a,b)) end;return (__u32(a)+__u32(b)-__regionAnd(a,b))%4294967296 end',
+    'local __regionXor3=function(a,b,c)return __regionXor(__regionXor(a,b),c)end',
+    'local __regionNot=function(a)return 4294967295-__u32(a)end',
+    'local __regionRotR=function(v,n)local power=2^n;local low=v%power;return __floor(v/power)+low*2^(32-n)end',
+    'local __regionShiftR=function(v,n)return __floor(v/2^n)end',
+    'local __regionK={};local __regionInitial={};for i=1,64 do __regionK[i]=__regionXor(__regionRoundEncoded[i],__regionRoundMask)end;for i=1,8 do __regionInitial[i]=__regionXor(__regionInitialEncoded[i],__regionRoundMask)end',
+    'local function __regionU32be(v)return __char(__floor(v/16777216)%256,__floor(v/65536)%256,__floor(v/256)%256,v%256)end',
+    'local function __regionSha256(message)',
+    'local messageLength=#message;local bitLength=messageLength*8;local padding=(56-((messageLength+1)%64))%64;local zeros={};for i=1,padding do zeros[i]=__char(0)end',
+    'local data=message..__char(128)..__concat(zeros)..__regionU32be(__floor(bitLength/4294967296))..__regionU32be(bitLength%4294967296)',
+    'local state={__regionInitial[1],__regionInitial[2],__regionInitial[3],__regionInitial[4],__regionInitial[5],__regionInitial[6],__regionInitial[7],__regionInitial[8]};local schedule={}',
+    'for chunkStart=1,#data,64 do',
+    'for i=1,16 do local p=chunkStart+(i-1)*4;schedule[i]=__byte(data,p)*16777216+__byte(data,p+1)*65536+__byte(data,p+2)*256+__byte(data,p+3)end',
+    'for i=17,64 do local x=schedule[i-15];local y=schedule[i-2];local s0=__regionXor3(__regionRotR(x,7),__regionRotR(x,18),__regionShiftR(x,3));local s1=__regionXor3(__regionRotR(y,17),__regionRotR(y,19),__regionShiftR(y,10));schedule[i]=(schedule[i-16]+s0+schedule[i-7]+s1)%4294967296 end',
+    'local a,b,c,d,e,f,g,h=state[1],state[2],state[3],state[4],state[5],state[6],state[7],state[8]',
+    'for i=1,64 do local s1=__regionXor3(__regionRotR(e,6),__regionRotR(e,11),__regionRotR(e,25));local choice=__regionXor(__regionAnd(e,f),__regionAnd(__regionNot(e),g));local t1=(h+s1+choice+__regionK[i]+schedule[i])%4294967296;local s0=__regionXor3(__regionRotR(a,2),__regionRotR(a,13),__regionRotR(a,22));local majority=__regionXor3(__regionAnd(a,b),__regionAnd(a,c),__regionAnd(b,c));local t2=(s0+majority)%4294967296;h=g;g=f;f=e;e=(d+t1)%4294967296;d=c;c=b;b=a;a=(t1+t2)%4294967296 end',
+    'state[1]=(state[1]+a)%4294967296;state[2]=(state[2]+b)%4294967296;state[3]=(state[3]+c)%4294967296;state[4]=(state[4]+d)%4294967296;state[5]=(state[5]+e)%4294967296;state[6]=(state[6]+f)%4294967296;state[7]=(state[7]+g)%4294967296;state[8]=(state[8]+h)%4294967296',
+    'end',
+    'local output={};for i=1,8 do local v=state[i];output[i]=__char(__floor(v/16777216)%256,__floor(v/65536)%256,__floor(v/256)%256,v%256)end;return __concat(output)',
+    'end',
+    'local function __regionHmac(key,data)local inner,outer={},{};if #key>64 then key=__regionSha256(key)end;for i=1,64 do local b=__byte(key,i)or 0;inner[i]=__char(__regionXor(b,54));outer[i]=__char(__regionXor(b,92))end;return __regionSha256(__concat(outer)..__regionSha256(__concat(inner)..data))end',
+    'local function __regionEqual(a,b)if #a~=#b then return false end;local diff=0;for i=1,#a do diff=__regionOr(diff,__regionXor(__byte(a,i),__byte(b,i)))end;return diff==0 end',
+    'if not __regionEqual(__regionHmac(' + luaByteStringLiteral(testKey) + ',' + luaQuotedStringLiteral('Hi There') + '),' + luaByteStringLiteral(testDigest) + ')then __fail(' + encodeBootstrapLiteral('Region authentication self-test failed') + ',0)end',
+    'local function __verifyPayloadRegions(payload)local count=__floor((#payload+__regionSize-1)/__regionSize);if count~=#__regionTags then __fail(' + encodeBootstrapLiteral('Payload region count mismatch') + ',0)end;for i=1,count do local first=(i-1)*__regionSize+1;local length=#payload-first+1;if length>__regionSize then length=__regionSize end;local chunk=__sub(payload,first,first+length-1);local signed=__regionDomain..__regionBuildId..__regionU32be(i)..__regionU32be(length)..chunk;local actual=__regionHmac(__regionKey,signed);if not __regionEqual(actual,__regionTags[i])then __fail(' + encodeBootstrapLiteral('Payload region authentication failed') + ',0)end end end',
+    '__verifyPayloadRegions(__PAYL)',
+    '__regionKey=nil;__regionBuildId=nil;__regionDomain=nil;__regionTags=nil;__regionRoundEncoded=nil;__regionInitialEncoded=nil;__regionXorLut=nil;__regionAndLut=nil;__regionRoundMask=nil;__regionK=nil;__regionInitial=nil;__regionSha256=nil;__regionHmac=nil;__regionEqual=nil;__verifyPayloadRegions=nil'
+  ].join(' ');
+}
+
 async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
   const runtimeProtection = runtimeOptions.runtimeProtection !== false;
   const reportProgress = typeof runtimeOptions.onProgress === 'function' ? runtimeOptions.onProgress : () => {};
@@ -3582,6 +3669,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const inverseSBox = new Array(256);
   for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
   const encodedPayload = await encodePayloadAlphabet(packed, keys);
+  const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload) : null;
   reportProgress(80);
   const previousBootstrapLiteralPool = activeBootstrapLiteralPool;
   const bootstrapLiteralPool = { values: [], ids: new Map() };
@@ -3862,6 +3950,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${sealCount} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
+  if (runtimeProtection) {
+    const payloadIndex = layer2.indexOf('local __PAYL=__concat(__BLOB);__BLOB=nil');
+    if (payloadIndex < 0) throw new Error('Unable to install payload region authentication.');
+    layer2.splice(payloadIndex + 1, 0, buildPayloadRegionAuthRuntime(regionAuthentication));
+  }
+
   if (runtimeProtection) {
     const vmPrologueIndex = layer2.findIndex(line =>
       typeof line === 'string' &&
