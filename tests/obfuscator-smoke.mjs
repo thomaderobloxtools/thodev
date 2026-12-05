@@ -37,7 +37,7 @@ assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must 
 assert.ok(botSource.includes(".setName('option')"), 'the command must expose one choice field');
 assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload File choice missing');
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
-assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
+assert.ok(botSource.includes('interaction.showModal(createInputModal(mode))'), 'Input Code must open the mode-specific modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
 assert.equal(parseMemoryGuardMb(undefined), 440, 'memory guard must default to 440 MB');
 assert.equal(parseMemoryGuardMb('0'), 0, 'zero must disable the RSS memory guard');
