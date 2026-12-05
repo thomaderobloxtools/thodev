@@ -620,7 +620,20 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
   });
 }
 
-async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0) {
+async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0, mode = 'standard') {
+  const control = {
+    id: interaction.id,
+    ownerId: interaction.user.id,
+    progress: 0,
+    cancelled: false,
+    finished: false,
+    abortController: new AbortController(),
+    worker: null,
+    cancelWorker: null,
+    queueEntry: null
+  };
+  activeProcesses.set(interaction.id, control);
+
   let replied = false;
   let pendingProgress = 0;
   let lastProgressEdit = Date.now();
@@ -629,8 +642,9 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
 
   const queueProgress = value => {
     const progress = Math.max(0, Math.min(99, Math.round(value)));
-    if (progress <= pendingProgress) return;
+    if (progress <= pendingProgress || control.cancelled) return;
     pendingProgress = progress;
+    control.progress = progress;
 
     if (progressTimer) return;
 
@@ -644,7 +658,8 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
           content: makeProgressMessage(latest),
           embeds: estimatedSourceBytes >= LARGE_FILE_EMBED_THRESHOLD
             ? [createLargeFileStatusEmbed('The file is quite large, please wait a moment...')]
-            : []
+            : [],
+          components: [createStopButtonRow(interaction.id)]
         }))
         .catch(error => console.error('Progress message update failed:', error));
     }, delay);
@@ -656,18 +671,32 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
       content: makeProgressMessage(0),
       embeds: isLargeFile
         ? [createLargeFileStatusEmbed('The file is quite large, please wait a moment...')]
-        : []
+        : [],
+      components: [createStopButtonRow(interaction.id)]
     });
     replied = true;
 
     const result = await enqueueJob(async () => {
-      const sourceBytes = await loadSource();
+      if (control.cancelled) throw createAbortError(control.progress);
+      const sourceBytes = await loadSource(control.abortController.signal);
+      if (control.cancelled) throw createAbortError(control.progress);
       queueProgress(6);
       const obfuscationStartedAt = process.hrtime.bigint();
-      const result = await runObfuscator(sourceBytes, language, queueProgress, estimatedSourceBytes);
+      const result = await runObfuscator(
+        sourceBytes,
+        language,
+        queueProgress,
+        estimatedSourceBytes,
+        mode,
+        control
+      );
       const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
       return { ...result, elapsedMs };
-    }, estimatedSourceBytes);
+    }, estimatedSourceBytes, control);
+
+    control.finished = true;
+    activeProcesses.delete(interaction.id);
+
     const { outputBuffer, outputCharacters, elapsedMs } = result;
 
     if (progressTimer) {
@@ -677,7 +706,6 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     await editChain;
 
     const responseLimit = Number(interaction.attachmentSizeLimit) || (10 * 1024 * 1024);
-
     if (outputBuffer.byteLength > responseLimit) {
       throw new Error('Output exceeds the current Discord attachment limit.');
     }
@@ -697,17 +725,38 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
       embeds: isLargeFile
         ? [createLargeFileStatusEmbed('The process will be improved in the near future.')]
         : [],
+      components: [],
       files: [{
         attachment: outputBuffer,
         name: createRandomOutputFilename()
       }]
     });
-  } catch (error) {
+  } catch (caughtError) {
+    const error = control.cancelled
+      ? createAbortError(control.progress)
+      : caughtError;
+
     if (progressTimer) {
       clearTimeout(progressTimer);
       progressTimer = null;
     }
     await editChain;
+
+    if (error?.name === 'AbortError') {
+      const stoppedAt = Math.max(0, Math.min(99, Math.round(error.progress ?? control.progress)));
+      await interaction.editReply({
+        content: null,
+        embeds: [createBulletEmbed(
+          'Stop Process Obfuscate',
+          '• You stopped obfuscate in ' + stoppedAt + '%',
+          STOP_COLOR
+        )],
+        components: [],
+        files: [],
+        allowedMentions: { parse: [] }
+      }).catch(() => {});
+      return;
+    }
 
     const presentation = errorPresentation(error, error?.name !== 'QueueFullError');
     console.error('Obfuscator error:', error?.stack || error?.message || error);
@@ -715,6 +764,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     const reply = {
       content: null,
       embeds: [createBulletEmbed(presentation.title, presentation.description)],
+      components: [],
       files: [],
       allowedMentions: { parse: [] }
     };
@@ -724,9 +774,13 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     } else {
       await interaction.reply(reply).catch(() => {});
     }
+  } finally {
+    control.finished = true;
+    activeProcesses.delete(interaction.id);
+    control.worker = null;
+    control.cancelWorker = null;
   }
 }
-
 function createInputModal() {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
