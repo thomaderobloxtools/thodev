@@ -49,3 +49,10 @@ export function createRandomOutputFilename() {
   }
   return digits + '.txt';
 }
+
+export function parseMemoryGuardMb(value, fallback = 440) {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(0, Math.min(4096, Math.trunc(parsed)));
+}
