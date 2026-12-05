@@ -53,7 +53,7 @@ export function obfuscateSimpleLua(source, options = {}) {
   const step = randomInt(17, 240);
   const payload = encodePayload(source, seed, step);
 
-  const names = Array.from({ length: 11 }, randomIdentifier);
+  const names = Array.from({ length: 13 }, randomIdentifier);
   const [
     payloadName,
     matrixName,
@@ -65,7 +65,9 @@ export function obfuscateSimpleLua(source, options = {}) {
     sourceName,
     loaderName,
     chunkName,
-    errorName
+    errorName,
+    environmentName,
+    getEnvironmentName
   ] = names;
 
   const stateA = randomInt(11, 70);
@@ -98,12 +100,15 @@ export function obfuscateSimpleLua(source, options = {}) {
     ' end',
     'end',
     'local ' + sourceName + ' = table.concat(' + bufferName + ')',
+    'local ' + environmentName,
+    'if getfenv then ' + environmentName + ' = getfenv(1) else ' + environmentName + ' = _ENV end',
     'local ' + loaderName + ' = loadstring',
     'local ' + chunkName + ', ' + errorName,
     'if ' + loaderName + ' then',
     ' ' + chunkName + ', ' + errorName + ' = ' + loaderName + '(' + sourceName + ')',
+    ' if ' + chunkName + ' and setfenv then setfenv(' + chunkName + ', ' + environmentName + ') end',
     'else',
-    ' ' + chunkName + ', ' + errorName + ' = load(' + sourceName + ', nil, "t", _ENV)',
+    ' ' + chunkName + ', ' + errorName + ' = load(' + sourceName + ', nil, "t", ' + environmentName + ')',
     'end',
     'if not ' + chunkName + ' then error(' + errorName + ' or "Unable to load the protected chunk") end',
     chunkName + '(...)'
