@@ -691,7 +691,10 @@ try {
         ['pairs', ['__env.pairs = function() return function() return nil end, {}, nil end']],
         ['next', ['__env.next = function() return nil end']],
         ['getmetatable', ['__env.getmetatable = function() return {} end']],
-        ['unpack', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.unpack = function() return nil end; __env.table = __table; __env.unpack = function() return nil end']]
+        ['unpack', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.unpack = function() return nil end; __env.table = __table; __env.unpack = function() return nil end']],
+        ['tostring', ['__env.tostring = function() return "hooked" end']],
+        ['pcall', ['__env.pcall = function() return true, 1 end']],
+        ['error', ['__env.error = function() return nil end']]
       ];
       for (const [hookName, overrides] of hookCases) {
         await assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output, hookName, overrides);
