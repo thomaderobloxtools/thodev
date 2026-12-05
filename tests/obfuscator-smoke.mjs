@@ -547,6 +547,12 @@ try {
       testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
     assert.ok(!/\*31\s*\+\s*\([^)]*%65521\)\*17/.test(runtimeCodeWithoutStrings),
       testCase.name + ': fixed flow-integrity formula signature must not be emitted');
+    assert.ok(!runtimeCodeWithoutStrings.includes('__runtimeSeed') && !runtimeCodeWithoutStrings.includes('__envText'),
+      testCase.name + ': environment identity must not depend on tostring-based fingerprinting');
+    for (const fixedIntegrityValue of ['65521', '99991', '2147483647', '2147483629']) {
+      assert.ok(!new RegExp('(?:^|[^0-9])' + fixedIntegrityValue + '(?:[^0-9]|$)').test(runtimeCodeWithoutStrings),
+        testCase.name + ': fixed integrity constant ' + fixedIntegrityValue + ' leaked into runtime');
+    }
     if (testCase.name === 'literal-secrecy-sentinel') {
       assert.ok(!output.includes(testCase.expected),
         testCase.name + ': plaintext string constant leaked into generated output');
@@ -623,7 +629,7 @@ try {
         testCase.name + ': output must work when Roblox-style _G is a separate shared table');
       process.stdout.write('PASS ' + luaBin + ' plain-lua-roblox-environment\n');
 
-      const guardPath = join(temporaryDirectory, 'plain-lua-runtime-environment-guard.lua');
+      const guardPath = join(temporaryDirectory, 'plain-lua-custom-environment-tostring.lua');
       const guardSource = [
         'local __base = getfenv(0)',
         'local __calls = 0',
@@ -636,17 +642,18 @@ try {
         'end',
         'setfenv(__run, __env)',
         'local __ok, __error = pcall(__run)',
-        'if __ok then error("Runtime environment guard did not run") end',
-        'local __message = tostring(__error)',
-        'if not string.find(__message, "Runtime environment changed", 1, true) then error("Unexpected environment guard result: " .. __message) end'
+        'if not __ok then error("Custom environment tostring broke protected output: " .. tostring(__error)) end',
+        'if __calls ~= 0 then error("Protected runtime must not stringify the environment") end'
       ].join('\n');
       await writeFile(guardPath, guardSource, 'utf8');
-      execFileSync(luaBin, [guardPath], {
+      const customEnvironmentExecution = execFileSync(luaBin, [guardPath], {
         encoding: 'utf8',
         timeout: 30000,
         maxBuffer: 4 * 1024 * 1024
       });
-      process.stdout.write('PASS ' + luaBin + ' runtime-environment-integrity-guard\n');
+      assert.equal(customEnvironmentExecution.trim(), testCase.expected,
+        testCase.name + ': custom environment tostring must not affect valid execution');
+      process.stdout.write('PASS ' + luaBin + ' custom-environment-tostring\n');
       const noMathPath = join(temporaryDirectory, 'plain-lua-without-math-global.lua');
       const noMathSource = [
         'local __base = getfenv(0)',
@@ -679,7 +686,15 @@ try {
         ['string-sub', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.sub = function() return "" end; __env.string = __string']],
         ['table-concat', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.concat = function() return "" end; __env.table = __table']],
         ['tonumber', ['__env.tonumber = function() return 0 end']],
-        ['type', ['__env.type = function() return "table" end']]
+        ['type', ['__env.type = function() return "table" end']],
+        ['select', ['__env.select = function() return 0 end']],
+        ['pairs', ['__env.pairs = function() return function() return nil end, {}, nil end']],
+        ['next', ['__env.next = function() return nil end']],
+        ['getmetatable', ['__env.getmetatable = function() return {} end']],
+        ['unpack', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.unpack = function() return nil end; __env.table = __table; __env.unpack = function() return nil end']],
+        ['tostring', ['__env.tostring = function() return "hooked" end']],
+        ['pcall', ['__env.pcall = function() return true, 1 end']],
+        ['error', ['__env.error = function() return nil end']]
       ];
       for (const [hookName, overrides] of hookCases) {
         await assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output, hookName, overrides);
