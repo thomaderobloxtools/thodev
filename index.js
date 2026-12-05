@@ -207,6 +207,11 @@ function pumpQueue() {
     }
 
     const job = jobQueue.shift();
+    if (job.control) job.control.queueEntry = null;
+    if (job.control?.cancelled) {
+      job.reject(createAbortError(job.control.progress));
+      continue;
+    }
     const isLight = job.jobClass === 'light';
     activeJobs++;
     if (isLight) activeLightJobs++;
@@ -493,8 +498,13 @@ async function downloadSource(attachment, allowedBytes) {
   return buffer;
 }
 
-function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0) {
+function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, mode = 'standard', control = null) {
   return new Promise((resolve, reject) => {
+    if (control?.cancelled) {
+      reject(createAbortError(control.progress));
+      return;
+    }
+
     const transferableBytes = sourceBytes instanceof Uint8Array &&
       sourceBytes.byteOffset === 0 &&
       sourceBytes.byteLength === sourceBytes.buffer.byteLength
@@ -504,7 +514,8 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
       workerData: {
         sourceBytes: transferableBytes,
-        language
+        language,
+        mode
       },
       transferList: [transferableBytes.buffer],
       resourceLimits: workerResourceLimitsFor(estimatedBytes)
@@ -539,12 +550,30 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
       settled = true;
       clearTimeout(timeout);
       if (memoryGuard) clearInterval(memoryGuard);
+      if (control) {
+        control.worker = null;
+        control.cancelWorker = null;
+      }
       if (error) reject(error);
       else resolve(output);
     };
 
+    if (control) {
+      control.worker = worker;
+      control.cancelWorker = () => {
+        if (settled) return;
+        const error = createAbortError(control.progress);
+        worker.terminate().catch(() => {});
+        finish(error);
+      };
+      if (control.cancelled) control.cancelWorker();
+    }
+
     worker.on('message', result => {
       if (result && result.type === 'progress') {
+        if (control && Number.isFinite(result.progress)) {
+          control.progress = Math.max(0, Math.min(99, Math.round(result.progress)));
+        }
         if (typeof onProgress === 'function' && Number.isFinite(result.progress)) {
           onProgress(result.progress);
         }
