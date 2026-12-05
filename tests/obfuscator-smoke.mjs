@@ -689,7 +689,7 @@ try {
   assert.ok(simpleOutput.includes('@') && simpleOutput.includes('$') && simpleOutput.includes('~'), 'the numeric matrix should contain the requested marker characters');
   assert.ok((simpleOutput.match(/\\[0-9]{3}/g) || []).length > 20, 'simple payload must use three-digit numeric escapes');
   const simpleLetterCount = (simpleOutput.match(/[A-Za-z]/g) || []).length;
-  assert.ok(simpleLetterCount < simpleOutput.length / 3, 'simple output should contain fewer letters than non-letter characters');
+  assert.ok(simpleLetterCount < simpleOutput.length / 2, 'simple output should contain fewer letters than non-letter characters');
   assert.deepEqual(simpleProgress, [18, 86, 100], 'simple mode must report monotonic progress stages');
   assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
   assert.throws(
