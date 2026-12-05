@@ -4,7 +4,8 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication } from '../obfuscator.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeInputCode } from '../input-normalizer.js';
 import { formatOutputSize } from '../output-format.js';
 import {
@@ -79,6 +80,63 @@ assert.equal(normalizeInputCode('local a = 1' + CR + 'print(a)'), 'local a = 1' 
 const fence = String.fromCharCode(96).repeat(3);
 assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + LF + fence), 'print("ok")', 'outer Markdown code fences should be removed');
 
+
+const regionProbePayload = 'R'.repeat(32768 + 37);
+const regionProbeKeys = {
+  bytecodeKey: 23, operandKey: 31, payloadFirstKey: 47, payloadSecondKey: 53,
+  firstKey: 11, secondKey: 17, flowKeyA: 59, flowKeyB: 61,
+  integrity: {
+    hashModulus: 2147483629, payloadModulusA: 2147483587, payloadModulusB: 2147483563,
+    payloadMultiplierA: 65599, payloadMultiplierB: 131071, payloadPositionModulus: 65521
+  }
+};
+const regionProbe = createPayloadRegionAuthentication(regionProbePayload, regionProbeKeys);
+assert.equal(regionProbe.regionSize, 32768, 'region authentication must use the configured bounded chunk size');
+assert.equal(regionProbe.tags.length, 2, 'region authentication must create a tag for every payload region');
+assert.equal(regionProbe.fastTags.length, 2, 'legacy runtimes must receive a keyed integrity tag for every payload region');
+const regionDomain = Buffer.from('TDEV_REGION_AUTH_V1\0', 'ascii');
+function expectedFastRegionTag(region, index, buildId, keys) {
+  const header = Buffer.allocUnsafe(8);
+  header.writeUInt32BE(index, 0);
+  header.writeUInt32BE(region.length, 4);
+  const data = Buffer.concat([regionDomain, Buffer.from(buildId), header, region]);
+  const integrity = keys.integrity;
+  let first = (keys.bytecodeKey * 257 + keys.operandKey * 17 + keys.payloadFirstKey * 31 + keys.payloadSecondKey) % integrity.payloadModulusA;
+  let second = (keys.firstKey * 4099 + keys.secondKey * 131 + keys.operandKey * 17 + keys.flowKeyA) % integrity.payloadModulusB;
+  for (let offset = 0; offset < data.length; offset++) {
+    const position = offset + 1;
+    const value = data[offset];
+    first = (first * integrity.payloadMultiplierA + value + keys.firstKey + ((position % 251) * keys.secondKey)) % integrity.payloadModulusA;
+    second = (second * integrity.payloadMultiplierB + (value + 1) * ((position % integrity.payloadPositionModulus) + 1) + keys.flowKeyB + ((position % 251) * keys.payloadSecondKey)) % integrity.payloadModulusB;
+  }
+  return [first, second];
+}
+
+for (let index = 0; index < regionProbe.tags.length; index++) {
+  const chunk = Buffer.from(regionProbePayload.slice(index * regionProbe.regionSize, (index + 1) * regionProbe.regionSize), 'ascii');
+  const header = Buffer.allocUnsafe(8);
+  header.writeUInt32BE(index + 1, 0);
+  header.writeUInt32BE(chunk.length, 4);
+  const expected = createHmac('sha256', Buffer.from(regionProbe.key))
+    .update(regionDomain).update(Buffer.from(regionProbe.buildId)).update(header).update(chunk).digest();
+  assert.ok(timingSafeEqual(expected, Buffer.from(regionProbe.tags[index])),
+    'region authentication tag must bind the region bytes, order and length');
+  assert.deepEqual(regionProbe.fastTags[index], expectedFastRegionTag(chunk, index + 1, regionProbe.buildId, regionProbeKeys),
+    'legacy runtime region integrity values must bind the region bytes, order and length');
+}
+const modifiedRegion = Buffer.from(regionProbePayload, 'ascii');
+modifiedRegion[regionProbe.regionSize + 3] ^= 1;
+const modifiedChunk = modifiedRegion.subarray(regionProbe.regionSize);
+const modifiedHeader = Buffer.allocUnsafe(8);
+modifiedHeader.writeUInt32BE(2, 0);
+modifiedHeader.writeUInt32BE(modifiedChunk.length, 4);
+const modifiedTag = createHmac('sha256', Buffer.from(regionProbe.key))
+  .update(regionDomain).update(Buffer.from(regionProbe.buildId)).update(modifiedHeader).update(modifiedChunk).digest();
+assert.ok(!timingSafeEqual(modifiedTag, Buffer.from(regionProbe.tags[1])),
+  'changing a byte in a region must invalidate its authentication tag');
+assert.notDeepEqual(expectedFastRegionTag(modifiedChunk, 2, regionProbe.buildId, regionProbeKeys), regionProbe.fastTags[1],
+  'changing a byte in a region must invalidate the legacy runtime integrity value');
+process.stdout.write('PASS payload-region-hmac | regions=2 | tamper-detected\\n');
 
 const cases = [
   {
