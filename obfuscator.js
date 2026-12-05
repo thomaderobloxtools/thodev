@@ -3633,7 +3633,6 @@ function buildPayloadRegionAuthRuntime(metadata) {
     'local __regionBuildId=' + luaByteStringLiteral(metadata.buildId),
     'local __regionDomain=' + luaByteStringLiteral(metadata.domain),
     'local __regionTags={' + tagEntries + '}',
-    'local __regionFastTags={' + fastTagEntries + '}',
     'local __regionSize=' + encodeNumberExpression(metadata.regionSize),
     'local __regionRoundMask=' + encodeNumberExpression(metadata.roundMask),
     'local __regionRoundEncoded={' + maskedRoundConstants.join(',') + '}',
