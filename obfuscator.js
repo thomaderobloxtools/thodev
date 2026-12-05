@@ -3739,7 +3739,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __ALOOK={}for __i=1,#__ALPH do __ALOOK[__byte(__ALPH,__i)]=__i-1 end',
     ...payloadAssignments.filter((_, index) => index % 3 === 2),
     'local __PAYL=__concat(__BLOB);__BLOB=nil',
-    'local __dec={};local __pi=0;local __dprev=__DSEED;local __ksCache=nil;local __ksBIdx=-1;local __ph1=${seedExpr};local __ph2=${ph2Expr}',
+    `local __dec={};local __pi=0;local __dprev=__DSEED;local __ksCache=nil;local __ksBIdx=-1;local __ph1=${seedExpr};local __ph2=${ph2Expr}`,
     'for __i=1,#__PAYL,2 do',
     'local __hc=__ALOOK[__byte(__PAYL,__i)];local __lc=__ALOOK[__byte(__PAYL,__i+1)]',
     `if __hc==nil or __lc==nil then ${luaErrBytes('Payload integrity failed')} end`,
