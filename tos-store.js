@@ -89,7 +89,7 @@ export function recordTermsAcceptance(userId) {
 }
 
 export function revokeTermsAcceptance(userId) {
-  const normalizedId = String(userId || '');
+  if (!/^\d{17,20}$/.test(normalizedId)) {
   if (!/^\\d{17,20}$/.test(normalizedId)) {
     return Promise.reject(new TypeError('A valid Discord user ID is required.'));
   }
