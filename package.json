@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node --check obfuscate-worker.js && node --check obfuscator.js",
+    "check": "node --check index.js && node --check obfuscate-worker.js && node --check obfuscator.js && node --check bot-runtime-policy.js && node --check tos-store.js",
     "test": "node tests/obfuscator-smoke.mjs"
   },
   "dependencies": {

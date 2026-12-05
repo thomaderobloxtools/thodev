@@ -2,6 +2,9 @@ import 'dotenv/config';
 import {
   ActionRowBuilder,
   ActivityType,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
   ApplicationIntegrationType,
   Client,
   Events,
@@ -16,6 +19,8 @@ import {
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
 import { normalizeInputCode } from './input-normalizer.js';
+import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourceLimitsFor } from './bot-runtime-policy.js';
+import { hasAcceptedTerms, recordTermsAcceptance, revokeTermsAcceptance } from './tos-store.js';
 import { formatOutputSize } from './output-format.js';
 import { extname } from 'node:path';
 
@@ -26,13 +31,22 @@ const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = Math.max(0, Math.min(4096, Number.parseInt(process.env.TDEV_MEMORY_GUARD_MB || '440', 10) || 440));
-const OUTPUT_FILE_NAME = 'tdev_obfuscator.txt';
-const BOT_BUILD = '1.0';
+const BOT_BUILD = '1.1';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
+const TOS_COMMAND = '+obfvf';
+const TOS_BUTTON_PREFIX = 'thodev_tos';
+const TOS_COLOR = 0x4D9FE6;
+const TOS_ACCEPT_COLOR = 0x2EAD66;
+const TOS_DECLINE_COLOR = 0xD94B4B;
+const ERROR_COLOR = 0x393A41;
+const LARGE_FILE_COLOR = 0x91BCE8;
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
-const MAX_CONCURRENT_JOBS = Math.max(1, Math.min(2, Number.parseInt(process.env.TDEV_MAX_CONCURRENT_JOBS || '1', 10) || 1));
-const MAX_QUEUED_JOBS = 3;
+const MAX_CONCURRENT_LIGHT_JOBS = Math.max(1, Math.min(2, Number.parseInt(
+  process.env.TDEV_MAX_CONCURRENT_JOBS || '2', 10
+) || 2));
+const MAX_QUEUED_JOBS = Math.max(1, Math.min(30, Number.parseInt(process.env.TDEV_MAX_QUEUED_JOBS || '12', 10) || 12));
 const PROGRESS_EDIT_INTERVAL_MS = 1200;
+const LARGE_FILE_EMBED_THRESHOLD = 1024 * 1024;
 
 const HELP_TEXT = [
   '**Scripting Language Support:**',
@@ -48,7 +62,8 @@ const HELP_TEXT = [
   '**Obfuscator Usage:**',
   '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
   '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
-  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.'
+  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
+  '• Send `+obfvf` and accept the Terms of Service before using slash commands.'
 ].join('\n');
 
 const guildCommandSettings = command => {
@@ -94,11 +109,17 @@ if (!DISCORD_TOKEN || !CLIENT_ID) {
 }
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds]
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent
+  ]
 });
 
 const jobQueue = [];
 let activeJobs = 0;
+let activeLightJobs = 0;
+let activeExclusiveJobs = 0;
 
 async function registerCommands() {
   const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
@@ -119,28 +140,50 @@ async function registerCommands() {
     : 'Đã đồng bộ slash commands toàn ứng dụng, chỉ trong server.');
 }
 
-function enqueueJob(task) {
+function enqueueJob(task, estimatedBytes = 0) {
   return new Promise((resolve, reject) => {
     if (jobQueue.length >= MAX_QUEUED_JOBS) {
-      reject(new Error('The processing queue is full. Please try again shortly.'));
+      const error = new Error('The processing queue is full. Please try again shortly.');
+      error.name = 'QueueFullError';
+      reject(error);
       return;
     }
 
-    jobQueue.push({ task, resolve, reject });
+    jobQueue.push({
+      task,
+      resolve,
+      reject,
+      jobClass: classifyJobSize(estimatedBytes)
+    });
     pumpQueue();
   });
 }
 
 function pumpQueue() {
-  while (activeJobs < MAX_CONCURRENT_JOBS && jobQueue.length > 0) {
+  while (jobQueue.length > 0) {
+    const next = jobQueue[0];
+    if (!canStartJob(
+      next.jobClass,
+      activeLightJobs,
+      activeExclusiveJobs,
+      MAX_CONCURRENT_LIGHT_JOBS
+    )) {
+      break;
+    }
+
     const job = jobQueue.shift();
+    const isLight = job.jobClass === 'light';
     activeJobs++;
+    if (isLight) activeLightJobs++;
+    else activeExclusiveJobs++;
 
     Promise.resolve()
       .then(job.task)
       .then(job.resolve, job.reject)
       .finally(() => {
         activeJobs--;
+        if (isLight) activeLightJobs--;
+        else activeExclusiveJobs--;
         pumpQueue();
       });
   }
@@ -156,9 +199,162 @@ function formatBytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+function createUserInputError(message) {
+  const error = new Error(message);
+  error.name = 'UserInputError';
+  return error;
+}
+
+function createBulletEmbed(title, description, color = ERROR_COLOR) {
+  const quotedDescription = String(description || '')
+    .split('\n')
+    .map(line => line.trim() ? '> ' + line : '>')
+    .join('\n');
+
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setDescription(quotedDescription.slice(0, 4096));
+  if (title) embed.setTitle(title);
+  return embed;
+}
+
+function createLargeFileStatusEmbed(description) {
+  return createBulletEmbed('', description, LARGE_FILE_COLOR);
+}
+
+function createTosEmbed() {
+  const terms = [
+    '**English**',
+    '• Use only scripts that you own or have permission to process.',
+    '• Do not submit malware, credential theft code, or scripts intended to harm people, games, or services.',
+    '• Do not use the bot to violate copyright, platform rules, or another party’s security.',
+    '• You are responsible for reviewing and testing generated output. Obfuscation is not a guarantee that code cannot be reversed or that every script will work.',
+    '• The bot may queue, limit, or reject requests to protect service stability.',
+    '• A record of your acceptance (Discord user ID, Terms version, and timestamp) is stored to enforce this requirement.',
+    '',
+    '**Tiếng Việt**',
+    '• Chỉ sử dụng script do bạn sở hữu hoặc được chủ sở hữu cho phép xử lý.',
+    '• Không gửi mã độc, mã đánh cắp thông tin hoặc script nhằm gây hại cho người khác, trò chơi hay dịch vụ.',
+    '• Không sử dụng bot để vi phạm bản quyền, quy định nền tảng hoặc xâm phạm bảo mật của bên khác.',
+    '• Bạn chịu trách nhiệm kiểm tra và thử nghiệm output. Obfuscate không đảm bảo mã không thể bị dịch ngược hoặc mọi script đều chạy đúng.',
+    '• Bot có thể xếp hàng, giới hạn hoặc từ chối yêu cầu để bảo vệ tính ổn định của dịch vụ.',
+    '• Bot lưu bản ghi chấp thuận gồm Discord user ID, phiên bản điều khoản và thời điểm chấp thuận để xác minh quyền sử dụng.'
+  ];
+  return createBulletEmbed('Tos', terms.join('\n'), TOS_COLOR);
+}
+
+function createTosButtons(userId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(TOS_BUTTON_PREFIX + ':accept:' + userId)
+      .setLabel('Accept')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(TOS_BUTTON_PREFIX + ':decline:' + userId)
+      .setLabel('Decline')
+      .setStyle(ButtonStyle.Secondary)
+  );
+}
+
+async function sendCannotProcess(interaction, description) {
+  await interaction.reply({
+    embeds: [createBulletEmbed('Cannot process', description)],
+    allowedMentions: { parse: [] }
+  });
+}
+
+function translateLuaError(error) {
+  const message = String(error?.message || '');
+  const translations = [
+    [/Newline trong chuỗi ngắn/i, 'A short string contains an unescaped line break.'],
+    [/Escape chưa hoàn chỉnh/i, 'The string ends with an incomplete escape sequence.'],
+    [/Escape .*không hợp lệ|Escape không hợp lệ/i, 'The string contains an invalid escape sequence.'],
+    [/Escape thập phân > 255/i, 'A decimal escape value must be between 0 and 255.'],
+    [/Mã Unicode không hợp lệ/i, 'The string contains an invalid Unicode code point.'],
+    [/Chuỗi chưa đóng|Long string chưa đóng/i, 'A string or long-bracket string is not closed.'],
+    [/Block comment chưa đóng/i, 'A long comment is not closed.'],
+    [/Hex float không hợp lệ|Hex exponent cần số/i, 'The hexadecimal number literal is invalid.'],
+    [/Exponent cần số/i, 'The number exponent is missing its digits.'],
+    [/Số không hữu hạn/i, 'The numeric literal is not a finite number.'],
+    [/Ký tự không hợp lệ/i, 'The source contains an invalid character.'],
+    [/Cú pháp goto\/label/i, 'Goto and label syntax is recognized but is not supported by the current VM.'],
+    [/Lua 5\.4 <close>/i, 'Lua 5.4 <close> requires scope cleanup through __close, which the current VM does not fully support.'],
+    [/Lua 5\.5 explicit global/i, 'Lua 5.5 explicit global declarations are not yet supported by the current VM.'],
+    [/Mong đợi tên/i, 'An identifier was expected at this location.'],
+    [/Kiểu dữ liệu hoặc dấu ngoặc chưa đóng/i, 'A type annotation or closing delimiter is missing.'],
+    [/Thiếu kiểu dữ liệu sau dấu hai chấm/i, 'A type annotation is missing after the colon.'],
+    [/Kiểu dữ liệu không hợp lệ/i, 'The type annotation is invalid.'],
+    [/Danh sách thuộc tính Luau không được để trống/i, 'The Luau attribute list cannot be empty.'],
+    [/Thuộc tính Luau chưa được hỗ trợ/i, 'The specified Luau attribute is not supported.'],
+    [/Thuộc tính Luau chỉ có thể đứng trước khai báo hàm/i, 'Luau attributes can only appear before a function declaration.'],
+    [/Luau const declarations require an initializer/i, 'A Luau const declaration must have an initializer.'],
+    [/Thuộc tính local chưa được hỗ trợ/i, 'The specified local variable attribute is not supported.'],
+    [/<const> yêu cầu Lua 5\.4 hoặc Lua 5\.5/i, 'The <const> attribute requires Lua 5.4 or Lua 5.5.'],
+    [/Cần "in"/i, 'The generic for statement is missing the in keyword.'],
+    [/Lvalue không hợp lệ/i, 'The assignment target is invalid.'],
+    [/Câu lệnh phải là gán hoặc gọi hàm/i, 'A statement must be an assignment or a function call.'],
+    [/Named variadic arguments .*require Lua 5\.5/i, 'Named variadic arguments require Lua 5.5.'],
+    [/Biểu thức nội suy có phần dư không hợp lệ/i, 'The interpolated expression contains unexpected trailing tokens.'],
+    [/Mong đợi identifier hoặc \(expr\)/i, 'An identifier or parenthesized expression was expected.'],
+    [/Không tìm thấy đối số hợp lệ cho lời gọi hàm/i, 'No valid argument was found for the function call.'],
+    [/Toán tử gán chưa được hỗ trợ/i, 'This assignment operator is not supported by the current VM.'],
+    [/break ngoài loop/i, 'The break statement must be inside a loop.'],
+    [/continue ngoài loop/i, 'The continue statement must be inside a loop.'],
+    [/Expression chưa hỗ trợ: (.+)/i, match => 'This expression is not supported: ' + match[1] + '.'],
+    [/Statement chưa hỗ trợ: (.+)/i, match => 'This statement is not supported: ' + match[1] + '.'],
+    [/Register VM không hợp lệ khi xáo trộn/i, 'The source produced an invalid VM register layout.'],
+    [/Upvalue register không hợp lệ/i, 'The source produced an invalid captured-variable register.'],
+    [/Hằng số chuỗi chứa ký tự không hợp lệ/i, 'A string constant contains an unsupported character.'],
+    [/Superoperator jump target không hợp lệ/i, 'The source produced an invalid virtual-machine jump target.']
+  ];
+
+  for (const [pattern, translation] of translations) {
+    const match = message.match(pattern);
+    if (match) return typeof translation === 'function' ? translation(match) : translation;
+  }
+
+  if (/[À-ỹĐđ]/.test(message)) {
+    return 'The Lua/Luau source contains syntax or a language feature that the current parser cannot process.';
+  }
+  return message || 'The Lua/Luau source could not be processed.';
+}
+
+function errorPresentation(error, duringProcessing = false) {
+  if (error?.name === 'LuaToolError') {
+    let description = translateLuaError(error);
+    if (Number.isInteger(error.line) && Number.isInteger(error.column)) {
+      description += ' (line ' + error.line + ', column ' + error.column + ').';
+    }
+    return { title: 'Cannot process', description };
+  }
+
+  if (error?.name === 'UserInputError') {
+    return { title: 'Cannot process', description: error.message };
+  }
+
+  if (error?.name === 'QueueFullError') {
+    return {
+      title: 'Cannot process',
+      description: 'The processing queue is currently full. Please try again shortly.'
+    };
+  }
+
+  if (duringProcessing) {
+    return {
+      title: 'Error during the obfuscation process',
+      description: 'An error occurred during the obfuscation process.'
+    };
+  }
+
+  return {
+    title: 'Error during obfuscation',
+    description: 'An error occurred during obfuscation.'
+  };
+}
+
 async function readResponseLimited(response, maxBytes) {
   if (!response.body) {
-    throw new Error('Không thể đọc nội dung tệp từ Discord.');
+    throw createUserInputError('The uploaded file could not be read.');
   }
 
   const reader = response.body.getReader();
@@ -173,7 +369,7 @@ async function readResponseLimited(response, maxBytes) {
       total += result.value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw new Error('Tệp vượt quá giới hạn 10 MB.');
+        throw createUserInputError('The uploaded file exceeds the 10 MB processing limit.');
       }
 
       chunks.push(Buffer.from(result.value));
@@ -197,11 +393,11 @@ async function downloadSource(attachment, allowedBytes) {
     url.port ||
     !ALLOWED_HOSTS.has(url.hostname)
   ) {
-    throw new Error('Nguồn tệp không hợp lệ.');
+    throw createUserInputError('The attachment source is invalid.');
   }
 
   if (attachment.size > allowedBytes) {
-    throw new Error('Tệp vượt quá giới hạn cho phép: ' + formatBytes(allowedBytes) + '.');
+    throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
   }
 
   const response = await fetch(url, {
@@ -210,21 +406,23 @@ async function downloadSource(attachment, allowedBytes) {
   });
 
   if (!response.ok) {
-    throw new Error('Không tải được tệp đính kèm từ Discord. Hãy thử gửi lại.');
+    const error = new Error('The attachment could not be downloaded from Discord.');
+    error.name = 'ProcessError';
+    throw error;
   }
 
   const declaredLength = Number(response.headers.get('content-length') || 0);
   if (declaredLength > allowedBytes) {
-    throw new Error('Tệp vượt quá giới hạn cho phép: ' + formatBytes(allowedBytes) + '.');
+    throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
   }
 
   const buffer = await readResponseLimited(response, allowedBytes);
-  if (buffer.length === 0) throw new Error('Tệp đang trống.');
+  if (buffer.length === 0) throw createUserInputError('The uploaded file is empty.');
 
   return buffer;
 }
 
-function runObfuscator(sourceBytes, language, onProgress) {
+function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0) {
   return new Promise((resolve, reject) => {
     const transferableBytes = sourceBytes instanceof Uint8Array &&
       sourceBytes.byteOffset === 0 &&
@@ -238,11 +436,7 @@ function runObfuscator(sourceBytes, language, onProgress) {
         language
       },
       transferList: [transferableBytes.buffer],
-      resourceLimits: {
-        maxOldGenerationSizeMb: 256,
-        maxYoungGenerationSizeMb: 32,
-        stackSizeMb: 8
-      }
+      resourceLimits: workerResourceLimitsFor(estimatedBytes)
     });
 
     let settled = false;
@@ -250,7 +444,9 @@ function runObfuscator(sourceBytes, language, onProgress) {
     const timeout = setTimeout(() => {
       if (settled) return;
       worker.terminate().catch(() => {});
-      finish(new Error('Quá thời gian xử lý. Hãy thử source nhỏ hơn.'));
+      const error = new Error('The obfuscation task exceeded its processing time limit.');
+      error.name = 'ProcessError';
+      finish(error);
     }, MAX_PROCESSING_MS);
     const memoryGuard = MEMORY_GUARD_MB > 0 ? setInterval(() => {
       if (process.memoryUsage().rss > MEMORY_GUARD_MB * 1024 * 1024) {
@@ -259,8 +455,8 @@ function runObfuscator(sourceBytes, language, onProgress) {
         overLimitSamples = 0;
       }
       if (overLimitSamples >= 2 && !settled) {
-        const error = new Error('Tác vụ đã được dừng an toàn vì RAM gần chạm giới hạn hosting. Bot vẫn hoạt động; hãy thử tệp nhỏ hơn hoặc tăng TDEV_MEMORY_GUARD_MB khi hosting có thêm RAM.');
-        error.name = 'MemoryGuardError';
+        const error = new Error('The task was stopped because the bot reached its memory safety threshold.');
+        error.name = 'ProcessError';
         worker.terminate().catch(() => {});
         finish(error);
       }
@@ -295,8 +491,8 @@ function runObfuscator(sourceBytes, language, onProgress) {
       }
 
       if (result && result.type === 'result') {
-        const error = new Error(result.message || 'Lỗi obfuscate.');
-        error.name = result.name || 'Error';
+        const error = new Error(result.message || 'The obfuscation worker failed.');
+        error.name = result.name === 'LuaToolError' ? 'LuaToolError' : 'ProcessError';
         if (Number.isInteger(result.line)) error.line = result.line;
         if (Number.isInteger(result.column)) error.column = result.column;
         if (typeof result.dialect === 'string') error.dialect = result.dialect;
@@ -312,29 +508,19 @@ function runObfuscator(sourceBytes, language, onProgress) {
 
     worker.once('exit', code => {
       if (!settled && code !== 0) {
-        finish(new Error('Worker xử lý đã dừng bất thường. Tệp có thể vượt quá bộ nhớ khả dụng.'));
+        const error = new Error('The obfuscation worker stopped unexpectedly.');
+        error.name = 'ProcessError';
+        finish(error);
       } else if (!settled) {
-        finish(new Error('Worker kết thúc nhưng không trả về output.'));
+        const error = new Error('The obfuscation worker exited without returning output.');
+        error.name = 'ProcessError';
+        finish(error);
       }
     });
   });
 }
 
-function formatError(error) {
-  if (error && error.name === 'LuaToolError') {
-    const details = [];
-    if (error.dialect) details.push('dialect=' + error.dialect);
-    if (error.tokenType) details.push('token=' + error.tokenType + (error.tokenValue ? ':' + JSON.stringify(error.tokenValue) : ''));
-    if (Number.isInteger(error.sourceBytes)) details.push('input=' + error.sourceBytes + 'B');
-    if (error.sourceSha256) details.push('sha256=' + error.sourceSha256.slice(0, 16));
-    return error.message + ' (line ' + error.line + ', col ' + error.column +
-      (details.length ? '; ' + details.join('; ') : '') + ')';
-  }
-
-  return error && error.message ? error.message : 'Đã xảy ra lỗi khi obfuscate.';
-}
-
-async function processObfuscation(interaction, loadSource, language = 'auto') {
+async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0) {
   let replied = false;
   let pendingProgress = 0;
   let lastProgressEdit = Date.now();
@@ -354,23 +540,34 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
       const latest = pendingProgress;
       lastProgressEdit = Date.now();
       editChain = editChain
-        .then(() => interaction.editReply({ content: makeProgressMessage(latest) }))
+        .then(() => interaction.editReply({
+          content: makeProgressMessage(latest),
+          embeds: estimatedSourceBytes >= LARGE_FILE_EMBED_THRESHOLD
+            ? [createLargeFileStatusEmbed('The file is quite large, please wait a moment...')]
+            : []
+        }))
         .catch(error => console.error('Progress message update failed:', error));
     }, delay);
   };
 
   try {
-    await interaction.reply({ content: makeProgressMessage(0) });
+    const isLargeFile = estimatedSourceBytes >= LARGE_FILE_EMBED_THRESHOLD;
+    await interaction.reply({
+      content: makeProgressMessage(0),
+      embeds: isLargeFile
+        ? [createLargeFileStatusEmbed('The file is quite large, please wait a moment...')]
+        : []
+    });
     replied = true;
 
     const result = await enqueueJob(async () => {
       const sourceBytes = await loadSource();
       queueProgress(6);
       const obfuscationStartedAt = process.hrtime.bigint();
-      const result = await runObfuscator(sourceBytes, language, queueProgress);
+      const result = await runObfuscator(sourceBytes, language, queueProgress, estimatedSourceBytes);
       const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
       return { ...result, elapsedMs };
-    });
+    }, estimatedSourceBytes);
     const { outputBuffer, outputCharacters, elapsedMs } = result;
 
     if (progressTimer) {
@@ -397,9 +594,12 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
 
     await interaction.editReply({
       content: metadata,
+      embeds: isLargeFile
+        ? [createLargeFileStatusEmbed('The process will be improved in the near future.')]
+        : [],
       files: [{
         attachment: outputBuffer,
-        name: OUTPUT_FILE_NAME
+        name: createRandomOutputFilename()
       }]
     });
   } catch (error) {
@@ -409,11 +609,12 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
     }
     await editChain;
 
-    const message = formatError(error);
-    console.error('Obfuscator error:', message);
+    const presentation = errorPresentation(error, error?.name !== 'QueueFullError');
+    console.error('Obfuscator error:', error?.stack || error?.message || error);
 
     const reply = {
-      content: 'Obfuscation failed: ' + message,
+      content: null,
+      embeds: [createBulletEmbed(presentation.title, presentation.description)],
       files: [],
       allowedMentions: { parse: [] }
     };
@@ -447,49 +648,148 @@ function createInputModal() {
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
-      name: '/help | /obfuscate',
+      name: '+obfvf | /help | /obfuscate',
       type: ActivityType.Playing
     }],
     status: 'idle'
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Thodev ' + BOT_BUILD + ' | Nested-closure bootstrap | concurrency=' + MAX_CONCURRENT_JOBS);
-  console.log('Bot status: /help | /obfuscate');
+  console.log('Build: Thodev ' + BOT_BUILD + ' | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
+  console.log('Bot status: +obfvf | /help | /obfuscate');
 });
 
 client.on(Events.Error, error => {
   console.error('Discord client error:', error);
 });
 
+client.on(Events.MessageCreate, async message => {
+  if (message.author.bot || !message.inGuild()) return;
+  if (message.content.trim().toLowerCase() !== TOS_COMMAND) return;
+
+  await message.reply({
+    embeds: [createTosEmbed()],
+    components: [createTosButtons(message.author.id)],
+    allowedMentions: { parse: [], repliedUser: false }
+  }).catch(error => console.error('ToS message failed:', error));
+});
+
+async function handleTosButton(interaction) {
+  if (!interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) return false;
+  const [, action, ownerId] = interaction.customId.split(':');
+
+  if (!['accept', 'decline'].includes(action) || !ownerId) return true;
+  if (interaction.user.id !== ownerId) {
+    await interaction.reply({
+      embeds: [createBulletEmbed('Cannot process', 'Only the user who requested these terms can choose these buttons.')],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    });
+    return true;
+  }
+
+  if (action === 'accept') {
+    try {
+      await recordTermsAcceptance(interaction.user.id);
+      await interaction.update({
+        embeds: [createBulletEmbed(
+          'Accept tos',
+          'Your acceptance has been recorded. You can now use the slash commands.',
+          TOS_ACCEPT_COLOR
+        )],
+        components: []
+      });
+    } catch (error) {
+      console.error('ToS acceptance could not be saved:', error?.stack || error);
+      await interaction.reply({
+        embeds: [createBulletEmbed('Error during obfuscation', 'An error occurred during obfuscation.')],
+        ephemeral: true,
+        allowedMentions: { parse: [] }
+      }).catch(() => {});
+    }
+    return true;
+  }
+
+  try {
+    await revokeTermsAcceptance(interaction.user.id);
+    await interaction.update({
+      embeds: [createBulletEmbed(
+        'Decline tos',
+        'You declined the Terms of Service. Slash commands remain locked. Run +obfvf again to review the terms.',
+        TOS_DECLINE_COLOR
+      )],
+      components: []
+    });
+  } catch (error) {
+    console.error('ToS decline could not be saved:', error?.stack || error);
+    await interaction.reply({
+      embeds: [createBulletEmbed('Error during obfuscation', 'An error occurred during obfuscation.')],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    }).catch(() => {});
+  }
+  return true;
+}
+
+async function requireAcceptedTerms(interaction) {
+  try {
+    if (await hasAcceptedTerms(interaction.user.id)) return true;
+  } catch (error) {
+    console.error('ToS verification storage error:', error?.stack || error);
+    await interaction.reply({
+      embeds: [createBulletEmbed('Error during obfuscation', 'An error occurred during obfuscation.')],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    }).catch(() => {});
+    return false;
+  }
+
+  await interaction.reply({
+    embeds: [createBulletEmbed(
+      'Verification required',
+      'Run +obfvf and accept the Terms of Service before using slash commands.'
+    )],
+    ephemeral: true,
+    allowedMentions: { parse: [] }
+  });
+  return false;
+}
+
 client.on(Events.InteractionCreate, async interaction => {
   try {
+    if (interaction.isButton() && interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) {
+      await handleTosButton(interaction);
+      return;
+    }
+
     if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
       if (!interaction.inGuild()) return;
+      if (!await requireAcceptedTerms(interaction)) return;
 
       const rawSource = interaction.fields.getTextInputValue('source');
       if (rawSource.length >= INPUT_CODE_MAX_LENGTH) {
-        await interaction.reply({
-          content: 'Input Code has reached Discord’s 4,000-character limit. The pasted script may be incomplete; use Upload File for the full source.'
-        });
+        await sendCannotProcess(interaction, 'Input Code has reached Discord’s 4,000-character limit. The pasted script may be incomplete; use Upload File for the full source.');
         return;
       }
 
       const source = normalizeInputCode(rawSource);
       if (!source.trim()) {
-        await interaction.reply({ content: 'Source code is empty.' });
+        await sendCannotProcess(interaction, 'The source code is empty.');
         return;
       }
 
       await processObfuscation(
         interaction,
-        async () => Uint8Array.from(Buffer.from(source, 'utf8'))
+        async () => Uint8Array.from(Buffer.from(source, 'utf8')),
+        'auto',
+        Buffer.byteLength(source, 'utf8')
       );
       return;
     }
 
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.inGuild()) return;
+    if (!await requireAcceptedTerms(interaction)) return;
 
     if (interaction.commandName === 'help') {
       await interaction.reply({ content: HELP_TEXT });
@@ -503,7 +803,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (choice === 'input') {
       if (attachment) {
-        await interaction.reply({ content: 'Choose Input Code without attaching a file, or select Upload File.' });
+        await sendCannotProcess(interaction, 'Choose Input Code without an attachment, or select Upload File.');
         return;
       }
 
@@ -513,14 +813,14 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (choice === 'file') {
       if (!attachment) {
-        await interaction.reply({ content: 'Please attach a .lua, .luau or .txt file using the file field.' });
+        await sendCannotProcess(interaction, 'Attach a .lua, .luau, or .txt file in the file field.');
         return;
       }
 
       const extension = extname(attachment.name || '').toLowerCase();
 
       if (!['.lua', '.luau', '.txt'].includes(extension)) {
-        await interaction.reply({ content: 'Only .lua, .luau and .txt files are supported.' });
+        await sendCannotProcess(interaction, 'Only .lua, .luau, and .txt files are supported.');
         return;
       }
 
@@ -528,27 +828,32 @@ client.on(Events.InteractionCreate, async interaction => {
       const allowedBytes = Math.min(MAX_SOURCE_BYTES, discordLimit);
 
       if (attachment.size > allowedBytes) {
-        await interaction.reply({
-          content: 'File exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.'
-        });
+        await sendCannotProcess(interaction, 'The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
         return;
       }
 
       await processObfuscation(
         interaction,
         () => downloadSource(attachment, allowedBytes),
-        extension === '.luau' ? 'luau' : 'auto'
+        extension === '.luau' ? 'luau' : 'auto',
+        attachment.size
       );
     }
   } catch (error) {
     console.error('Interaction error:', error);
-    const message = 'Request failed: ' + formatError(error);
+    const presentation = errorPresentation(error, false);
+    const response = {
+      content: null,
+      embeds: [createBulletEmbed(presentation.title, presentation.description)],
+      files: [],
+      allowedMentions: { parse: [] }
+    };
 
     if (interaction.isRepliable()) {
       if (interaction.replied || interaction.deferred) {
-        await interaction.editReply({ content: message, files: [], allowedMentions: { parse: [] } }).catch(() => {});
+        await interaction.editReply(response).catch(() => {});
       } else {
-        await interaction.reply({ content: message, allowedMentions: { parse: [] } }).catch(() => {});
+        await interaction.reply(response).catch(() => {});
       }
     }
   }
@@ -564,6 +869,6 @@ async function start() {
 }
 
 start().catch(error => {
-  console.error('Không thể khởi động bot:', error);
+  console.error('Bot startup failed:', error);
   process.exit(1);
 });

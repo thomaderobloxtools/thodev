@@ -7,6 +7,14 @@ import { join } from 'node:path';
 import { obfuscateLua } from '../obfuscator.js';
 import { normalizeInputCode } from '../input-normalizer.js';
 import { formatOutputSize } from '../output-format.js';
+import {
+  LIGHT_JOB_LIMIT_BYTES,
+  MEDIUM_JOB_LIMIT_BYTES,
+  canStartJob,
+  classifyJobSize,
+  createRandomOutputFilename,
+  workerResourceLimitsFor
+} from '../bot-runtime-policy.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
@@ -19,11 +27,39 @@ assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload 
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
 assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
+assert.ok(botSource.includes('GatewayIntentBits.MessageContent'), 'the +obfvf text command must be enabled with Message Content intent');
+assert.ok(botSource.includes("message.content.trim().toLowerCase() !== TOS_COMMAND"), 'the +obfvf command must be handled from guild messages');
+assert.ok(botSource.includes('requireAcceptedTerms(interaction)'), 'slash commands and modal submissions must require accepted ToS');
+assert.ok(botSource.includes('createRandomOutputFilename()'), 'each output attachment must use a generated filename');
+assert.ok(botSource.includes('The file is quite large, please wait a moment...'), 'large files must show the requested progress embed');
+assert.ok(botSource.includes('The process will be improved in the near future.'), 'large-file completion embed text is missing');
+assert.ok(botSource.includes('TDEV_MAX_QUEUED_JOBS'), 'the processing queue must be configurable');
+assert.ok(botSource.includes("setCustomId(TOS_BUTTON_PREFIX + ':accept:' + userId)"), 'Accept must be bound to the ToS requester');
+assert.ok(botSource.includes("setCustomId(TOS_BUTTON_PREFIX + ':decline:' + userId)"), 'Decline must be bound to the ToS requester');
+assert.ok(botSource.includes("TOS_DECLINE_COLOR = 0xD94B4B"), 'Decline embed must use a red color');
+assert.ok(botSource.includes("TOS_ACCEPT_COLOR = 0x2EAD66"), 'Accept embed must use a green color');
+assert.ok(botSource.includes("ERROR_COLOR = 0x393A41"), 'error embeds must use the requested gray color');
+assert.ok(botSource.includes('LARGE_FILE_EMBED_THRESHOLD = 1024 * 1024'), 'large-file embed threshold must be one MiB');
+assert.ok(botSource.includes('revokeTermsAcceptance(interaction.user.id)'), 'Decline must revoke an earlier acceptance');
+assert.equal(classifyJobSize(LIGHT_JOB_LIMIT_BYTES), 'light');
+assert.equal(classifyJobSize(LIGHT_JOB_LIMIT_BYTES + 1), 'medium');
+assert.equal(classifyJobSize(MEDIUM_JOB_LIMIT_BYTES + 1), 'large');
+assert.equal(canStartJob('light', 1, 0, 2), true, 'a second light job should run alongside a light job');
+assert.equal(canStartJob('medium', 1, 0, 2), false, 'medium jobs must wait for light jobs to finish');
+assert.equal(canStartJob('light', 2, 0, 2), false, 'light concurrency must respect its cap');
+assert.equal(canStartJob('large', 0, 1, 2), false, 'large jobs must run exclusively');
+assert.deepEqual(workerResourceLimitsFor(1000), { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16, stackSizeMb: 8 });
+assert.deepEqual(workerResourceLimitsFor(500000), { maxOldGenerationSizeMb: 160, maxYoungGenerationSizeMb: 24, stackSizeMb: 8 });
+assert.deepEqual(workerResourceLimitsFor(2000000), { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32, stackSizeMb: 8 });
+for (let i = 0; i < 10; i++) {
+  assert.match(createRandomOutputFilename(), /^\d{20}\.txt$/, 'output filenames must contain exactly 20 digits');
+}
+
 assert.ok(botSource.includes('result.outputBytes instanceof Uint8Array'), 'bot must receive transferred output bytes');
 assert.ok(botSource.includes("status: 'idle'"), 'bot presence must use Discord idle status');
 assert.ok(botSource.includes("Wait Process...\\n[' + bar + '] ' + normalized + '%';"), 'progress must show the Wait Process label, ten-cell bar and percentage');
 assert.ok(botSource.includes('Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))'), 'progress percentage must be clamped to 0-100');
-assert.equal(botSource.split('allowedMentions: { parse: [] }').length - 1, 3, 'all user-derived error replies must disable mention parsing');
+assert.ok((botSource.split('allowedMentions: { parse: [] }').length - 1) >= 3, 'all user-derived error replies must disable mention parsing');
 assert.ok(!botSource.includes("status: 'online'"), 'bot presence must not use online status');
 assert.ok(botSource.includes("interaction.options.getString('option', true)"), 'choice must be required');
 assert.ok(botSource.includes("rawSource.length >= INPUT_CODE_MAX_LENGTH"), 'modal must warn at Discord’s hard character limit');
@@ -529,6 +565,30 @@ await assert.rejects(
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
+  const previousDataDirectory = process.env.TDEV_DATA_DIR;
+  process.env.TDEV_DATA_DIR = join(temporaryDirectory, 'tos-data');
+  const {
+    hasAcceptedTerms: hasAcceptedTermsTest,
+    recordTermsAcceptance: recordTermsAcceptanceTest,
+    revokeTermsAcceptance: revokeTermsAcceptanceTest,
+    TOS_VERSION
+  } = await import('../tos-store.js?smoke-test');
+  const tosTestUser = '123456789012345678';
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'new users must not have accepted ToS');
+  await Promise.all([
+    recordTermsAcceptanceTest(tosTestUser),
+    recordTermsAcceptanceTest('123456789012345679'),
+    recordTermsAcceptanceTest('123456789012345680')
+  ]);
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), true, 'accepted ToS must be persisted');
+  const tosRecords = JSON.parse(await readFile(join(temporaryDirectory, 'tos-data', 'tos-acceptances.json'), 'utf8'));
+  assert.equal(tosRecords[tosTestUser].version, TOS_VERSION, 'accepted ToS version must be stored');
+  assert.equal(Object.keys(tosRecords).length, 3, 'concurrent ToS writes must not overwrite other users');
+  await revokeTermsAcceptanceTest(tosTestUser);
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'declining ToS must revoke an earlier acceptance');
+  if (previousDataDirectory === undefined) delete process.env.TDEV_DATA_DIR;
+  else process.env.TDEV_DATA_DIR = previousDataDirectory;
+
   for (const testCase of cases) {
     if (testCase.onlyRuntime && testCase.onlyRuntime !== luaBin) continue;
     const progressValues = [];
