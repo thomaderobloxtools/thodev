@@ -34,6 +34,13 @@ assert.ok(botSource.includes('createRandomOutputFilename()'), 'each output attac
 assert.ok(botSource.includes('The file is quite large, please wait a moment...'), 'large files must show the requested progress embed');
 assert.ok(botSource.includes('The process will be improved in the near future.'), 'large-file completion embed text is missing');
 assert.ok(botSource.includes('TDEV_MAX_QUEUED_JOBS'), 'the processing queue must be configurable');
+assert.ok(botSource.includes("setCustomId(TOS_BUTTON_PREFIX + ':accept:' + userId)"), 'Accept must be bound to the ToS requester');
+assert.ok(botSource.includes("setCustomId(TOS_BUTTON_PREFIX + ':decline:' + userId)"), 'Decline must be bound to the ToS requester');
+assert.ok(botSource.includes("TOS_DECLINE_COLOR = 0xD94B4B"), 'Decline embed must use a red color');
+assert.ok(botSource.includes("TOS_ACCEPT_COLOR = 0x2EAD66"), 'Accept embed must use a green color');
+assert.ok(botSource.includes("ERROR_COLOR = 0x393A41"), 'error embeds must use the requested gray color');
+assert.ok(botSource.includes('LARGE_FILE_EMBED_THRESHOLD = 1024 * 1024'), 'large-file embed threshold must be one MiB');
+assert.ok(botSource.includes('revokeTermsAcceptance(interaction.user.id)'), 'Decline must revoke an earlier acceptance');
 assert.equal(classifyJobSize(LIGHT_JOB_LIMIT_BYTES), 'light');
 assert.equal(classifyJobSize(LIGHT_JOB_LIMIT_BYTES + 1), 'medium');
 assert.equal(classifyJobSize(MEDIUM_JOB_LIMIT_BYTES + 1), 'large');
