@@ -2,6 +2,8 @@ import { randomInt } from 'node:crypto';
 
 const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const DECODE_BLOCK_SIZE = 128;
+const STREAM_MODULUS = 65521;
+const HASH_MODULUS = 2147483629;
 const OUTPUT_HEADER = '--// Obfuscator by thodev 1.0 [thodev.site]';
 const SYMBOLS = ['@', '$', '[', ']'];
 
@@ -25,6 +27,12 @@ function shuffle(values) {
   return output;
 }
 
+function randomUniqueIntegers(count, minimum, maximum) {
+  const values = new Set();
+  while (values.size < count) values.add(randomInt(minimum, maximum));
+  return Array.from(values);
+}
+
 function createNibbleMatrix() {
   const high = shuffle(Array.from({ length: 16 }, (_, index) => index));
   const low = shuffle(Array.from({ length: 16 }, (_, index) => index));
@@ -38,39 +46,53 @@ function createNibbleMatrix() {
 
   const symbols = shuffle(SYMBOLS);
   const symbolCodes = symbols.map(value => value.charCodeAt(0));
-  const symbolMap = '{' + symbolCodes.map((code, index) => '[' + code + ']=' + index).join(',') + '}';
+  const symbolMapLiteral = '{' + symbolCodes.map((code, index) => '[' + code + ']=' + index).join(',') + '}';
 
   return {
-    high,
-    low,
-    symbolCodes,
     highInverseLiteral: '{' + highInverse.join(',') + '}',
     lowInverseLiteral: '{' + lowInverse.join(',') + '}',
-    symbolMapLiteral: symbolMap
+    symbolCodes,
+    symbolMapLiteral
   };
 }
 
-function encodePayload(source, matrix, keys) {
+function encodePayload(source, matrix, keys, schedules, initialStreamState) {
   const bytes = Buffer.from(source, 'utf8');
   const output = Buffer.allocUnsafe(bytes.length * 4);
   const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
-  const symbolCodes = matrix.symbolCodes;
+  const [highSchedule, lowSchedule] = schedules;
+  let streamState = initialStreamState;
+  let integrityHash = 19;
 
   for (let index = 0; index < bytes.length; index++) {
     const value = bytes[index];
-    const highKey = (seedHigh + index * stepHigh + (index % 11) * saltHigh) % 16;
-    const lowKey = (seedLow + index * stepLow + (index % 7) * saltLow) % 16;
-    const encodedHigh = matrix.high[((value >> 4) + highKey) & 15];
-    const encodedLow = matrix.low[((value & 15) + lowKey) & 15];
+    const highKey = (
+      seedHigh + index * stepHigh + (index % 11) * saltHigh +
+      highSchedule[index % 16] + (streamState % 16)
+    ) % 16;
+    const lowKey = (
+      seedLow + index * stepLow + (index % 7) * saltLow +
+      lowSchedule[(index * 5) % 16] + (Math.floor(streamState / 16) % 16)
+    ) % 16;
+    const encodedHigh = (value >> 4) + highKey & 15;
+    const encodedLow = (value & 15) + lowKey & 15;
     const offset = index * 4;
 
-    output[offset] = symbolCodes[encodedHigh >> 2];
-    output[offset + 1] = symbolCodes[encodedHigh & 3];
-    output[offset + 2] = symbolCodes[encodedLow >> 2];
-    output[offset + 3] = symbolCodes[encodedLow & 3];
+    output[offset] = matrix.symbolCodes[encodedHigh >> 2];
+    output[offset + 1] = matrix.symbolCodes[encodedHigh & 3];
+    output[offset + 2] = matrix.symbolCodes[encodedLow >> 2];
+    output[offset + 3] = matrix.symbolCodes[encodedLow & 3];
+
+    streamState = (
+      streamState * 33 + value +
+      highSchedule[index % 16] +
+      lowSchedule[(index * 5) % 16] +
+      (index % 251)
+    ) % STREAM_MODULUS;
+    integrityHash = (integrityHash * 257 + value + (index % 251)) % HASH_MODULUS;
   }
 
-  return output.toString('ascii');
+  return { payload: output.toString('ascii'), integrityHash };
 }
 
 export function obfuscateSimpleLua(source, options = {}) {
@@ -94,22 +116,101 @@ export function obfuscateSimpleLua(source, options = {}) {
     randomInt(0, 16), randomInt(1, 16), randomInt(1, 16),
     randomInt(0, 16), randomInt(1, 16), randomInt(1, 16)
   ];
+  const schedules = [
+    Array.from({ length: 16 }, () => randomInt(0, 15)),
+    Array.from({ length: 16 }, () => randomInt(0, 15))
+  ];
+  const initialStreamState = randomInt(1, STREAM_MODULUS - 1);
   const matrix = createNibbleMatrix();
-  const payload = encodePayload(source, matrix, keys);
+  const encoded = encodePayload(source, matrix, keys, schedules, initialStreamState);
+  const payload = encoded.payload;
+  const expectedHash = encoded.integrityHash;
 
-  const names = Array.from({ length: 16 }, randomIdentifier);
+  const names = Array.from({ length: 23 }, randomIdentifier);
   const [
     payloadName, highMatrixName, lowMatrixName, symbolMapName,
-    bufferName, blockName, positionName, indexName, stateName,
-    firstName, secondName, highName, lowName, environmentName,
-    loaderName, chunkName
+    highScheduleName, lowScheduleName, vmProgramName, vmPositionName,
+    vmActiveName, vmOpcodeName, decodedName, blockName, positionName,
+    byteIndexName, firstName, secondName, highName, lowName,
+    valueName, streamStateName, hashName, environmentName, loaderName
   ] = names;
+  const chunkEndName = randomIdentifier();
+  const sourceName = randomIdentifier();
+  const chunkName = randomIdentifier();
 
-  const stateA = randomInt(11, 70);
-  let stateB = randomInt(71, 130);
-  while (stateB === stateA) stateB = randomInt(71, 130);
-
+  const vmOpcodes = randomUniqueIntegers(6, 101, 997);
+  const [opCheck, opRead, opFlush, opAdvance, opVerify, opHalt] = vmOpcodes;
   const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
+  const [highSchedule, lowSchedule] = schedules;
+  const vmHandlers = shuffle([
+    {
+      opcode: opCheck,
+      statements: [
+        'if #' + payloadName + '%4~=0 then',
+        'error("Invalid symbol payload")',
+        'end',
+        vmPositionName + '=' + vmPositionName + '+1'
+      ]
+    },
+    {
+      opcode: opRead,
+      statements: [
+        'local ' + chunkEndName + '=' + positionName + '+' + (DECODE_BLOCK_SIZE * 4 - 1),
+        'if ' + chunkEndName + '>#' + payloadName + ' then',
+        chunkEndName + '=#' + payloadName,
+        'end',
+        'while ' + positionName + '<=' + chunkEndName + ' do',
+        'local ' + firstName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + ')]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+1)]',
+        'local ' + secondName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+2)]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+3)]',
+        'local ' + highName + '=(' + highMatrixName + '[' + firstName + '+1]-(' + seedHigh + '+' + byteIndexName + '*' + stepHigh + '+((' + byteIndexName + '%11)*' + saltHigh + ')+' + highScheduleName + '[(' + byteIndexName + '%16)+1]+(' + streamStateName + '%16))+16)%16',
+        'local ' + lowName + '=(' + lowMatrixName + '[' + secondName + '+1]-(' + seedLow + '+' + byteIndexName + '*' + stepLow + '+((' + byteIndexName + '%7)*' + saltLow + ')+' + lowScheduleName + '[((' + byteIndexName + '*5)%16)+1]+(math.floor(' + streamStateName + '/16)%16))+16)%16',
+        'local ' + valueName + '=' + highName + '*16+' + lowName,
+        blockName + '[#' + blockName + '+1]=' + valueName,
+        streamStateName + '=' + streamStateName + '*33+' + valueName + '+' + highScheduleName + '[(' + byteIndexName + '%16)+1]+' + lowScheduleName + '[((' + byteIndexName + '*5)%16)+1]+(' + byteIndexName + '%251);' + streamStateName + '=' + streamStateName + '%' + STREAM_MODULUS,
+        hashName + '=' + hashName + '*257+' + valueName + '+(' + byteIndexName + '%251);' + hashName + '=' + hashName + '%' + HASH_MODULUS,
+        positionName + '=' + positionName + '+4',
+        byteIndexName + '=' + byteIndexName + '+1',
+        'end',
+        vmPositionName + '=' + vmPositionName + '+1'
+      ]
+    },
+    {
+      opcode: opFlush,
+      statements: [
+        'if #' + blockName + '>0 then',
+        decodedName + '[#' + decodedName + '+1]=string.char((table.unpack or unpack)(' + blockName + ',1,#' + blockName + '))',
+        blockName + '={}',
+        'end',
+        vmPositionName + '=' + vmPositionName + '+1'
+      ]
+    },
+    {
+      opcode: opAdvance,
+      statements: [
+        'if ' + positionName + '>#' + payloadName + ' then',
+        vmPositionName + '=' + vmPositionName + '+1',
+        'else',
+        vmPositionName + '=2',
+        'end'
+      ]
+    },
+    {
+      opcode: opVerify,
+      statements: [
+        'if ' + hashName + '~=' + expectedHash + ' then',
+        'error("Symbol payload integrity check failed")',
+        'end',
+        sourceName + '=table.concat(' + decodedName + ')',
+        vmPositionName + '=' + vmPositionName + '+1'
+      ]
+    },
+    {
+      opcode: opHalt,
+      statements: [
+        vmActiveName + '=0'
+      ]
+    }
+  ]);
 
   reportProgress(18);
 
@@ -118,47 +219,42 @@ export function obfuscateSimpleLua(source, options = {}) {
     'local ' + highMatrixName + '=' + matrix.highInverseLiteral,
     'local ' + lowMatrixName + '=' + matrix.lowInverseLiteral,
     'local ' + symbolMapName + '=' + matrix.symbolMapLiteral,
-    'local ' + bufferName + '={}',
+    'local ' + highScheduleName + '={' + highSchedule.join(',') + '}',
+    'local ' + lowScheduleName + '={' + lowSchedule.join(',') + '}',
+    'local ' + vmProgramName + '={' + vmOpcodes.join(',') + '}',
+    'local ' + vmPositionName + '=1',
+    'local ' + vmActiveName + '=1',
+    'local ' + decodedName + '={}',
     'local ' + blockName + '={}',
     'local ' + positionName + '=1',
-    'local ' + indexName + '=0',
-    'local ' + stateName + '=' + stateA,
-    'while ' + stateName + '~=0 do',
-    'if ' + stateName + '==' + stateA + ' then',
-    'if ' + positionName + '<=#' + payloadName + ' then',
-    'local ' + firstName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + ')]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+1)]',
-    'local ' + secondName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+2)]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+3)]',
-    'local ' + highName + '=(' + highMatrixName + '[' + firstName + '+1]-(' + seedHigh + '+' + indexName + '*' + stepHigh + '+((' + indexName + '%11)*' + saltHigh + '))%16)%16',
-    'local ' + lowName + '=(' + lowMatrixName + '[' + secondName + '+1]-(' + seedLow + '+' + indexName + '*' + stepLow + '+((' + indexName + '%7)*' + saltLow + '))%16)%16',
-    blockName + '[#' + blockName + '+1]=' + highName + '*16+' + lowName,
-    positionName + '=' + positionName + '+4',
-    indexName + '=' + indexName + '+1',
-    'if #' + blockName + '>=' + DECODE_BLOCK_SIZE + ' or ' + positionName + '>#' + payloadName + ' then',
-    bufferName + '[#' + bufferName + '+1]=string.char((table.unpack or unpack)(' + blockName + ',1,#' + blockName + '))',
-    blockName + '={}',
-    'end',
-    stateName + '=' + stateB,
-    'else',
-    stateName + '=0',
-    'end',
-    'elseif ' + stateName + '==' + stateB + ' then',
-    stateName + '=' + stateA,
-    'else',
-    stateName + '=0',
-    'end',
-    'end',
+    'local ' + byteIndexName + '=0',
+    'local ' + streamStateName + '=' + initialStreamState,
+    'local ' + hashName + '=19',
+    'local ' + sourceName,
+    'while ' + vmActiveName + '~=0 do',
+    'local ' + vmOpcodeName + '=' + vmProgramName + '[' + vmPositionName + ']'
+  ];
+
+  for (let index = 0; index < vmHandlers.length; index++) {
+    const handler = vmHandlers[index];
+    statements.push((index === 0 ? 'if ' : 'elseif ') + vmOpcodeName + '==' + handler.opcode + ' then');
+    statements.push(...handler.statements);
+  }
+
+  statements.push('else', vmActiveName + '=0', 'end', 'end');
+  statements.push(
     'local ' + environmentName + '=getfenv and getfenv(1) or _ENV',
     'local ' + loaderName + '=loadstring',
     'local ' + chunkName,
     'if ' + loaderName + ' and setfenv then',
-    chunkName + '=' + loaderName + '(table.concat(' + bufferName + '))',
+    chunkName + '=' + loaderName + '(' + sourceName + ')',
     'if ' + chunkName + ' then setfenv(' + chunkName + ',' + environmentName + ') end',
     'else',
-    chunkName + '=load(table.concat(' + bufferName + '),nil,"t",' + environmentName + ')',
+    chunkName + '=load(' + sourceName + ',nil,"t",' + environmentName + ')',
     'end',
     'if not ' + chunkName + ' then error("Unable to load protected chunk") end',
     'return ' + chunkName + '(...)'
-  ];
+  );
 
   reportProgress(86);
   const minifiedBody = statements.map((statement, index) => {
