@@ -445,7 +445,7 @@ async function readResponseLimited(response, maxBytes) {
       total += result.value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw createUserInputError('The uploaded file exceeds the 10 MB processing limit.');
+        throw createUserInputError('The uploaded file exceeds the allowed processing limit of ' + formatBytes(maxBytes) + '.');
       }
 
       chunks.push(Buffer.from(result.value));
