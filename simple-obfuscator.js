@@ -49,6 +49,8 @@ function createNibbleMatrix() {
   const symbolMapLiteral = '{' + symbolCodes.map((code, index) => '[' + code + ']=' + index).join(',') + '}';
 
   return {
+    high,
+    low,
     highInverseLiteral: '{' + highInverse.join(',') + '}',
     lowInverseLiteral: '{' + lowInverse.join(',') + '}',
     symbolCodes,
@@ -74,8 +76,8 @@ function encodePayload(source, matrix, keys, schedules, initialStreamState) {
       seedLow + index * stepLow + (index % 7) * saltLow +
       lowSchedule[(index * 5) % 16] + (Math.floor(streamState / 16) % 16)
     ) % 16;
-    const encodedHigh = (value >> 4) + highKey & 15;
-    const encodedLow = (value & 15) + lowKey & 15;
+    const encodedHigh = matrix.high[((value >> 4) + highKey) & 15];
+    const encodedLow = matrix.low[((value & 15) + lowKey) & 15];
     const offset = index * 4;
 
     output[offset] = matrix.symbolCodes[encodedHigh >> 2];
