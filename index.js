@@ -20,7 +20,7 @@ import {
 import { Worker } from 'node:worker_threads';
 import { normalizeInputCode } from './input-normalizer.js';
 import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourceLimitsFor } from './bot-runtime-policy.js';
-import { hasAcceptedTerms, recordTermsAcceptance } from './tos-store.js';
+import { hasAcceptedTerms, recordTermsAcceptance, revokeTermsAcceptance } from './tos-store.js';
 import { formatOutputSize } from './output-format.js';
 import { extname } from 'node:path';
 
@@ -229,13 +229,15 @@ function createTosEmbed() {
     '• Do not use the bot to violate copyright, platform rules, or another party’s security.',
     '• You are responsible for reviewing and testing generated output. Obfuscation is not a guarantee that code cannot be reversed or that every script will work.',
     '• The bot may queue, limit, or reject requests to protect service stability.',
+    '• A record of your acceptance (Discord user ID, Terms version, and timestamp) is stored to enforce this requirement.',
     '',
     '**Tiếng Việt**',
     '• Chỉ sử dụng script do bạn sở hữu hoặc được chủ sở hữu cho phép xử lý.',
     '• Không gửi mã độc, mã đánh cắp thông tin hoặc script nhằm gây hại cho người khác, trò chơi hay dịch vụ.',
     '• Không sử dụng bot để vi phạm bản quyền, quy định nền tảng hoặc xâm phạm bảo mật của bên khác.',
     '• Bạn chịu trách nhiệm kiểm tra và thử nghiệm output. Obfuscate không đảm bảo mã không thể bị dịch ngược hoặc mọi script đều chạy đúng.',
-    '• Bot có thể xếp hàng, giới hạn hoặc từ chối yêu cầu để bảo vệ tính ổn định của dịch vụ.'
+    '• Bot có thể xếp hàng, giới hạn hoặc từ chối yêu cầu để bảo vệ tính ổn định của dịch vụ.',
+    '• Bot lưu bản ghi chấp thuận gồm Discord user ID, phiên bản điều khoản và thời điểm chấp thuận để xác minh quyền sử dụng.'
   ];
   return createBulletEmbed('Tos', terms.join('\n'), TOS_COLOR);
 }
@@ -483,7 +485,6 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
       if (result && result.type === 'result') {
         const error = new Error(result.message || 'The obfuscation worker failed.');
         error.name = result.name === 'LuaToolError' ? 'LuaToolError' : 'ProcessError';
-        error.name = result.name || 'Error';
         if (Number.isInteger(result.line)) error.line = result.line;
         if (Number.isInteger(result.column)) error.column = result.column;
         if (typeof result.dialect === 'string') error.dialect = result.dialect;
@@ -701,14 +702,24 @@ async function handleTosButton(interaction) {
     return true;
   }
 
-  await interaction.update({
-    embeds: [createBulletEmbed(
-      'Decline tos',
-      'You declined the Terms of Service. Slash commands remain locked. Run +obfvf again to review the terms.',
-      TOS_DECLINE_COLOR
-    )],
-    components: []
-  });
+  try {
+    await revokeTermsAcceptance(interaction.user.id);
+    await interaction.update({
+      embeds: [createBulletEmbed(
+        'Decline tos',
+        'You declined the Terms of Service. Slash commands remain locked. Run +obfvf again to review the terms.',
+        TOS_DECLINE_COLOR
+      )],
+      components: []
+    });
+  } catch (error) {
+    console.error('ToS decline could not be saved:', error?.stack || error);
+    await interaction.reply({
+      embeds: [createBulletEmbed('Error during obfuscation', 'An error occurred during obfuscation.')],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    }).catch(() => {});
+  }
   return true;
 }
 
