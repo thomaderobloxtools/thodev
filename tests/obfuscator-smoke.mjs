@@ -858,6 +858,32 @@ try {
       assert.ok(!/local __E=_ENV or _G or \{\}/.test(output),
         testCase.name + ': bootstrap must not fabricate an empty global environment');
       process.stdout.write('PASS ' + luaBin + ' runtime-without-math-global\n');
+      if (luaBin === 'lua5.1') {
+        const noBitApiPath = join(temporaryDirectory, 'plain-lua-without-bit-apis.lua');
+        const noBitApiSource = [
+          'local __base = getfenv(0)',
+          'local __env = setmetatable({ _G = {} }, {',
+          '  __index = function(_, key)',
+          '    if key == "loadstring" or key == "load" or key == "bit" or key == "bit32" then return nil end',
+          '    return __base[key]',
+          '  end',
+          '})',
+          'local __run = function(...)',
+          output,
+          'end',
+          'setfenv(__run, __env)',
+          '__run()'
+        ].join('\n');
+        await writeFile(noBitApiPath, noBitApiSource, 'utf8');
+        const noBitApiExecution = execFileSync(luaBin, [noBitApiPath], {
+          encoding: 'utf8',
+          timeout: 30000,
+          maxBuffer: 4 * 1024 * 1024
+        });
+        assert.equal(noBitApiExecution.trim(), testCase.expected,
+          testCase.name + ': HMAC integrity must work without load/loadstring/bit/bit32');
+        process.stdout.write('PASS ' + luaBin + ' hmac-without-bit-apis\n');
+      }
       const hookCases = [
         ['string-byte', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.byte = function() return 0 end; __env.string = __string']],
         ['string-char', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.char = function() return "" end; __env.string = __string']],
