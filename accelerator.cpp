@@ -22,7 +22,7 @@ extern "C" __attribute__((visibility("default"))) uint32_t tdev_encode(uint32_t 
 #include <vector>
 static bool read_exact(uint8_t *dst,size_t size){std::cin.read((char *)dst,(std::streamsize)size);return (size_t)std::cin.gcount()==size;}
 static uint32_t read_u32_le(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
-int main(){uint8_t header[12];if(!read_exact(header,sizeof(header))||header[0]!='T'||header[1]!='D'||header[2]!='V'||header[3]!='1')return 2;const uint32_t length=read_u32_le(header+4),alphabet_len=read_u32_le(header+8);if(length>64u*1024u*1024u||alphabet_len!=94u)return 3;
+int main(){uint8_t header[12];if(!read_exact(header,sizeof(header))||header[0]!='T'||header[1]!='D'||header[2]!='V'||header[3]!='2')return 2;const uint32_t length=read_u32_le(header+4),alphabet_len=read_u32_le(header+8);if(length>64u*1024u*1024u||alphabet_len!=94u)return 3;
 std::vector<uint8_t> input(length),alphabet(alphabet_len),sbox(256),output((size_t)length*2u);std::vector<uint32_t> pads(length);uint8_t config_bytes[44];uint32_t config[11];
 if(!read_exact(input.data(),input.size())||!read_exact((uint8_t *)pads.data(),pads.size()*sizeof(uint32_t))||!read_exact(alphabet.data(),alphabet.size())||!read_exact(sbox.data(),sbox.size())||!read_exact(config_bytes,sizeof(config_bytes)))return 2;
 for(uint32_t i=0;i<11;++i)config[i]=read_u32_le(config_bytes+i*4u);const uint32_t final_prev=encode_payload(input.data(),length,pads.data(),alphabet.data(),alphabet_len,sbox.data(),config,0u,config[4],output.data());if(final_prev==0xffffffffu)return 4;std::cout.write((const char *)output.data(),(std::streamsize)output.size());return std::cout.good()?0:5;}
