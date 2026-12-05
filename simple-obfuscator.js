@@ -161,7 +161,13 @@ export function obfuscateSimpleLua(source, options = {}) {
   ];
 
   reportProgress(86);
-  const minifiedBody = statements.map((statement, index) => index === 0 ? statement : (statement === 'else' || statement === 'end' || statement.startsWith('elseif ')) ? ' ' + statement : ';' + statement).join('');
+  const minifiedBody = statements.map((statement, index) => {
+    if (index === 0) return statement;
+    const previous = statements[index - 1];
+    const opensBlock = previous === 'else' || previous.endsWith(' do') || previous.endsWith(' then');
+    const closesBranch = statement === 'else' || statement === 'end' || statement.startsWith('elseif ');
+    return (opensBlock || closesBranch ? ' ' : ';') + statement;
+  }).join('');
   const result = OUTPUT_HEADER + '\n' + minifiedBody;
   reportProgress(100);
   return result;
