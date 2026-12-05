@@ -80,6 +80,7 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 - Gửi lệnh văn bản `+obfvf` trong server để xem Terms of Service bằng tiếng Anh và tiếng Việt.
 - Nhấn **Accept** để lưu chấp thuận theo Discord user ID. Nhấn **Decline** để khóa slash commands; nút chỉ có người gửi yêu cầu ToS được sử dụng.
+- Nếu người đã xác nhận gửi `+obfvf` lần nữa, bot trả lời `You have already verified.` thay vì gửi lại điều khoản.
 - Bản ghi lưu Discord user ID, phiên bản điều khoản và thời điểm chấp thuận trong `TDEV_DATA_DIR` (mặc định `./data`).
 - Phải bật **Message Content Intent** trong Discord Developer Portal → Bot → Privileged Gateway Intents.
 
