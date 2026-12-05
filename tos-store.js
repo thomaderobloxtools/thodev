@@ -54,6 +54,19 @@ export async function hasAcceptedTerms(userId) {
   return state.get(normalizedId)?.version === TOS_VERSION;
 }
 
+async function saveState(path, state) {
+  await mkdir(dirname(path), { recursive: true });
+  const temporaryPath = path + '.' + randomUUID() + '.tmp';
+  const serialized = JSON.stringify(Object.fromEntries(state), null, 2) + '\n';
+  try {
+    await writeFile(temporaryPath, serialized, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    await rename(temporaryPath, path);
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
 export function recordTermsAcceptance(userId) {
   const normalizedId = String(userId || '');
   if (!/^\d{17,20}$/.test(normalizedId)) {
@@ -68,16 +81,24 @@ export function recordTermsAcceptance(userId) {
       acceptedAt: new Date().toISOString()
     });
 
-    await mkdir(dirname(path), { recursive: true });
-    const temporaryPath = path + '.' + randomUUID() + '.tmp';
-    const serialized = JSON.stringify(Object.fromEntries(state), null, 2) + '\n';
-    try {
-      await writeFile(temporaryPath, serialized, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      await rename(temporaryPath, path);
-    } catch (error) {
-      await rm(temporaryPath, { force: true }).catch(() => {});
-      throw error;
-    }
+    await saveState(path, state);
+  });
+
+  writeChain = operation.catch(() => {});
+  return operation;
+}
+
+export function revokeTermsAcceptance(userId) {
+  const normalizedId = String(userId || '');
+  if (!/^\\d{17,20}$/.test(normalizedId)) {
+    return Promise.reject(new TypeError('A valid Discord user ID is required.'));
+  }
+
+  const operation = writeChain.then(async () => {
+    const path = getStorePath();
+    const state = await loadState();
+    if (!state.delete(normalizedId)) return;
+    await saveState(path, state);
   });
 
   writeChain = operation.catch(() => {});
