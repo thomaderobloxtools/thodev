@@ -33,11 +33,13 @@ try {
     throw new Error('Không tạo được output.');
   }
 
+  const outputBytes = new TextEncoder().encode(output);
   parentPort.postMessage({
     type: 'result',
     ok: true,
-    output
-  });
+    outputBytes,
+    outputCharacters: output.length
+  }, [outputBytes.buffer]);
 } catch (error) {
   parentPort.postMessage({
     type: 'result',
