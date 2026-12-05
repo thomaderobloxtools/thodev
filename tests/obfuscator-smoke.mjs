@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obfuscateLua } from '../obfuscator.js';
 import { normalizeInputCode } from '../input-normalizer.js';
+import { formatOutputSize } from '../output-format.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
@@ -32,6 +33,10 @@ const CR = String.fromCharCode(13);
 const LF = String.fromCharCode(10);
 const BOM = String.fromCharCode(0xfeff);
 assert.equal(normalizeInputCode(BOM + 'local a = 1' + CR + LF + 'print(a)'), 'local a = 1' + LF + 'print(a)', 'BOM and CRLF should be normalized');
+assert.equal(formatOutputSize(950), '950 B', 'small output sizes must stay in bytes');
+assert.equal(formatOutputSize(1024), '1.02 KB', 'kilobyte display must use decimal units');
+assert.equal(formatOutputSize(1005650), '1.01 MB', 'a file over one million bytes must display in MB');
+assert.equal(formatOutputSize(1650000), '1.65 MB', 'megabyte display must preserve decimal MB values');
 assert.equal(normalizeInputCode('local a = 1' + CR + 'print(a)'), 'local a = 1' + LF + 'print(a)', 'lone CR should be normalized');
 const fence = String.fromCharCode(96).repeat(3);
 assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + LF + fence), 'print("ok")', 'outer Markdown code fences should be removed');
@@ -541,6 +546,25 @@ try {
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
+    if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
+      const sealVectorMatch = output.match(/return \(function\(\.\.\.\) local [A-Za-z_][A-Za-z0-9_]*=\{[0-9,]+\};local [A-Za-z_][A-Za-z0-9_]*=\{\[\d+\]=(\d+)/);
+      assert.ok(sealVectorMatch, 'output must include a randomized prefix vector linked to the VM tail');
+      const sealMatchStart = output.indexOf(sealVectorMatch[0]);
+      const sealValueStart = sealMatchStart + sealVectorMatch[0].lastIndexOf(sealVectorMatch[1]);
+      const tamperedValue = String(Number(sealVectorMatch[1]) + 1);
+      const tamperedSealOutput = output.slice(0, sealValueStart) + tamperedValue + output.slice(sealValueStart + sealVectorMatch[1].length);
+      const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
+      await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
+      let sealTamperRejected = false;
+      try {
+        execFileSync(luaBin, [tamperedSealPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+      } catch {
+        sealTamperRejected = true;
+      }
+      assert.ok(sealTamperRejected, 'changing a prefix seal value must be rejected by the closing VM integrity check');
+      process.stdout.write('PASS runtime-build-seal-tamper\n');
+    }
+
     const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
     assert.equal(countDecimalEscapesInLuaStrings(output), 0,
       testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
