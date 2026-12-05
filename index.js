@@ -24,6 +24,7 @@ const GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
+const MEMORY_GUARD_MB = Math.max(0, Math.min(4096, Number.parseInt(process.env.TDEV_MEMORY_GUARD_MB || '440', 10) || 440));
 const OUTPUT_FILE_NAME = 'tdev_obfuscator.txt';
 const BOT_BUILD = '1.0';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
@@ -160,12 +161,6 @@ function formatOutputSize(bytes) {
   return bytes + ' B';
 }
 
-function countCharacters(value) {
-  let count = 0;
-  for (const character of value) count++;
-  return count;
-}
-
 async function readResponseLimited(response, maxBytes) {
   if (!response.body) {
     throw new Error('Không thể đọc nội dung tệp từ Discord.');
@@ -231,12 +226,14 @@ async function downloadSource(attachment, allowedBytes) {
   const buffer = await readResponseLimited(response, allowedBytes);
   if (buffer.length === 0) throw new Error('Tệp đang trống.');
 
-  return Uint8Array.from(buffer);
+  return buffer;
 }
 
 function runObfuscator(sourceBytes, language, onProgress) {
   return new Promise((resolve, reject) => {
-    const transferableBytes = sourceBytes instanceof Uint8Array
+    const transferableBytes = sourceBytes instanceof Uint8Array &&
+      sourceBytes.byteOffset === 0 &&
+      sourceBytes.byteLength === sourceBytes.buffer.byteLength
       ? sourceBytes
       : Uint8Array.from(sourceBytes);
 
@@ -254,17 +251,32 @@ function runObfuscator(sourceBytes, language, onProgress) {
     });
 
     let settled = false;
+    let overLimitSamples = 0;
     const timeout = setTimeout(() => {
       if (settled) return;
-      settled = true;
       worker.terminate().catch(() => {});
-      reject(new Error('Quá thời gian xử lý. Hãy thử source nhỏ hơn.'));
+      finish(new Error('Quá thời gian xử lý. Hãy thử source nhỏ hơn.'));
     }, MAX_PROCESSING_MS);
+    const memoryGuard = MEMORY_GUARD_MB > 0 ? setInterval(() => {
+      if (process.memoryUsage().rss > MEMORY_GUARD_MB * 1024 * 1024) {
+        overLimitSamples++;
+      } else {
+        overLimitSamples = 0;
+      }
+      if (overLimitSamples >= 2 && !settled) {
+        const error = new Error('Tác vụ đã được dừng an toàn vì RAM gần chạm giới hạn hosting. Bot vẫn hoạt động; hãy thử tệp nhỏ hơn hoặc tăng TDEV_MEMORY_GUARD_MB khi hosting có thêm RAM.');
+        error.name = 'MemoryGuardError';
+        worker.terminate().catch(() => {});
+        finish(error);
+      }
+    }, 500) : null;
+    memoryGuard?.unref?.();
 
     const finish = (error, output) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      if (memoryGuard) clearInterval(memoryGuard);
       if (error) reject(error);
       else resolve(output);
     };
@@ -277,8 +289,13 @@ function runObfuscator(sourceBytes, language, onProgress) {
         return;
       }
 
-      if (result && result.type === 'result' && result.ok && typeof result.output === 'string') {
-        finish(null, result.output);
+      if (result && result.type === 'result' && result.ok && result.outputBytes instanceof Uint8Array) {
+        const outputBuffer = Buffer.from(
+          result.outputBytes.buffer,
+          result.outputBytes.byteOffset,
+          result.outputBytes.byteLength
+        );
+        finish(null, { outputBuffer, outputCharacters: Number(result.outputCharacters) || 0 });
         return;
       }
 
@@ -355,11 +372,11 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
       const sourceBytes = await loadSource();
       queueProgress(6);
       const obfuscationStartedAt = process.hrtime.bigint();
-      const output = await runObfuscator(sourceBytes, language, queueProgress);
+      const result = await runObfuscator(sourceBytes, language, queueProgress);
       const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
-      return { output, elapsedMs };
+      return { ...result, elapsedMs };
     });
-    const { output, elapsedMs } = result;
+    const { outputBuffer, outputCharacters, elapsedMs } = result;
 
     if (progressTimer) {
       clearTimeout(progressTimer);
@@ -367,7 +384,6 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
     }
     await editChain;
 
-    const outputBuffer = Buffer.from(output, 'utf8');
     const responseLimit = Number(interaction.attachmentSizeLimit) || (10 * 1024 * 1024);
 
     if (outputBuffer.byteLength > responseLimit) {
@@ -381,7 +397,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto') {
     const metadata = [
       '> **Complete in: ' + durationText + '**',
       '> **File size: ' + formatOutputSize(outputBuffer.byteLength) + '**',
-      '> **Character Bytes: ' + countCharacters(output).toLocaleString('en-US') + '**'
+      '> **Characters: ' + outputCharacters.toLocaleString('en-US') + '**'
     ].join('\n');
 
     await interaction.editReply({
