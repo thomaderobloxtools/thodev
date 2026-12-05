@@ -3153,21 +3153,25 @@ function serializePrototype(p, opcodeMaps, keys) {
       const encodedOpcode = xorByte(opcodeMap[c.soa.opcodes[i]], opcodeKey);
       appendVarint(out, encodedOpcode);
       roll = (encodedOpcode + roll * 17 + pos) % 256;
-      const fields = [c.soa.regA[i], c.soa.regB[i], c.soa.regC[i], c.soa.regD[i]];
+      const fieldA = c.soa.regA[i];
+      const fieldB = c.soa.regB[i];
+      const fieldC = c.soa.regC[i];
+      const fieldD = c.soa.regD[i];
       const fg = keys.flowGuard;
-            flowGuards.push((
-              encodedOpcode * fg.coefficients[0] +
-              (fields[0] % fg.modulus) * fg.coefficients[1] +
-              (fields[1] % fg.modulus) * fg.coefficients[2] +
-              (fields[2] % fg.modulus) * fg.coefficients[3] +
-              (fields[3] % fg.modulus) * fg.coefficients[4] +
-              (pos % fg.modulus) * fg.coefficients[5] +
-              keys.flowKeyA * fg.coefficients[6] +
-              keys.flowKeyB * fg.coefficients[7]
-            ) % fg.modulus);
+      flowGuards.push((
+        encodedOpcode * fg.coefficients[0] +
+        (fieldA % fg.modulus) * fg.coefficients[1] +
+        (fieldB % fg.modulus) * fg.coefficients[2] +
+        (fieldC % fg.modulus) * fg.coefficients[3] +
+        (fieldD % fg.modulus) * fg.coefficients[4] +
+        (pos % fg.modulus) * fg.coefficients[5] +
+        keys.flowKeyA * fg.coefficients[6] +
+        keys.flowKeyB * fg.coefficients[7]
+      ) % fg.modulus);
       for (let fi = 0; fi < 4; fi++) {
+        const fieldValue = fi === 0 ? fieldA : fi === 1 ? fieldB : fi === 2 ? fieldC : fieldD;
         const mask = xorByte(keys.bytecodeKey, (pos * 37 + keys.operandKey + (fi + 1) * 53 + pos * fi * 7 + operandRoll) % 256);
-        const encodedField = xorInt(fields[fi], mask);
+        const encodedField = xorInt(fieldValue, mask);
         appendVarint(out, encodedField);
         operandRoll = (operandRoll * 33 + (encodedField % 256) + encodedOpcode + (fi + 1) * 17 + pos) % 256;
       }
@@ -3177,10 +3181,8 @@ function serializePrototype(p, opcodeMaps, keys) {
       const k = c.constants[ci];
       if (k.type === 'String') {
         appendVarint(out, 1);
-        // k.value là byte-string từ lexer (char 0-255) — KHÔNG encode UTF-8 lần nữa
-        const all = Array.from(k.value, c => c.charCodeAt(0));
-        for (const byte of all) if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
-        const len = all.length;
+        // k.value là byte-string từ lexer (char 0-255); đọc trực tiếp để tránh tạo mảng byte lớn.
+        const len = k.value.length;
         let chunkCount = 1;
         if (len >= 24) chunkCount = randomInteger(3, Math.min(7, len));
         else if (len >= 8) chunkCount = randomInteger(2, Math.min(5, len));
@@ -3199,9 +3201,12 @@ function serializePrototype(p, opcodeMaps, keys) {
         appendVarint(out, bounds.length);
         let bi = 0;
         for (const blen of bounds) {
-          const chunk = [];
-          for (let z = 0; z < blen; z++, bi++) chunk.push(encodeConstantByte(all[bi], keys, ci + 1, bi + 1));
-          appendBytes(out, chunk);
+          appendVarint(out, blen);
+          for (let z = 0; z < blen; z++, bi++) {
+            const byte = k.value.charCodeAt(bi);
+            if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
+            out.push(encodeConstantByte(byte, keys, ci + 1, bi + 1));
+          }
         }
       } else if (k.type === 'Number') {
         appendVarint(out, 2);
@@ -3244,16 +3249,22 @@ function calculateHash(p, opcodeMaps, keys, h = 5381) {
     const pos = i + 1;
     const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + roll) % 256);
     const encodedOpcode = xorByte(opcodeMap[p.soa.opcodes[i]], opcodeKey);
-    const fs = [encodedOpcode, p.soa.regA[i], p.soa.regB[i], p.soa.regC[i], p.soa.regD[i]];
-    for (const x of fs) add(x);
+    add(encodedOpcode);
+    add(p.soa.regA[i]);
+    add(p.soa.regB[i]);
+    add(p.soa.regC[i]);
+    add(p.soa.regD[i]);
     roll = (encodedOpcode + roll * 17 + pos) % 256;
   }
   for (let ci = 0; ci < p.constants.length; ci++) {
     const k = p.constants[ci];
     if (k.type === 'String') {
       add(1);
-      const bytes = Array.from(k.value, c => c.charCodeAt(0));
-      for (let bi = 0; bi < bytes.length; bi++) add(encodeConstantByte(bytes[bi], keys, ci + 1, bi + 1));
+      for (let bi = 0; bi < k.value.length; bi++) {
+        const byte = k.value.charCodeAt(bi);
+        if (byte > 255) throw new LuaToolError('Hằng số chuỗi chứa ký tự không hợp lệ.', 1, 1);
+        add(encodeConstantByte(byte, keys, ci + 1, bi + 1));
+      }
     } else if (k.type === 'Number') {
       add(2);
       const numericText = k.text || (Object.is(k.value, -0) ? '-0.0' : String(k.value));
