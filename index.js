@@ -28,16 +28,20 @@ const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
 const GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.1';
+const BOT_BUILD = '1.2';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
+const SIMPLE_MODAL_CUSTOM_ID = 'thodev_obfuscate_simple_input_modal';
+const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
 const TOS_COMMAND = '+obfvf';
 const TOS_BUTTON_PREFIX = 'thodev_tos';
 const TOS_COLOR = 0x4D9FE6;
 const TOS_ACCEPT_COLOR = 0x2EAD66;
 const TOS_DECLINE_COLOR = 0xD94B4B;
+const STOP_COLOR = 0xD94B4B;
 const ERROR_COLOR = 0x393A41;
 const LARGE_FILE_COLOR = 0x91BCE8;
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
@@ -60,8 +64,9 @@ const HELP_TEXT = [
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
-  '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
+  '• `/obfuscate`: choose `Upload File` or `Input Code` for the full VM obfuscator (maximum upload 10 MB).',
+  '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (maximum upload 500 KB).',
+  '• Both commands accept `.lua`, `.luau` or `.txt` uploads and also support `Input Code`.',
   '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
   '• Send `+obfvf` and accept the Terms of Service before using slash commands.'
 ].join('\n');
@@ -98,6 +103,28 @@ const commands = [
   ),
   guildCommandSettings(
     new SlashCommandBuilder()
+      .setName('obfuscate-simple')
+      .setDescription('Lightweight obfuscation for small Lua or Luau scripts.')
+      .addStringOption(option =>
+        option
+          .setName('option')
+          .setDescription('Choose Upload File or Input Code.')
+          .setRequired(true)
+          .addChoices(
+            { name: 'Upload File', value: 'file' },
+            { name: 'Input Code', value: 'input' }
+          )
+      )
+      .addAttachmentOption(option =>
+        option
+          .setName('file')
+          .setDescription('Attach a .lua, .luau or .txt file (maximum 500 KB).')
+          .setRequired(false)
+          .setFileTypes('.lua', '.luau', '.txt')
+      )
+  ),
+  guildCommandSettings(
+    new SlashCommandBuilder()
       .setName('help')
       .setDescription('View supported scripting languages and commands.')
   )
@@ -117,6 +144,7 @@ const client = new Client({
 });
 
 const jobQueue = [];
+const activeProcesses = new Map();
 let activeJobs = 0;
 let activeLightJobs = 0;
 let activeExclusiveJobs = 0;
@@ -140,8 +168,13 @@ async function registerCommands() {
     : 'Đã đồng bộ slash commands toàn ứng dụng, chỉ trong server.');
 }
 
-function enqueueJob(task, estimatedBytes = 0) {
+function enqueueJob(task, estimatedBytes = 0, control = null) {
   return new Promise((resolve, reject) => {
+    if (control?.cancelled) {
+      reject(createAbortError(control.progress));
+      return;
+    }
+
     if (jobQueue.length >= MAX_QUEUED_JOBS) {
       const error = new Error('The processing queue is full. Please try again shortly.');
       error.name = 'QueueFullError';
@@ -149,16 +182,18 @@ function enqueueJob(task, estimatedBytes = 0) {
       return;
     }
 
-    jobQueue.push({
+    const entry = {
       task,
       resolve,
       reject,
+      control,
       jobClass: classifyJobSize(estimatedBytes)
-    });
+    };
+    if (control) control.queueEntry = entry;
+    jobQueue.push(entry);
     pumpQueue();
   });
 }
-
 function pumpQueue() {
   while (jobQueue.length > 0) {
     const next = jobQueue[0];
@@ -172,6 +207,11 @@ function pumpQueue() {
     }
 
     const job = jobQueue.shift();
+    if (job.control) job.control.queueEntry = null;
+    if (job.control?.cancelled) {
+      job.reject(createAbortError(job.control.progress));
+      continue;
+    }
     const isLight = job.jobClass === 'light';
     activeJobs++;
     if (isLight) activeLightJobs++;
@@ -187,6 +227,26 @@ function pumpQueue() {
         pumpQueue();
       });
   }
+}
+
+function cancelObfuscation(control) {
+  if (!control || control.cancelled || control.finished) return false;
+  control.cancelled = true;
+  control.abortController?.abort();
+
+  if (typeof control.cancelWorker === 'function') {
+    control.cancelWorker();
+    return true;
+  }
+
+  const queuedIndex = jobQueue.findIndex(entry => entry.control === control);
+  if (queuedIndex >= 0) {
+    const [entry] = jobQueue.splice(queuedIndex, 1);
+    control.queueEntry = null;
+    entry.reject(createAbortError(control.progress));
+    pumpQueue();
+  }
+  return true;
 }
 
 function makeProgressMessage(percent) {
@@ -220,6 +280,22 @@ function createBulletEmbed(title, description, color = ERROR_COLOR) {
 
 function createLargeFileStatusEmbed(description) {
   return createBulletEmbed('', description, LARGE_FILE_COLOR);
+}
+
+function createStopButtonRow(processId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(STOP_BUTTON_PREFIX + processId)
+      .setLabel('Stop Obfuscate')
+      .setStyle(ButtonStyle.Danger)
+  );
+}
+
+function createAbortError(progress = 0) {
+  const error = new Error('The obfuscation process was stopped by the user.');
+  error.name = 'AbortError';
+  error.progress = Math.max(0, Math.min(99, Math.round(Number(progress) || 0)));
+  return error;
 }
 
 function createTosEmbed() {
@@ -369,7 +445,7 @@ async function readResponseLimited(response, maxBytes) {
       total += result.value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw createUserInputError('The uploaded file exceeds the 10 MB processing limit.');
+        throw createUserInputError('The uploaded file exceeds the allowed processing limit of ' + formatBytes(maxBytes) + '.');
       }
 
       chunks.push(Buffer.from(result.value));
@@ -383,7 +459,7 @@ async function readResponseLimited(response, maxBytes) {
   return Buffer.concat(chunks, total);
 }
 
-async function downloadSource(attachment, allowedBytes) {
+async function downloadSource(attachment, allowedBytes, signal = null) {
   const url = new URL(attachment.url);
 
   if (
@@ -400,8 +476,10 @@ async function downloadSource(attachment, allowedBytes) {
     throw createUserInputError('The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
   }
 
+  const timeoutSignal = AbortSignal.timeout(60000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(60000),
+    signal: requestSignal,
     redirect: 'error'
   });
 
@@ -422,8 +500,13 @@ async function downloadSource(attachment, allowedBytes) {
   return buffer;
 }
 
-function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0) {
+function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, mode = 'standard', control = null) {
   return new Promise((resolve, reject) => {
+    if (control?.cancelled) {
+      reject(createAbortError(control.progress));
+      return;
+    }
+
     const transferableBytes = sourceBytes instanceof Uint8Array &&
       sourceBytes.byteOffset === 0 &&
       sourceBytes.byteLength === sourceBytes.buffer.byteLength
@@ -433,7 +516,8 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
       workerData: {
         sourceBytes: transferableBytes,
-        language
+        language,
+        mode
       },
       transferList: [transferableBytes.buffer],
       resourceLimits: workerResourceLimitsFor(estimatedBytes)
@@ -468,12 +552,30 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
       settled = true;
       clearTimeout(timeout);
       if (memoryGuard) clearInterval(memoryGuard);
+      if (control) {
+        control.worker = null;
+        control.cancelWorker = null;
+      }
       if (error) reject(error);
       else resolve(output);
     };
 
+    if (control) {
+      control.worker = worker;
+      control.cancelWorker = () => {
+        if (settled) return;
+        const error = createAbortError(control.progress);
+        worker.terminate().catch(() => {});
+        finish(error);
+      };
+      if (control.cancelled) control.cancelWorker();
+    }
+
     worker.on('message', result => {
       if (result && result.type === 'progress') {
+        if (control && Number.isFinite(result.progress)) {
+          control.progress = Math.max(0, Math.min(99, Math.round(result.progress)));
+        }
         if (typeof onProgress === 'function' && Number.isFinite(result.progress)) {
           onProgress(result.progress);
         }
@@ -520,7 +622,20 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
   });
 }
 
-async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0) {
+async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0, mode = 'standard') {
+  const control = {
+    id: interaction.id,
+    ownerId: interaction.user.id,
+    progress: 0,
+    cancelled: false,
+    finished: false,
+    abortController: new AbortController(),
+    worker: null,
+    cancelWorker: null,
+    queueEntry: null
+  };
+  activeProcesses.set(interaction.id, control);
+
   let replied = false;
   let pendingProgress = 0;
   let lastProgressEdit = Date.now();
@@ -529,8 +644,9 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
 
   const queueProgress = value => {
     const progress = Math.max(0, Math.min(99, Math.round(value)));
-    if (progress <= pendingProgress) return;
+    if (progress <= pendingProgress || control.cancelled) return;
     pendingProgress = progress;
+    control.progress = progress;
 
     if (progressTimer) return;
 
@@ -544,7 +660,8 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
           content: makeProgressMessage(latest),
           embeds: estimatedSourceBytes >= LARGE_FILE_EMBED_THRESHOLD
             ? [createLargeFileStatusEmbed('The file is quite large, please wait a moment...')]
-            : []
+            : [],
+          components: [createStopButtonRow(interaction.id)]
         }))
         .catch(error => console.error('Progress message update failed:', error));
     }, delay);
@@ -556,18 +673,32 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
       content: makeProgressMessage(0),
       embeds: isLargeFile
         ? [createLargeFileStatusEmbed('The file is quite large, please wait a moment...')]
-        : []
+        : [],
+      components: [createStopButtonRow(interaction.id)]
     });
     replied = true;
 
     const result = await enqueueJob(async () => {
-      const sourceBytes = await loadSource();
+      if (control.cancelled) throw createAbortError(control.progress);
+      const sourceBytes = await loadSource(control.abortController.signal);
+      if (control.cancelled) throw createAbortError(control.progress);
       queueProgress(6);
       const obfuscationStartedAt = process.hrtime.bigint();
-      const result = await runObfuscator(sourceBytes, language, queueProgress, estimatedSourceBytes);
+      const result = await runObfuscator(
+        sourceBytes,
+        language,
+        queueProgress,
+        estimatedSourceBytes,
+        mode,
+        control
+      );
       const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
       return { ...result, elapsedMs };
-    }, estimatedSourceBytes);
+    }, estimatedSourceBytes, control);
+
+    control.finished = true;
+    activeProcesses.delete(interaction.id);
+
     const { outputBuffer, outputCharacters, elapsedMs } = result;
 
     if (progressTimer) {
@@ -577,7 +708,6 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     await editChain;
 
     const responseLimit = Number(interaction.attachmentSizeLimit) || (10 * 1024 * 1024);
-
     if (outputBuffer.byteLength > responseLimit) {
       throw new Error('Output exceeds the current Discord attachment limit.');
     }
@@ -597,17 +727,38 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
       embeds: isLargeFile
         ? [createLargeFileStatusEmbed('The process will be improved in the near future.')]
         : [],
+      components: [],
       files: [{
         attachment: outputBuffer,
         name: createRandomOutputFilename()
       }]
     });
-  } catch (error) {
+  } catch (caughtError) {
+    const error = control.cancelled
+      ? createAbortError(control.progress)
+      : caughtError;
+
     if (progressTimer) {
       clearTimeout(progressTimer);
       progressTimer = null;
     }
     await editChain;
+
+    if (error?.name === 'AbortError') {
+      const stoppedAt = Math.max(0, Math.min(99, Math.round(error.progress ?? control.progress)));
+      await interaction.editReply({
+        content: null,
+        embeds: [createBulletEmbed(
+          'Stop Process Obfuscate',
+          '• You stopped obfuscate in ' + stoppedAt + '%',
+          STOP_COLOR
+        )],
+        components: [],
+        files: [],
+        allowedMentions: { parse: [] }
+      }).catch(() => {});
+      return;
+    }
 
     const presentation = errorPresentation(error, error?.name !== 'QueueFullError');
     console.error('Obfuscator error:', error?.stack || error?.message || error);
@@ -615,6 +766,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     const reply = {
       content: null,
       embeds: [createBulletEmbed(presentation.title, presentation.description)],
+      components: [],
       files: [],
       allowedMentions: { parse: [] }
     };
@@ -624,10 +776,14 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     } else {
       await interaction.reply(reply).catch(() => {});
     }
+  } finally {
+    control.finished = true;
+    activeProcesses.delete(interaction.id);
+    control.worker = null;
+    control.cancelWorker = null;
   }
 }
-
-function createInputModal() {
+function createInputModal(mode = 'standard') {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
     .setLabel('Lua/Luau code (max 4,000 chars)')
@@ -638,7 +794,7 @@ function createInputModal() {
     .setRequired(true);
 
   return new ModalBuilder()
-    .setCustomId(MODAL_CUSTOM_ID)
+    .setCustomId(mode === 'simple' ? SIMPLE_MODAL_CUSTOM_ID : MODAL_CUSTOM_ID)
     .setTitle('Input Code')
     .addComponents(
       new ActionRowBuilder().addComponents(sourceInput)
@@ -648,7 +804,7 @@ function createInputModal() {
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
-      name: '+obfvf | /help | /obfuscate',
+      name: '+obfvf | /help | /obfuscate | /obfuscate-simple',
       type: ActivityType.Playing
     }],
     status: 'idle'
@@ -656,7 +812,7 @@ client.once(Events.ClientReady, readyClient => {
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
   console.log('Build: Thodev ' + BOT_BUILD + ' | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
-  console.log('Bot status: +obfvf | /help | /obfuscate');
+  console.log('Bot status: +obfvf | /help | /obfuscate | /obfuscate-simple');
 });
 
 client.on(Events.Error, error => {
@@ -690,6 +846,35 @@ client.on(Events.MessageCreate, async message => {
     allowedMentions: { parse: [], repliedUser: false }
   }).catch(error => console.error('ToS message failed:', error));
 });
+
+async function handleStopButton(interaction) {
+  if (!interaction.customId.startsWith(STOP_BUTTON_PREFIX)) return false;
+
+  const processId = interaction.customId.slice(STOP_BUTTON_PREFIX.length);
+  const control = activeProcesses.get(processId);
+
+  if (!control || control.finished || control.cancelled) {
+    await interaction.reply({
+      content: 'This obfuscation process is no longer running.',
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    });
+    return true;
+  }
+
+  if (interaction.user.id !== control.ownerId) {
+    await interaction.reply({
+      content: 'Only the user who started this obfuscation can stop it.',
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    });
+    return true;
+  }
+
+  await interaction.deferUpdate();
+  cancelObfuscation(control);
+  return true;
+}
 
 async function handleTosButton(interaction) {
   if (!interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) return false;
@@ -774,12 +959,17 @@ async function requireAcceptedTerms(interaction) {
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
+    if (interaction.isButton() && interaction.customId.startsWith(STOP_BUTTON_PREFIX)) {
+      await handleStopButton(interaction);
+      return;
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) {
       await handleTosButton(interaction);
       return;
     }
 
-    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
+    if (interaction.isModalSubmit() && [MODAL_CUSTOM_ID, SIMPLE_MODAL_CUSTOM_ID].includes(interaction.customId)) {
       if (!interaction.inGuild()) return;
       if (!await requireAcceptedTerms(interaction)) return;
 
@@ -795,11 +985,13 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
+      const mode = interaction.customId === SIMPLE_MODAL_CUSTOM_ID ? 'simple' : 'standard';
       await processObfuscation(
         interaction,
         async () => Uint8Array.from(Buffer.from(source, 'utf8')),
         'auto',
-        Buffer.byteLength(source, 'utf8')
+        Buffer.byteLength(source, 'utf8'),
+        mode
       );
       return;
     }
@@ -813,7 +1005,8 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    if (interaction.commandName !== 'obfuscate') return;
+    if (!['obfuscate', 'obfuscate-simple'].includes(interaction.commandName)) return;
+    const mode = interaction.commandName === 'obfuscate-simple' ? 'simple' : 'standard';
 
     const choice = interaction.options.getString('option', true);
     const attachment = interaction.options.getAttachment('file');
@@ -824,7 +1017,7 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      await interaction.showModal(createInputModal());
+      await interaction.showModal(createInputModal(mode));
       return;
     }
 
@@ -841,8 +1034,9 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      const discordLimit = Number(interaction.attachmentSizeLimit) || MAX_SOURCE_BYTES;
-      const allowedBytes = Math.min(MAX_SOURCE_BYTES, discordLimit);
+      const sourceLimit = mode === 'simple' ? MAX_SIMPLE_SOURCE_BYTES : MAX_SOURCE_BYTES;
+      const discordLimit = Number(interaction.attachmentSizeLimit) || sourceLimit;
+      const allowedBytes = Math.min(sourceLimit, discordLimit);
 
       if (attachment.size > allowedBytes) {
         await sendCannotProcess(interaction, 'The file exceeds the allowed upload limit of ' + formatBytes(allowedBytes) + '.');
@@ -851,9 +1045,10 @@ client.on(Events.InteractionCreate, async interaction => {
 
       await processObfuscation(
         interaction,
-        () => downloadSource(attachment, allowedBytes),
+        signal => downloadSource(attachment, allowedBytes, signal),
         extension === '.luau' ? 'luau' : 'auto',
-        attachment.size
+        attachment.size,
+        mode
       );
     }
   } catch (error) {

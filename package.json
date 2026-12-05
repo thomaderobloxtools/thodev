@@ -1,15 +1,15 @@
 {
   "name": "thodev-discord-bot",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "Thodev 1.0 Lua/Luau obfuscator Discord bot",
+  "description": "Thodev 1.2 Lua/Luau obfuscator Discord bot",
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node --check obfuscate-worker.js && node --check obfuscator.js && node --check bot-runtime-policy.js && node --check tos-store.js",
+    "check": "node --check index.js && node --check obfuscate-worker.js && node --check obfuscator.js && node --check simple-obfuscator.js && node --check bot-runtime-policy.js && node --check tos-store.js",
     "test": "node tests/obfuscator-smoke.mjs"
   },
   "dependencies": {

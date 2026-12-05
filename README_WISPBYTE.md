@@ -1,4 +1,4 @@
-# Thodev 1.0 — Discord Bot / Wispbyte
+# Thodev 1.2 — Discord Bot / Wispbyte
 
 Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn được giữ nguyên trong repo và không được dùng làm trang web hay entry point trên Wispbyte.
 
@@ -14,8 +14,9 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 - `obfuscate-worker.js`: chạy tác vụ obfuscate trong worker thread
 - `bot-runtime-policy.js`: chia nhóm tác vụ theo dung lượng, cấp giới hạn heap và tạo tên output
 - `tos-store.js`: lưu và thu hồi trạng thái chấp thuận điều khoản
-- `obfuscator.js`: lõi Tdev VM
-- Xác thực payload theo vùng 32 KiB trước khi giải mã: HMAC-SHA256 khi runtime có phép bit native; dùng keyed two-lane integrity fallback nhanh trên runtime không có bitwise native để tránh SHA-256 thuần Lua quá chậm
+- `obfuscator.js`: lõi VM đầy đủ cho `/obfuscate`
+- `simple-obfuscator.js`: bộ mã hóa payload số và bộ giải mã control-flow nhẹ cho `/obfuscate-simple`
+- Các vùng payload của VM đầy đủ được xác thực bằng HMAC-SHA256, kể cả trên Lua runtime không có bitwise native
 - `accelerator.wasm`: tăng tốc phần mã hóa payload
 - `package.json`: dependencies và lệnh start
 - `.env.example`: mẫu biến môi trường
@@ -72,7 +73,7 @@ Nếu dùng tệp `.env` thay cho giao diện biến môi trường, đặt nó 
 
 4. Khai báo các biến môi trường trong phần trên. Để mặc định `TDEV_MAX_CONCURRENT_JOBS=2` và `TDEV_MAX_QUEUED_JOBS=12`; nếu biểu đồ RAM tăng cao, đổi concurrency về `1`.
 5. Trong Discord Developer Portal → **Bot** → **Privileged Gateway Intents**, bật **Message Content Intent** rồi lưu thay đổi. Bot cần quyền này để đọc lệnh văn bản `+obfvf`.
-6. Khi bot khởi động, nó tự đồng bộ hai slash command `/obfuscate` và `/help`. Người dùng phải gửi `+obfvf` và nhấn **Accept** trước khi dùng slash commands. Để lệnh slash xuất hiện nhanh trong server thử nghiệm, hãy điền `GUILD_ID`; để trống sẽ đăng ký toàn ứng dụng và có thể cần thời gian đồng bộ.
+6. Khi bot khởi động, nó tự đồng bộ `/obfuscate`, `/obfuscate-simple` và `/help`. Người dùng phải gửi `+obfvf` và nhấn **Accept** trước khi dùng slash commands. Để lệnh slash xuất hiện nhanh trong server thử nghiệm, hãy điền `GUILD_ID`; để trống sẽ đăng ký toàn ứng dụng và có thể cần thời gian đồng bộ.
 7. Giữ thư mục `data/` trên Wispbyte để bảo toàn xác nhận ToS qua lần khởi động lại hoặc triển khai. Không đưa dữ liệu này lên GitHub.
 
 ## Slash commands
@@ -95,29 +96,39 @@ Chỉ có **một lệnh /obfuscate**. Ngay trong lệnh này chọn đúng mộ
 - Không có lệnh con `upload-file` / `input-code` và không có trường `mode`.
 - Không chọn hoặc gửi đồng thời cả hai cách nhập.
 - Người dùng phải gửi `+obfvf` và nhấn **Accept** trước khi sử dụng `/help` hoặc `/obfuscate`. Chấp thuận được lưu theo Discord user ID trong `data/tos-acceptances.json`; **Decline** sẽ khóa slash commands.
-- Bot trả lời bằng `Wait Process...` và thanh tiến trình. Với file từ 1 MiB trở lên sẽ có thêm embed xanh nhạt trong lúc xử lý và thông báo kết thúc theo yêu cầu.
+- Bot trả lời bằng `Wait Process...`, thanh tiến trình và nút đỏ **Stop Obfuscate** ở phía dưới. Chỉ người khởi chạy mới được dừng job; khi dừng, worker bị kết thúc và bot hiện embed đỏ `Stop Process Obfuscate` cùng phần trăm cuối cùng. Với file từ 1 MiB trở lên sẽ có thêm embed xanh nhạt trong lúc xử lý.
 - Tệp kết quả có tên ngẫu nhiên gồm đúng 20 chữ số và phần mở rộng `.txt`.
 - Lỗi được trả về bằng embed tiếng Anh với màu `#393A41`; lỗi cú pháp hiển thị vị trí dòng và cột nếu có.
-- File output gồm một dòng comment tiêu đề `-- Obfuscator by thodev 1.0 [https\://discord.gg/66wjMuwqYq` và một dòng code runtime.
+- File output `/obfuscate` gồm comment tiêu đề `--// Obfuscator by thodev 1.0 [thodev.site]` và một dòng code runtime.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
+
+### /obfuscate-simple
+
+Lệnh riêng cho script nhỏ, ưu tiên thời gian tạo output và runtime nhẹ hơn `/obfuscate`:
+
+- **Upload File**: đính kèm `.lua`, `.luau` hoặc `.txt`, giới hạn **500 KB**.
+- **Input Code**: dùng modal nhập tối đa **4.000 ký tự** như lệnh chính.
+- Payload được chuyển thành các escape số `\ddd`; loader dùng khai báo `local`, một state machine nhỏ và ma trận ký tự nhiễu `@`, `$`, `~` thay vì VM đầy đủ.
+- Chế độ này cần môi trường đích hỗ trợ `loadstring` hoặc `load` để biên dịch source sau khi giải mã.
+- Đây là mức che giấu nhẹ hơn, không thay thế các lớp VM, xác thực và làm rối sâu của `/obfuscate`. Payload có thể được trích xuất khi runtime giải mã nó.
 ### /help
 
 Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lua 5.4, Lua 5.3, Lua 5.2 và Lua 5.1.
 
 ## Giới hạn xử lý
 
-Bot nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn 10 MB. Wispbyte Free mặc định 512 MB RAM. Bot theo dõi RSS của toàn process; mặc định khi vượt `TDEV_MEMORY_GUARD_MB=440` MB trong hai lần đo liên tiếp, bot chỉ dừng worker đang xử lý và báo lỗi an toàn thay vì cố chạy tiếp đến khi hosting kill cả bot. Đặt `TDEV_MEMORY_GUARD_MB=0` để chủ động tắt guard; không nên tắt trên gói RAM thấp. Nếu gói hosting của bạn có RAM lớn hơn, chỉ tăng ngưỡng sau khi kiểm tra biểu đồ RAM thực tế; không nên đặt bằng toàn bộ RAM được cấp. Thanh tiến độ chỉ tăng khi các giai đoạn xử lý thật hoàn tất: tokenize, parse, compile, VM transforms, serialize, payload encode và runtime generation; không dùng bộ đếm thời gian giả. Bot dùng hàng đợi FIFO có giới hạn. Các source nhẹ không quá 256 KB được phép chạy tối đa `TDEV_MAX_CONCURRENT_JOBS` worker (mặc định 2); source 256 KB–1 MiB chạy một mình và source lớn hơn 1 MiB cũng chạy độc quyền. Worker nhẹ được giới hạn heap ở 96 MB, worker trung bình 160 MB, worker lớn giữ 256 MB; memory guard RSS toàn tiến trình vẫn hoạt động. Mặc định có tối đa 12 yêu cầu chờ. Nếu Wispbyte đã khai báo `TDEV_MAX_CONCURRENT_JOBS=1` từ trước, đổi thành `2` trong Startup để cho phép hai tác vụ nhẹ chạy đồng thời; tác vụ trung bình/lớn vẫn không chạy song song. Theo dõi biểu đồ RAM trong lúc thử nghiệm và giảm về `1` nếu thấy RSS tiến sát ngưỡng.
+Bot `/obfuscate` nhận source tối đa **10 MB**; `/obfuscate-simple` giới hạn upload ở **500 KB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn giới hạn của lệnh. Wispbyte Free mặc định 512 MB RAM. Bot theo dõi RSS của toàn process; mặc định khi vượt `TDEV_MEMORY_GUARD_MB=440` MB trong hai lần đo liên tiếp, bot chỉ dừng worker đang xử lý và báo lỗi an toàn thay vì cố chạy tiếp đến khi hosting kill cả bot. Đặt `TDEV_MEMORY_GUARD_MB=0` để chủ động tắt guard; không nên tắt trên gói RAM thấp. Nếu gói hosting của bạn có RAM lớn hơn, chỉ tăng ngưỡng sau khi kiểm tra biểu đồ RAM thực tế; không nên đặt bằng toàn bộ RAM được cấp. Thanh tiến độ chỉ tăng khi các giai đoạn xử lý thật hoàn tất: tokenize, parse, compile, VM transforms, serialize, payload encode và runtime generation; không dùng bộ đếm thời gian giả. Bot dùng hàng đợi FIFO có giới hạn. Các source nhẹ không quá 256 KB được phép chạy tối đa `TDEV_MAX_CONCURRENT_JOBS` worker (mặc định 2); source 256 KB–1 MiB chạy một mình và source lớn hơn 1 MiB cũng chạy độc quyền. Worker nhẹ được giới hạn heap ở 96 MB, worker trung bình 160 MB, worker lớn giữ 256 MB; memory guard RSS toàn tiến trình vẫn hoạt động. Mặc định có tối đa 12 yêu cầu chờ. Nếu Wispbyte đã khai báo `TDEV_MAX_CONCURRENT_JOBS=1` từ trước, đổi thành `2` trong Startup để cho phép hai tác vụ nhẹ chạy đồng thời; tác vụ trung bình/lớn vẫn không chạy song song. Theo dõi biểu đồ RAM trong lúc thử nghiệm và giảm về `1` nếu thấy RSS tiến sát ngưỡng.
 
 Bootstrap literals dùng stream cipher theo block và Base94 với bảng 94 ký tự được xáo trộn riêng cho từng payload; key capsule được giữ ở dạng byte thô, không chuyển qua UTF-8. Runtime Lua được ghép thành một dòng bằng khoảng trắng giữa các đoạn mã hoàn chỉnh, không dùng bộ minifier token-by-token.
 
-CI chạy output thật trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
+CI chạy output VM đầy đủ trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI; các bài smoke test cũng chạy output `/obfuscate-simple` trên runtime Lua được cấu hình. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
 
-Khi bot khởi động, Console in `Build: Thodev 1.1 | Adaptive queue + ToS gate` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
+Khi bot khởi động, Console in `Build: Thodev 1.2 | Adaptive queue + ToS gate` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
 
 Bootstrap bắt đầu bằng một closure ngoài cùng nhận các primitive `byte`, `char`, `sub`, `getfenv`, `loadstring` và `load` qua tham số; các lớp IIFE hiện hữu tiếp tục giữ nguyên. Thuật toán payload, checksum, VM dispatcher và runtime guards không bị thay đổi. Decoder payload vẫn đọc/kiểm tra buffer trước khi parse; chưa chuyển sang tail-call streaming theo từng byte vì cần một thiết kế riêng và bộ test tương thích đầy đủ cho mọi runtime.
 
-Bot status: `+obfvf | /help | /obfuscate`. Bản ghi chấp thuận ToS gồm Discord user ID, phiên bản điều khoản và thời điểm chấp thuận, được lưu trong `TDEV_DATA_DIR` (mặc định `./data`). Không commit hoặc xoá thư mục này khi triển khai; nếu thư mục dữ liệu bị mất, người dùng cần xác nhận ToS lại.
+Bot status: `+obfvf | /help | /obfuscate | /obfuscate-simple`. Bản ghi chấp thuận ToS gồm Discord user ID, phiên bản điều khoản và thời điểm chấp thuận, được lưu trong `TDEV_DATA_DIR` (mặc định `./data`). Không commit hoặc xoá thư mục này khi triển khai; nếu thư mục dữ liệu bị mất, người dùng cần xác nhận ToS lại.
 
 ## Cập nhật code
 

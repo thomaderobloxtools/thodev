@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obfuscateLua, createPayloadRegionAuthentication } from '../obfuscator.js';
+import { obfuscateSimpleLua, SIMPLE_OBFUSCATOR_MAX_BYTES } from '../simple-obfuscator.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeInputCode } from '../input-normalizer.js';
 import { formatOutputSize } from '../output-format.js';
@@ -23,12 +24,20 @@ const luaBin = process.env.LUA_BIN || 'lua5.1';
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
+assert.equal((botSource.match(/\.setName\('obfuscate-simple'\)/g) || []).length, 1, 'there must be exactly one /obfuscate-simple command');
+assert.ok(botSource.includes("const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024"), 'simple upload limit must be 500 KB');
+assert.ok(botSource.includes("setLabel('Stop Obfuscate')"), 'active progress messages must expose the stop button');
+assert.ok(botSource.includes('ButtonStyle.Danger'), 'the stop button must be red');
+assert.ok(botSource.includes("'Stop Process Obfuscate'"), 'stopped jobs must use the requested embed title');
+assert.ok(botSource.includes("'• You stopped obfuscate in ' + stoppedAt + '%'"), 'stopped jobs must show the last progress percentage as a bullet');
+assert.ok(botSource.includes('worker.terminate()'), 'the stop action must terminate the worker');
+assert.ok(botSource.includes('createStopButtonRow(interaction.id)'), 'the stop button must remain on progress updates');
 assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
 assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must not expose a mode field');
 assert.ok(botSource.includes(".setName('option')"), 'the command must expose one choice field');
 assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload File choice missing');
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
-assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open a modal');
+assert.ok(botSource.includes('interaction.showModal(createInputModal(mode))'), 'Input Code must open the mode-specific modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
 assert.equal(parseMemoryGuardMb(undefined), 440, 'memory guard must default to 440 MB');
 assert.equal(parseMemoryGuardMb('0'), 0, 'zero must disable the RSS memory guard');
@@ -44,6 +53,7 @@ assert.ok(botSource.includes('hasAcceptedTerms(message.author.id)'), 'already ve
 assert.ok(botSource.includes("content: 'You have already verified.'"), 'already verified users must receive the requested reply');
 assert.ok(botSource.includes('requireAcceptedTerms(interaction)'), 'slash commands and modal submissions must require accepted ToS');
 assert.ok(botSource.includes('createRandomOutputFilename()'), 'each output attachment must use a generated filename');
+assert.ok(botSource.includes("interaction.commandName === 'obfuscate-simple' ? 'simple' : 'standard'"), 'the two slash commands must route to separate obfuscation modes');
 assert.ok(botSource.includes('The file is quite large, please wait a moment...'), 'large files must show the requested progress embed');
 assert.ok(botSource.includes('The process will be improved in the near future.'), 'large-file completion embed text is missing');
 assert.ok(botSource.includes('TDEV_MAX_QUEUED_JOBS'), 'the processing queue must be configurable');
@@ -551,11 +561,11 @@ async function assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output,
   execFileSync(luaBin, [hookPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
   process.stdout.write('PASS ' + luaBin + ' primitive-hook-integrity-' + name + '\n');
 }
-async function runWorker(source, language) {
+async function runWorker(source, language, mode = 'standard') {
   const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
   return await new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../obfuscate-worker.js', import.meta.url), {
-      workerData: { sourceBytes, language },
+      workerData: { sourceBytes, language, mode },
       transferList: [sourceBytes.buffer],
       resourceLimits: {
         maxOldGenerationSizeMb: 256,
@@ -665,6 +675,45 @@ try {
   assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'declining ToS must revoke an earlier acceptance');
   if (previousDataDirectory === undefined) delete process.env.TDEV_DATA_DIR;
   else process.env.TDEV_DATA_DIR = previousDataDirectory;
+
+  const simpleSource = 'local answer = 19 + 23; print(answer, "simple payload 🌌")';
+  const simpleProgress = [];
+  const simpleOutput = obfuscateSimpleLua(simpleSource, {
+    onProgress(value) {
+      simpleProgress.push(value);
+    }
+  });
+  assert.ok(simpleOutput.startsWith('local '), 'simple output must start with local declarations, not a top-level return wrapper');
+  assert.ok(!/^return\b/.test(simpleOutput), 'simple output must not use a top-level return wrapper');
+  assert.ok(!simpleOutput.includes('simple payload'), 'simple output must not expose source strings in plaintext');
+  assert.ok(['@', String.fromCharCode(36), '~'].every(character => simpleOutput.includes(character)), 'the numeric matrix should contain @, $, and ~');
+  assert.ok(['\\', '"', "'", '[', ']', '~', '@', String.fromCharCode(36)].every(character => simpleOutput.includes(character)), 'simple output must include every requested symbol');
+  assert.ok((simpleOutput.match(/\\[0-9]{3}/g) || []).length > 20, 'simple payload must use three-digit numeric escapes');
+  const simpleLetterCount = (simpleOutput.match(/[A-Za-z]/g) || []).length;
+  assert.ok(simpleLetterCount < simpleOutput.length / 2, 'simple output should contain fewer letters than non-letter characters');
+  assert.deepEqual(simpleProgress, [18, 86, 100], 'simple mode must report monotonic progress stages');
+  assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
+  assert.throws(
+    () => obfuscateSimpleLua('x'.repeat(SIMPLE_OBFUSCATOR_MAX_BYTES + 1)),
+    /500 KB/,
+    'simple obfuscator must reject sources over 500 KB'
+  );
+
+  const simpleWorkerResult = await runWorker(simpleSource, 'auto', 'simple');
+  assert.equal(simpleWorkerResult.ok, true, 'Worker must support the simple obfuscation mode: ' + simpleWorkerResult.message);
+  assert.ok(simpleWorkerResult.outputBytes instanceof Uint8Array, 'simple worker must transfer output bytes');
+  const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
+  assert.ok(simpleWorkerOutput.startsWith('local '), 'simple worker output must use local declarations');
+
+  const simpleOutputPath = join(temporaryDirectory, 'simple-obfuscator-smoke.lua');
+  await writeFile(simpleOutputPath, simpleWorkerOutput, 'utf8');
+  const simpleExecution = execFileSync(luaBin, [simpleOutputPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(simpleExecution.trim(), '42\tsimple payload 🌌', 'simple output must decode and execute the original source');
+  process.stdout.write('PASS ' + luaBin + ' simple-numeric-payload-control-flow\n');
 
   for (const testCase of cases) {
     if (testCase.onlyRuntime && testCase.onlyRuntime !== luaBin) continue;
