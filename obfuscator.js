@@ -3414,9 +3414,9 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
     HALT: ['return;'],
     GETUPVAL: ['__set(__r,__a,__up[__b] and __up[__b][1]);', t => { const x = t(); return `local ${x}=__up[__b] and __up[__b][1];__set(__r,__a,${x});`; }],
     SETUPVAL: ['if __up[__b] then __up[__b][1]=__get(__r,__a) end;'],
-    GHOST_MIX: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx*257.0+__gy*17.0)%${noiseModulus}.0) else __set(__r,__a,__gx) end;'],
-    GHOST_FOLD: ['local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx+__gy*31.0)%${noiseModulus}.0) else __set(__r,__a,__gy) end;'],
-    GHOST_ROUTE: ['local __gx=__get(__r,__a);local __gy=__get(__r,__b);if type(__gx)=="number" and type(__gy)=="number" then local __gz=(__gx*3.0+__gy*5.0)%${noiseModulus}.0 end;']
+    GHOST_MIX: [`local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx*257.0+__gy*17.0)%${noiseModulus}.0) else __set(__r,__a,__gx) end;`],
+    GHOST_FOLD: [`local __gx=__get(__r,__b);local __gy=__get(__r,__c);if type(__gx)=="number" and type(__gy)=="number" then __set(__r,__a,(__gx+__gy*31.0)%${noiseModulus}.0) else __set(__r,__a,__gy) end;`],
+    GHOST_ROUTE: [`local __gx=__get(__r,__a);local __gy=__get(__r,__b);if type(__gx)=="number" and type(__gy)=="number" then local __gz=(__gx*3.0+__gy*5.0)%${noiseModulus}.0 end;`]
   };
   V.ADD = binV((x, y) => `(${x}+${y})`);
   V.SUB = binV((x, y) => `(${x}-${y})`);
