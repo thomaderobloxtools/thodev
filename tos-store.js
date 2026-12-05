@@ -28,6 +28,7 @@ async function loadState() {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('The Terms of Service data file has an invalid format.');
       }
+
       const records = new Map();
       for (const [userId, record] of Object.entries(parsed)) {
         if (/^\d{17,20}$/.test(userId) && record && typeof record === 'object' &&
@@ -47,24 +48,30 @@ async function loadState() {
   return cachedStatePromise;
 }
 
-export async function hasAcceptedTerms(userId) {
-  const normalizedId = String(userId || '');
-  if (!/^\d{17,20}$/.test(normalizedId)) return false;
-  const state = await loadState();
-  return state.get(normalizedId)?.version === TOS_VERSION;
-}
-
 async function saveState(path, state) {
   await mkdir(dirname(path), { recursive: true });
   const temporaryPath = path + '.' + randomUUID() + '.tmp';
   const serialized = JSON.stringify(Object.fromEntries(state), null, 2) + '\n';
+
   try {
-    await writeFile(temporaryPath, serialized, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    await writeFile(temporaryPath, serialized, {
+      encoding: 'utf8',
+      flag: 'wx',
+      mode: 0o600
+    });
     await rename(temporaryPath, path);
   } catch (error) {
     await rm(temporaryPath, { force: true }).catch(() => {});
     throw error;
   }
+}
+
+export async function hasAcceptedTerms(userId) {
+  const normalizedId = String(userId || '');
+  if (!/^\d{17,20}$/.test(normalizedId)) return false;
+
+  const state = await loadState();
+  return state.get(normalizedId)?.version === TOS_VERSION;
 }
 
 export function recordTermsAcceptance(userId) {
@@ -80,7 +87,6 @@ export function recordTermsAcceptance(userId) {
       version: TOS_VERSION,
       acceptedAt: new Date().toISOString()
     });
-
     await saveState(path, state);
   });
 
@@ -89,8 +95,8 @@ export function recordTermsAcceptance(userId) {
 }
 
 export function revokeTermsAcceptance(userId) {
+  const normalizedId = String(userId || '');
   if (!/^\d{17,20}$/.test(normalizedId)) {
-  if (!/^\\d{17,20}$/.test(normalizedId)) {
     return Promise.reject(new TypeError('A valid Discord user ID is required.'));
   }
 
