@@ -7,38 +7,43 @@ import { randomFillSync } from 'node:crypto';
 // ============================================================
 // UTILS
 // ============================================================
+const RANDOM_WORD_POOL = new Uint32Array(4096);
+let randomWordCursor = RANDOM_WORD_POOL.length;
+
+function nextSecureRandomWord() {
+  if (randomWordCursor >= RANDOM_WORD_POOL.length) {
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+      globalThis.crypto.getRandomValues(RANDOM_WORD_POOL);
+    } else {
+      randomFillSync(RANDOM_WORD_POOL);
+    }
+    randomWordCursor = 0;
+  }
+  return RANDOM_WORD_POOL[randomWordCursor++];
+}
+
 function randomInteger(min, max) {
   const span = max - min + 1;
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || span <= 0 || span > 0x100000000) {
+    throw new RangeError('Invalid secure random integer range.');
+  }
   const range = 0x100000000;
   const limit = Math.floor(range / span) * span;
-  const value = new Uint32Array(1);
+  let value;
   do {
-    if (globalThis.crypto && globalThis.crypto.getRandomValues) {
-      globalThis.crypto.getRandomValues(value);
-    } else {
-      randomFillSync(value);
-    }
-  } while (value[0] >= limit);
-  return min + (value[0] % span);
+    value = nextSecureRandomWord();
+  } while (value >= limit);
+  return min + (value % span);
 }
 
 function xorByte(a, b) {
-  let r = 0, bit = 1, x = a, y = b;
-  for (let i = 0; i < 8; i++) {
-    if ((x % 2) !== (y % 2)) r += bit;
-    x = Math.floor(x / 2); y = Math.floor(y / 2); bit *= 2;
-  }
-  return r;
+  return (a ^ b) & 255;
 }
 
 function xorInt(a, b) {
-  let r = 0, bit = 1, x = a, y = b;
-  while (x > 0 || y > 0) {
-    if ((x % 2) !== (y % 2)) r += bit;
-    x = Math.floor(x / 2); y = Math.floor(y / 2); bit *= 2;
-    if (bit > 9007199254740992) break;
-  }
-  return r;
+  const low = ((a % 4294967296) ^ (b % 4294967296)) >>> 0;
+  const high = (Math.floor(a / 4294967296) ^ Math.floor(b / 4294967296)) >>> 0;
+  return high * 4294967296 + low;
 }
 
 function stringToUtf8Bytes(s) {
@@ -2640,8 +2645,9 @@ function makeNativePayloadPacket(bytes, pads, keys) {
   const alphabet = new TextEncoder().encode(keys.alphabet);
   const sbox = Uint8Array.from(keys.payloadSBox);
   const stream = keys.stream;
-  const config = [stream.W0, stream.W1, stream.W2, stream.W3, stream.dseed, stream.keyA, stream.keyB];
-  const packet = new Uint8Array(12 + bytes.length + pads.length * 4 + alphabet.length + sbox.length + 28);
+  const rc = getArxConstants();
+  const config = [stream.W0, stream.W1, stream.W2, stream.W3, stream.dseed, stream.keyA, stream.keyB, rc.A1, rc.A2, rc.B1, rc.B2];
+  const packet = new Uint8Array(12 + bytes.length + pads.length * 4 + alphabet.length + sbox.length + config.length * 4);
   packet.set([84, 68, 86, 49], 0);
   const view = new DataView(packet.buffer);
   view.setUint32(4, bytes.length, true);
@@ -2760,9 +2766,11 @@ async function encodePayloadAlphabetWasm(bytes, keys) {
   const alphabet = new TextEncoder().encode(keys.alphabet);
   const sbox = Uint8Array.from(keys.payloadSBox);
   const stream = keys.stream;
+  const rc = getArxConstants();
   const config = Uint32Array.from([
     stream.W0, stream.W1, stream.W2, stream.W3,
-    stream.dseed, stream.keyA, stream.keyB
+    stream.dseed, stream.keyA, stream.keyB,
+    rc.A1, rc.A2, rc.B1, rc.B2
   ]);
   const decoder = new TextDecoder('ascii');
   const parts = [];
@@ -2862,10 +2870,10 @@ async function encodePayloadAlphabet(bytes, keys) {
   return jsOutput;
 }
 function encodePayloadAlphabetJs(bytes, keys) {
-  const a = keys.alphabet;
+  const alphabetBytes = Uint8Array.from(keys.alphabet, character => character.charCodeAt(0));
   const sbox = keys.payloadSBox;
+  const output = new Uint8Array(bytes.length * 2);
   const { W0, W1, W2, W3, dseed, keyA, keyB } = keys.stream;
-  let out = '';
   let prev = dseed;
   let ksCache = null;
   let ksBlockIdx = -1;
@@ -2889,10 +2897,11 @@ function encodePayloadAlphabetJs(bytes, keys) {
       const enc = sbox[s];
       const maxPad = Math.floor((94 * 94 - 1 - enc) / 256);
       const packed = enc + (randomWords[j] % (maxPad + 1)) * 256;
-      out += a[Math.floor(packed / 94)] + a[packed % 94];
+      output[i * 2] = alphabetBytes[Math.floor(packed / 94)];
+      output[i * 2 + 1] = alphabetBytes[packed % 94];
     }
   }
-  return out;
+  return new TextDecoder('ascii').decode(output);
 }
 // Mã hoá byte hằng số — 3 vòng mask phụ thuộc (ci, bi)
 function constantByteMask(keys, constantIndex, byteIndex) {
@@ -3028,7 +3037,9 @@ function injectJunkCode(p) {
 
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
-  const maxJunk = Math.min(Math.floor(n * 0.34) + 16, 9000);
+  const junkRatio = n > 50000 ? 0.08 : n > 12000 ? 0.11 : n > 2000 ? 0.15 : 0.20;
+  const maxJunk = Math.min(Math.floor(n * junkRatio) + 8, 6000);
+  const junkChance = Math.max(5, Math.min(18, Math.round(junkRatio * 85)));
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
@@ -3062,7 +3073,7 @@ function injectJunkPrototype(p) {
   let inserted = leadingJunk;
   for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
   for (let i = 0; i < n; i++) {
-    if (inserted < maxJunk && randomInteger(0, 99) < 22) {
+    if (inserted < maxJunk && randomInteger(0, 99) < junkChance) {
       const j = makeJunk();
       // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
       // tránh nil arithmetic khi register chưa từng được ghi
@@ -3088,7 +3099,6 @@ function injectJunkPrototype(p) {
   // Remap jump target: target t cũ (1-based trên dòng lệnh thật) sang đánh số mới.
   // Lệnh thật thứ i (0-based) giờ nằm tại pc = i + 1 + junkBefore[i].
   for (let i = 0; i < n; i++) {
-    const name = p.soa.opcodes[i + inserted] ? p.soa.opcodes[i + junkBefore[i]] : null;
     const newIdx = i + junkBefore[i];
     const name2 = p.soa.opcodes[newIdx];
     const field = name2 === 'JMP' ? 'regA' : name2 === 'JMPIF' || name2 === 'JMPIFNOT' ? 'regB' : name2 === 'FORLOOP' ? 'regD' : name2 === 'TFORLOOP' ? 'regC' : null;
@@ -4043,7 +4053,7 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  const cffPassCount = prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
+  const cffPassCount = prototype.soa.opcodes.length > 50000 ? 2 : prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
   flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
