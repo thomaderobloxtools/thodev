@@ -705,6 +705,7 @@ try {
   assert.ok((simpleOutput.match(/\\[0-9]{3}/g) || []).length > 20, 'simple payload must use three-digit numeric escapes');
   assert.match(simpleOutput, /local [A-Za-z][A-Za-z0-9]* = \{(?:[0-9]{1,3},){255}[0-9]{1,3}\}/, 'simple output must include a randomized 256-entry substitution matrix');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
+  assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
   assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');
   assert.ok(simpleOutput.includes('return '), 'simple output must preserve top-level return values');
   const simpleLetterCount = (simpleOutput.match(/[A-Za-z]/g) || []).length;
@@ -732,7 +733,7 @@ try {
     timeout: 30000,
     maxBuffer: 4 * 1024 * 1024
   });
-  assert.equal(simpleReturnExecution.trim(), 'simple-return\\t84', 'simple output must preserve the original chunk return values');
+  assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple output must preserve the original chunk return values');
 
   const simpleLargeBytes = 64 * 1024;
   const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
@@ -749,7 +750,7 @@ try {
   });
   const simpleLargeExecutionMs = Number(process.hrtime.bigint() - simpleLargeExecutionStartedAt) / 1000000;
   assert.equal(simpleLargeExecution.trim(), String(simpleLargeBytes), 'chunked matrix decoder must preserve larger source behavior');
-  process.stdout.write('PASS simple-chunked-load | input=' + simpleLargeBytes + 'B | output=' + Buffer.byteLength(simpleLargeOutput, 'utf8') + 'B | generation=' + simpleLargeGenerationMs.toFixed(1) + 'ms | execution=' + simpleLargeExecutionMs.toFixed(1) + 'ms\\n');
+  process.stdout.write('PASS simple-chunked-load | input=' + simpleLargeBytes + 'B | output=' + Buffer.byteLength(simpleLargeOutput, 'utf8') + 'B | generation=' + simpleLargeGenerationMs.toFixed(1) + 'ms | execution=' + simpleLargeExecutionMs.toFixed(1) + 'ms\n');
 
   const simpleOutputPath = join(temporaryDirectory, 'simple-obfuscator-smoke.lua');
   await writeFile(simpleOutputPath, simpleWorkerOutput, 'utf8');
