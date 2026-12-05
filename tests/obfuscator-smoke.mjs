@@ -29,6 +29,8 @@ assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Inpu
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
 assert.ok(botSource.includes('GatewayIntentBits.MessageContent'), 'the +obfvf text command must be enabled with Message Content intent');
 assert.ok(botSource.includes("message.content.trim().toLowerCase() !== TOS_COMMAND"), 'the +obfvf command must be handled from guild messages');
+assert.ok(botSource.includes('hasAcceptedTerms(message.author.id)'), 'already verified +obfvf users must be recognized');
+assert.ok(botSource.includes("content: 'You have already verified.'"), 'already verified users must receive the requested reply');
 assert.ok(botSource.includes('requireAcceptedTerms(interaction)'), 'slash commands and modal submissions must require accepted ToS');
 assert.ok(botSource.includes('createRandomOutputFilename()'), 'each output attachment must use a generated filename');
 assert.ok(botSource.includes('The file is quite large, please wait a moment...'), 'large files must show the requested progress embed');
