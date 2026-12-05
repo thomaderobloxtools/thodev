@@ -1,4 +1,4 @@
-# Thodev 1.0 — Discord Bot / Wispbyte
+# Thodev 1.2 — Discord Bot / Wispbyte
 
 Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn được giữ nguyên trong repo và không được dùng làm trang web hay entry point trên Wispbyte.
 
@@ -99,7 +99,7 @@ Chỉ có **một lệnh /obfuscate**. Ngay trong lệnh này chọn đúng mộ
 - Bot trả lời bằng `Wait Process...`, thanh tiến trình và nút đỏ **Stop Obfuscate** ở phía dưới. Chỉ người khởi chạy mới được dừng job; khi dừng, worker bị kết thúc và bot hiện embed đỏ `Stop Process Obfuscate` cùng phần trăm cuối cùng. Với file từ 1 MiB trở lên sẽ có thêm embed xanh nhạt trong lúc xử lý.
 - Tệp kết quả có tên ngẫu nhiên gồm đúng 20 chữ số và phần mở rộng `.txt`.
 - Lỗi được trả về bằng embed tiếng Anh với màu `#393A41`; lỗi cú pháp hiển thị vị trí dòng và cột nếu có.
-- File output gồm một dòng comment tiêu đề `-- Obfuscator by thodev 1.0 [https\://discord.gg/66wjMuwqYq` và một dòng code runtime.
+- File output `/obfuscate` gồm comment tiêu đề `--// Obfuscator by thodev 1.0 [thodev.site]` và một dòng code runtime.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
 
