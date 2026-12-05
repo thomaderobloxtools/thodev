@@ -3575,36 +3575,38 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
 
 // ---------- sinh runtime hoàn chỉnh ----------
 const PAYLOAD_REGION_AUTH_BYTES = 32768;
-const PAYLOAD_REGION_AUTH_DOMAIN = Buffer.from('TDEV_REGION_AUTH_V1\0', 'ascii');
+const PAYLOAD_REGION_AUTH_DOMAIN = Buffer.from('TDEV_REGION_AUTH_V1\\0', 'ascii');
 const REGION_SHA256_K = [1116352408,1899447441,3049323471,3921009573,961987163,1508970993,2453635748,2870763221,3624381080,310598401,607225278,1426881987,1925078388,2162078206,2614888103,3248222580,3835390401,4022224774,264347078,604807628,770255983,1249150122,1555081692,1996064986,2554220882,2821834349,2952996808,3210313671,3336571891,3584528711,113926993,338241895,666307205,773529912,1294757372,1396182291,1695183700,1986661051,2177026350,2456956037,2730485921,2820302411,3259730800,3345764771,3516065817,3600352804,4094571909,275423344,430227734,506948616,659060556,883997877,958139571,1322822218,1537002063,1747873779,1955562222,2024104815,2227730452,2361852424,2428436474,2756734187,3204031479,3329325298];
 const REGION_SHA256_INITIAL = [1779033703,3144134277,1013904242,2773480762,1359893119,2600822924,528734635,1541459225];
 
-export function createPayloadRegionAuthentication(encodedPayload) {
-  if (typeof encodedPayload !== 'string' || encodedPayload.length === 0) {
-    throw new TypeError('Region authentication requires a non-empty printable-ASCII payload.');
+export function createPayloadRegionAuthentication(encodedPayload, keys) {
+  if (typeof encodedPayload !== 'string' || encodedPayload.length === 0 || !keys || !keys.integrity) {
+    throw new TypeError('Region authentication requires a payload and integrity keys.');
   }
   const key = Buffer.alloc(32);
   const buildId = Buffer.alloc(16);
   randomFillSync(key);
   randomFillSync(buildId);
   const tags = [];
+  const fastTags = [];
   for (let offset = 0, index = 1; offset < encodedPayload.length; offset += PAYLOAD_REGION_AUTH_BYTES, index++) {
     const region = Buffer.from(encodedPayload.slice(offset, offset + PAYLOAD_REGION_AUTH_BYTES), 'ascii');
     const header = Buffer.allocUnsafe(8);
     header.writeUInt32BE(index, 0);
     header.writeUInt32BE(region.length, 4);
+    const authenticatedHeader = Buffer.concat([PAYLOAD_REGION_AUTH_DOMAIN, buildId, header]);
     const tag = createHmac('sha256', key)
-      .update(PAYLOAD_REGION_AUTH_DOMAIN)
-      .update(buildId)
-      .update(header)
+      .update(authenticatedHeader)
       .update(region)
       .digest();
     tags.push(Array.from(tag));
+    fastTags.push(calculatePayloadChecksum(Buffer.concat([authenticatedHeader, region]), keys));
   }
   return {
     key: Array.from(key),
     buildId: Array.from(buildId),
     tags,
+    fastTags,
     regionSize: PAYLOAD_REGION_AUTH_BYTES,
     roundMask: randomInteger(1, 4294967295)
   };
@@ -3615,29 +3617,36 @@ function buildPayloadRegionAuthRuntime(metadata) {
   const maskedInitialState = REGION_SHA256_INITIAL.map(value => ((value ^ metadata.roundMask) >>> 0));
   const testKey = Array(20).fill(0x0b);
   const testDigest = Array.from(Buffer.from('b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7', 'hex'));
-  const tagEntries = metadata.tags.map((tag, index) =>
-    '[' + (index + 1) + ']=' + luaByteStringLiteral(tag)
+  const tagEntries = metadata.tags.map((tag, index) => '[' + (index + 1) + ']=' + luaByteStringLiteral(tag)).join(',');
+  const fastTagEntries = metadata.fastTags.map((tag, index) =>
+    '[' + (index + 1) + ']={' + encodeNumberExpression(tag[0]) + ',' + encodeNumberExpression(tag[1]) + '}'
   ).join(',');
+  const nativeBitProgram = encodeBootstrapLiteral(
+    'return {function(a,b)return (a ~ b) & 4294967295 end,function(a,b)return (a & b) & 4294967295 end,function(a,b)return (a | b) & 4294967295 end}'
+  );
   return [
     'local __regionKey=' + luaByteStringLiteral(metadata.key),
     'local __regionBuildId=' + luaByteStringLiteral(metadata.buildId),
     'local __regionDomain=' + luaByteStringLiteral(Array.from(PAYLOAD_REGION_AUTH_DOMAIN)),
     'local __regionTags={' + tagEntries + '}',
+    'local __regionFastTags={' + fastTagEntries + '}',
     'local __regionSize=' + encodeNumberExpression(metadata.regionSize),
     'local __regionRoundMask=' + encodeNumberExpression(metadata.roundMask),
     'local __regionRoundEncoded={' + maskedRoundConstants.join(',') + '}',
     'local __regionInitialEncoded={' + maskedInitialState.join(',') + '}',
+    'local __regionBitFactory=__loadstring or __load;local __regionNativeOps=nil;if __regionBitFactory then local __regionChunk=__regionBitFactory(' + nativeBitProgram + ');if __regionChunk then local __regionCandidate=__regionChunk();if type(__regionCandidate)==' + luaQuotedStringLiteral('table') + ' and type(__regionCandidate[1])==' + luaQuotedStringLiteral('function') + ' and type(__regionCandidate[2])==' + luaQuotedStringLiteral('function') + ' and type(__regionCandidate[3])==' + luaQuotedStringLiteral('function') + ' then __regionNativeOps=__regionCandidate end end end',
+    'local __regionHasNativeBits=__regionNativeOps~=nil or (__bitlib and __bitlib.bxor and __bitlib.band and __bitlib.bor)',
     'local __regionXorLut={' + "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,1,0,3,2,5,4,7,6,9,8,11,10,13,12,15,14,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13,3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12,4,5,6,7,0,1,2,3,12,13,14,15,8,9,10,11,5,4,7,6,1,0,3,2,13,12,15,14,9,8,11,10,6,7,4,5,2,3,0,1,14,15,12,13,10,11,8,9,7,6,5,4,3,2,1,0,15,14,13,12,11,10,9,8,8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7,9,8,11,10,13,12,15,14,1,0,3,2,5,4,7,6,10,11,8,9,14,15,12,13,2,3,0,1,6,7,4,5,11,10,9,8,15,14,13,12,3,2,1,0,7,6,5,4,12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3,13,12,15,14,9,8,11,10,5,4,7,6,1,0,3,2,14,15,12,13,10,11,8,9,6,7,4,5,2,3,0,1,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0" + '}',
     'local __regionAndLut={' + "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,0,2,2,0,0,2,2,0,0,2,2,0,0,2,2,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,0,0,0,4,4,4,4,0,0,0,0,4,4,4,4,0,1,0,1,4,5,4,5,0,1,0,1,4,5,4,5,0,0,2,2,4,4,6,6,0,0,2,2,4,4,6,6,0,1,2,3,4,5,6,7,0,1,2,3,4,5,6,7,0,0,0,0,0,0,0,0,8,8,8,8,8,8,8,8,0,1,0,1,0,1,0,1,8,9,8,9,8,9,8,9,0,0,2,2,0,0,2,2,8,8,10,10,8,8,10,10,0,1,2,3,0,1,2,3,8,9,10,11,8,9,10,11,0,0,0,0,4,4,4,4,8,8,8,8,12,12,12,12,0,1,0,1,4,5,4,5,8,9,8,9,12,13,12,13,0,0,2,2,4,4,6,6,8,8,10,10,12,12,14,14,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15" + '}',
     'local function __regionOp(a,b,lookup)local result,power=0,1;a=__u32(a);b=__u32(b);for i=1,8 do local x=a%16;local y=b%16;result=result+lookup[x*16+y+1]*power;a=__floor(a/16);b=__floor(b/16);power=power*16 end;return result end',
-    'local __regionXor=function(a,b)if __bitlib and __bitlib.bxor then return __u32(__bitlib.bxor(a,b)) end;return __regionOp(a,b,__regionXorLut) end',
-    'local __regionAnd=function(a,b)if __bitlib and __bitlib.band then return __u32(__bitlib.band(a,b)) end;return __regionOp(a,b,__regionAndLut) end',
-    'local __regionOr=function(a,b)if __bitlib and __bitlib.bor then return __u32(__bitlib.bor(a,b)) end;return (__u32(a)+__u32(b)-__regionAnd(a,b))%4294967296 end',
+    'local __regionXor=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[1](a,b))end;if __bitlib and __bitlib.bxor then return __u32(__bitlib.bxor(a,b))end;return __regionOp(a,b,__regionXorLut)end',
+    'local __regionAnd=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[2](a,b))end;if __bitlib and __bitlib.band then return __u32(__bitlib.band(a,b))end;return __regionOp(a,b,__regionAndLut)end',
+    'local __regionOr=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[3](a,b))end;if __bitlib and __bitlib.bor then return __u32(__bitlib.bor(a,b))end;return (__u32(a)+__u32(b)-__regionAnd(a,b))%4294967296 end',
     'local __regionXor3=function(a,b,c)return __regionXor(__regionXor(a,b),c)end',
     'local __regionNot=function(a)return 4294967295-__u32(a)end',
     'local __regionRotR=function(v,n)local power=2^n;local low=v%power;return __floor(v/power)+low*2^(32-n)end',
     'local __regionShiftR=function(v,n)return __floor(v/2^n)end',
-    'local __regionK={};local __regionInitial={};for i=1,64 do __regionK[i]=__regionXor(__regionRoundEncoded[i],__regionRoundMask)end;for i=1,8 do __regionInitial[i]=__regionXor(__regionInitialEncoded[i],__regionRoundMask)end',
+    'local __regionK={};local __regionInitial={};if __regionHasNativeBits then for i=1,64 do __regionK[i]=__regionXor(__regionRoundEncoded[i],__regionRoundMask)end;for i=1,8 do __regionInitial[i]=__regionXor(__regionInitialEncoded[i],__regionRoundMask)end end',
     'local function __regionU32be(v)return __char(__floor(v/16777216)%256,__floor(v/65536)%256,__floor(v/256)%256,v%256)end',
     'local function __regionSha256(message)',
     'local messageLength=#message;local bitLength=messageLength*8;local padding=(56-((messageLength+1)%64))%64;local zeros={};for i=1,padding do zeros[i]=__char(0)end',
@@ -3654,10 +3663,10 @@ function buildPayloadRegionAuthRuntime(metadata) {
     'end',
     'local function __regionHmac(key,data)local inner,outer={},{};if #key>64 then key=__regionSha256(key)end;for i=1,64 do local b=__byte(key,i)or 0;inner[i]=__char(__regionXor(b,54));outer[i]=__char(__regionXor(b,92))end;return __regionSha256(__concat(outer)..__regionSha256(__concat(inner)..data))end',
     'local function __regionEqual(a,b)if #a~=#b then return false end;local diff=0;for i=1,#a do diff=__regionOr(diff,__regionXor(__byte(a,i),__byte(b,i)))end;return diff==0 end',
-    'if not __regionEqual(__regionHmac(' + luaByteStringLiteral(testKey) + ',' + luaQuotedStringLiteral('Hi There') + '),' + luaByteStringLiteral(testDigest) + ')then __fail(' + encodeBootstrapLiteral('Region authentication self-test failed') + ',0)end',
-    'local function __verifyPayloadRegions(payload)local count=__floor((#payload+__regionSize-1)/__regionSize);if count~=#__regionTags then __fail(' + encodeBootstrapLiteral('Payload region count mismatch') + ',0)end;for i=1,count do local first=(i-1)*__regionSize+1;local length=#payload-first+1;if length>__regionSize then length=__regionSize end;local chunk=__sub(payload,first,first+length-1);local signed=__regionDomain..__regionBuildId..__regionU32be(i)..__regionU32be(length)..chunk;local actual=__regionHmac(__regionKey,signed);if not __regionEqual(actual,__regionTags[i])then __fail(' + encodeBootstrapLiteral('Payload region authentication failed') + ',0)end end end',
-    '__verifyPayloadRegions(__PAYL)',
-    '__regionKey=nil;__regionBuildId=nil;__regionDomain=nil;__regionTags=nil;__regionRoundEncoded=nil;__regionInitialEncoded=nil;__regionXorLut=nil;__regionAndLut=nil;__regionRoundMask=nil;__regionK=nil;__regionInitial=nil;__regionSha256=nil;__regionHmac=nil;__regionEqual=nil;__verifyPayloadRegions=nil'
+    'local function __verifyHmacPayloadRegions(payload)local count=__floor((#payload+__regionSize-1)/__regionSize);if count~=#__regionTags then __fail(' + encodeBootstrapLiteral('Payload region count mismatch') + ',0)end;for i=1,count do local first=(i-1)*__regionSize+1;local length=#payload-first+1;if length>__regionSize then length=__regionSize end;local chunk=__sub(payload,first,first+length-1);local signed=__regionDomain..__regionBuildId..__regionU32be(i)..__regionU32be(length)..chunk;local actual=__regionHmac(__regionKey,signed);if not __regionEqual(actual,__regionTags[i])then __fail(' + encodeBootstrapLiteral('Payload region authentication failed') + ',0)end end end',
+    'local function __verifyFastPayloadRegions(payload)local count=__floor((#payload+__regionSize-1)/__regionSize);if count~=#__regionFastTags then __fail(' + encodeBootstrapLiteral('Payload region count mismatch') + ',0)end;for i=1,count do local first=(i-1)*__regionSize+1;local length=#payload-first+1;if length>__regionSize then length=__regionSize end;local region=__sub(payload,first,first+length-1);local data=__regionDomain..__regionBuildId..__regionU32be(i)..__regionU32be(length)..region;local h1=(__K3*257+__K4*17+__K5*31+__K6)%__IP[2];local h2=(__K1*4099+__K2*131+__K4*17+__K8)%__IP[3];for p=1,#data do local value=__byte(data,p);h1=(h1*__IP[4]+value+__K1+((p%251)*__K2))%__IP[2];h2=(h2*__IP[5]+(value+1)*((p%__IP[6])+1)+__K9+((p%251)*__K6))%__IP[3]end;local expected=__regionFastTags[i];if h1~=expected[1] or h2~=expected[2]then __fail(' + encodeBootstrapLiteral('Payload region integrity failed') + ',0)end end end',
+    'if __regionHasNativeBits then if not __regionEqual(__regionHmac(' + luaByteStringLiteral(testKey) + ',' + luaQuotedStringLiteral('Hi There') + '),' + luaByteStringLiteral(testDigest) + ')then __fail(' + encodeBootstrapLiteral('Region authentication self-test failed') + ',0)end;__verifyHmacPayloadRegions(__PAYL)else __verifyFastPayloadRegions(__PAYL)end',
+    '__regionKey=nil;__regionBuildId=nil;__regionDomain=nil;__regionTags=nil;__regionFastTags=nil;__regionRoundEncoded=nil;__regionInitialEncoded=nil;__regionXorLut=nil;__regionAndLut=nil;__regionRoundMask=nil;__regionK=nil;__regionInitial=nil;__regionSha256=nil;__regionHmac=nil;__regionEqual=nil;__verifyHmacPayloadRegions=nil;__verifyFastPayloadRegions=nil;__regionNativeOps=nil'
   ].join(' ');
 }
 
@@ -3669,7 +3678,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const inverseSBox = new Array(256);
   for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
   const encodedPayload = await encodePayloadAlphabet(packed, keys);
-  const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload) : null;
+  const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
   reportProgress(80);
   const previousBootstrapLiteralPool = activeBootstrapLiteralPool;
   const bootstrapLiteralPool = { values: [], ids: new Map() };
