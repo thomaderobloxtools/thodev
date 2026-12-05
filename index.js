@@ -62,7 +62,8 @@ const HELP_TEXT = [
   '**Obfuscator Usage:**',
   '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
   '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
-  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.'
+  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
+  '• Send `+obfvf` and accept the Terms of Service before using slash commands.'
 ].join('\n');
 
 const guildCommandSettings = command => {
