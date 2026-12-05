@@ -53,7 +53,7 @@ export function obfuscateSimpleLua(source, options = {}) {
   const step = randomInt(17, 240);
   const payload = encodePayload(source, seed, step);
 
-  const names = Array.from({ length: 13 }, randomIdentifier);
+  const names = Array.from({ length: 12 }, randomIdentifier);
   const [
     payloadName,
     matrixName,
@@ -66,8 +66,7 @@ export function obfuscateSimpleLua(source, options = {}) {
     loaderName,
     chunkName,
     errorName,
-    environmentName,
-    getEnvironmentName
+    environmentName
   ] = names;
 
   const stateA = randomInt(11, 70);
