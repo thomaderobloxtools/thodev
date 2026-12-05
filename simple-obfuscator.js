@@ -161,7 +161,7 @@ export function obfuscateSimpleLua(source, options = {}) {
   ];
 
   reportProgress(86);
-  const minifiedBody = statements.map((statement, index) => index === 0 ? statement : (/^(?:else|elseif\\b|end\\b)/.test(statement) ? ' ' : ';') + statement).join('');
+  const minifiedBody = statements.map((statement, index) => index === 0 ? statement : (statement === 'else' || statement === 'end' || statement.startsWith('elseif ')) ? ' ' + statement : ';' + statement).join('');
   const result = OUTPUT_HEADER + '\n' + minifiedBody;
   reportProgress(100);
   return result;
