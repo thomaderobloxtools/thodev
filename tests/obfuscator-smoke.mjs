@@ -713,8 +713,8 @@ try {
   assert.ok(!/[0-9]/.test(symbolPayload) && !symbolPayload.includes('/') && !symbolPayload.includes(String.fromCharCode(92)), 'payload must not use numeric escapes, forward slashes or backslashes');
   assert.ok(/local [A-Za-z][A-Za-z0-9]*=\{(?:[0-9]{1,2},){15}[0-9]{1,2}\};local /.test(simpleOutput), 'simple output must include randomized 16-entry nibble matrices');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
-  assert.ok(/local [A-Za-z][A-Za-z0-9]*=\\{(?:[1-9][0-9]{2},){5}[1-9][0-9]{2}\\};local /.test(simpleOutput), 'simple output must include a randomized six-opcode numeric VM program');
-  assert.equal((simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=\\{(?:[0-9]{1,2},){15}[0-9]{1,2}\\};local /g) || []).length, 4, 'simple output must include four separate 16-entry numeric matrices');
+  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){5}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple output must include a randomized six-opcode numeric VM program');
+  assert.equal((simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || []).length, 4, 'simple output must include four separate 16-entry numeric matrices');
   assert.ok(simpleOutput.includes('Symbol payload integrity check failed'), 'simple runtime must validate the decoded payload');
   assert.ok(simpleOutput.includes('while '), 'simple runtime must execute its numeric bytecode VM');
   assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
@@ -755,7 +755,23 @@ try {
   });
   assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple output must preserve the original chunk return values');
 
-  const tamperedPayload = (symbolPayload[0] === '@' ? '
+  const tamperedPayload = (symbolPayload[0] === '@' ? '$' : '@') + symbolPayload.slice(1);
+  const tamperedOutput = simpleOutput.slice(0, payloadStart) + tamperedPayload + simpleOutput.slice(payloadEnd);
+  const tamperedPath = join(temporaryDirectory, 'simple-obfuscator-tampered.lua');
+  await writeFile(tamperedPath, tamperedOutput, 'utf8');
+  let tamperingRejected = false;
+  try {
+    execFileSync(luaBin, [tamperedPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+  } catch {
+    tamperingRejected = true;
+  }
+  assert.ok(tamperingRejected, 'simple runtime must reject a changed symbol payload');
+
+  const simpleLargeBytes = 64 * 1024;
   const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
   const simpleLargeStartedAt = process.hrtime.bigint();
   const simpleLargeOutput = obfuscateSimpleLua(simpleLargeSource);
