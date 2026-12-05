@@ -4,11 +4,12 @@ const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 
 function randomIdentifier() {
   const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const rest = first + '0123456789';
-  const length = randomInt(8, 13);
+  const letters = first;
+  const digits = '0123456789';
   let value = first[randomInt(0, first.length)];
-  for (let index = 1; index < length; index++) {
-    value += rest[randomInt(0, rest.length)];
+  for (let index = 1; index < 8; index++) {
+    const pool = randomInt(0, 5) === 0 ? letters : digits;
+    value += pool[randomInt(0, pool.length)];
   }
   return value;
 }
