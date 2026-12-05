@@ -28,16 +28,20 @@ const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
 const GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.1';
+const BOT_BUILD = '1.2';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
+const SIMPLE_MODAL_CUSTOM_ID = 'thodev_obfuscate_simple_input_modal';
+const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
 const TOS_COMMAND = '+obfvf';
 const TOS_BUTTON_PREFIX = 'thodev_tos';
 const TOS_COLOR = 0x4D9FE6;
 const TOS_ACCEPT_COLOR = 0x2EAD66;
 const TOS_DECLINE_COLOR = 0xD94B4B;
+const STOP_COLOR = 0xD94B4B;
 const ERROR_COLOR = 0x393A41;
 const LARGE_FILE_COLOR = 0x91BCE8;
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
@@ -60,8 +64,9 @@ const HELP_TEXT = [
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• Use the single `/obfuscate` command and choose exactly one option: `Upload File` or `Input Code`.',
-  '• `Upload File`: attach one `.lua`, `.luau` or `.txt` file (maximum 10 MB).',
+  '• `/obfuscate`: choose `Upload File` or `Input Code` for the full VM obfuscator (maximum upload 10 MB).',
+  '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (maximum upload 500 KB).',
+  '• Both commands accept `.lua`, `.luau` or `.txt` uploads and also support `Input Code`.',
   '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
   '• Send `+obfvf` and accept the Terms of Service before using slash commands.'
 ].join('\n');
@@ -98,6 +103,28 @@ const commands = [
   ),
   guildCommandSettings(
     new SlashCommandBuilder()
+      .setName('obfuscate-simple')
+      .setDescription('Lightweight obfuscation for small Lua or Luau scripts.')
+      .addStringOption(option =>
+        option
+          .setName('option')
+          .setDescription('Choose Upload File or Input Code.')
+          .setRequired(true)
+          .addChoices(
+            { name: 'Upload File', value: 'file' },
+            { name: 'Input Code', value: 'input' }
+          )
+      )
+      .addAttachmentOption(option =>
+        option
+          .setName('file')
+          .setDescription('Attach a .lua, .luau or .txt file (maximum 500 KB).')
+          .setRequired(false)
+          .setFileTypes('.lua', '.luau', '.txt')
+      )
+  ),
+  guildCommandSettings(
+    new SlashCommandBuilder()
       .setName('help')
       .setDescription('View supported scripting languages and commands.')
   )
@@ -117,6 +144,7 @@ const client = new Client({
 });
 
 const jobQueue = [];
+const activeProcesses = new Map();
 let activeJobs = 0;
 let activeLightJobs = 0;
 let activeExclusiveJobs = 0;
@@ -220,6 +248,22 @@ function createBulletEmbed(title, description, color = ERROR_COLOR) {
 
 function createLargeFileStatusEmbed(description) {
   return createBulletEmbed('', description, LARGE_FILE_COLOR);
+}
+
+function createStopButtonRow(processId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(STOP_BUTTON_PREFIX + processId)
+      .setLabel('Stop Obfuscate')
+      .setStyle(ButtonStyle.Danger)
+  );
+}
+
+function createAbortError(progress = 0) {
+  const error = new Error('The obfuscation process was stopped by the user.');
+  error.name = 'AbortError';
+  error.progress = Math.max(0, Math.min(99, Math.round(Number(progress) || 0)));
+  return error;
 }
 
 function createTosEmbed() {
