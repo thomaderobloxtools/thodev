@@ -85,7 +85,7 @@ const regionProbePayload = 'R'.repeat(32768 + 37);
 const regionProbe = createPayloadRegionAuthentication(regionProbePayload);
 assert.equal(regionProbe.regionSize, 32768, 'region authentication must use the configured bounded chunk size');
 assert.equal(regionProbe.tags.length, 2, 'region authentication must create a tag for every payload region');
-const regionDomain = Buffer.from('TDEV_REGION_AUTH_V1\\0', 'ascii');
+const regionDomain = Buffer.from('TDEV_REGION_AUTH_V1\0', 'ascii');
 for (let index = 0; index < regionProbe.tags.length; index++) {
   const chunk = Buffer.from(regionProbePayload.slice(index * regionProbe.regionSize, (index + 1) * regionProbe.regionSize), 'ascii');
   const header = Buffer.allocUnsafe(8);
