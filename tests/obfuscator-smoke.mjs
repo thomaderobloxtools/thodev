@@ -879,7 +879,6 @@ try {
       }
 
     }
-  }
   if (testCase.name === 'plain-lua' && ['lua5.2', 'lua5.3', 'lua5.4', 'lua'].includes(luaBin)) {
     const loadEnvironmentPath = join(temporaryDirectory, 'plain-lua-load-environment.lua');
     const loadEnvironmentSource = [
@@ -896,6 +895,7 @@ try {
     assert.equal(loadEnvironmentExecution.trim(), testCase.expected,
       testCase.name + ': output must use the _ENV supplied to loadfile on Lua 5.2+');
     process.stdout.write('PASS ' + luaBin + ' loadfile-custom-environment\n');
+  }
   }
   if (luaBin === 'lua5.1') {
   const largePayloadBytes = 384 * 1024;
