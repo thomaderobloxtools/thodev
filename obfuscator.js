@@ -3825,7 +3825,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   if (runtimeProtection) {
     const vmPrologueIndex = layer2.findIndex(line =>
       typeof line === 'string' &&
-      line.startsWith('local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};')
+      line.startsWith('local __boxed={};')
     );
     if (vmPrologueIndex < 0) {
       throw new Error('Unable to install the runtime primitive snapshot check.');
