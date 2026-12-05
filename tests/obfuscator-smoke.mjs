@@ -714,7 +714,9 @@ try {
   assert.ok(/local [A-Za-z][A-Za-z0-9]*=\{(?:[0-9]{1,2},){15}[0-9]{1,2}\};local /.test(simpleOutput), 'simple output must include randomized 16-entry nibble matrices');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
   assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){5}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple output must include a randomized six-opcode numeric VM program');
-  assert.equal((simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || []).length, 4, 'simple output must include four separate 16-entry numeric matrices');
+  const numericMatrixMatches = simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || [];
+  process.stdout.write('DEBUG simple-matrices=' + numericMatrixMatches.length + ' | ' + numericMatrixMatches.map(value => value.slice(0, 100)).join(' || ') + '\n');
+  assert.equal(numericMatrixMatches.length, 4, 'simple output must include four separate 16-entry numeric matrices');
   assert.ok(simpleOutput.includes('Symbol payload integrity check failed'), 'simple runtime must validate the decoded payload');
   assert.ok(simpleOutput.includes('while '), 'simple runtime must execute its numeric bytecode VM');
   assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
