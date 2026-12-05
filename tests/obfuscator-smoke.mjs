@@ -266,7 +266,7 @@ const cases = [
   {
     name: 'lua53-floating-division-by-zero',
     source: 'local ok, value = pcall(function() return 1 / 0 end); print(ok, value == math.huge)',
-    expected: 'true\\ttrue',
+    expected: 'true\ttrue',
     language: 'lua53',
     onlyRuntime: 'lua5.3'
   },
@@ -788,23 +788,6 @@ try {
     const supportsEnvironmentSandbox = luaBin === 'lua5.1' || luaBin === 'luajit' || /(^|[\\/])luau(?:\.exe)?$/.test(luaBin);
     if (testCase.name === 'plain-lua' && supportsEnvironmentSandbox) {
       const sandboxPath = join(temporaryDirectory, 'plain-lua-roblox-environment.lua');
-      if (['lua5.2', 'lua5.3', 'lua5.4', 'lua'].includes(luaBin)) {
-        const loadEnvironmentPath = join(temporaryDirectory, 'plain-lua-load-environment.lua');
-        const loadEnvironmentSource = [
-          'local __env = setmetatable({}, { __index = _G })',
-          'local __run = assert(loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
-          '__run()'
-        ].join('\n');
-        await writeFile(loadEnvironmentPath, loadEnvironmentSource, 'utf8');
-        const loadEnvironmentExecution = execFileSync(luaBin, [loadEnvironmentPath], {
-          encoding: 'utf8',
-          timeout: 30000,
-          maxBuffer: 4 * 1024 * 1024
-        });
-        assert.equal(loadEnvironmentExecution.trim(), testCase.expected,
-          testCase.name + ': output must use the _ENV supplied to loadfile on Lua 5.2+');
-        process.stdout.write('PASS ' + luaBin + ' loadfile-custom-environment\n');
-      }
       const sandboxSource = [
         'local __base = getfenv(0)',
         'local __env = setmetatable({ _G = {} }, { __index = __base })',
@@ -896,6 +879,23 @@ try {
       }
 
     }
+  }
+  if (testCase.name === 'plain-lua' && ['lua5.2', 'lua5.3', 'lua5.4', 'lua'].includes(luaBin)) {
+    const loadEnvironmentPath = join(temporaryDirectory, 'plain-lua-load-environment.lua');
+    const loadEnvironmentSource = [
+      'local __env = setmetatable({}, { __index = _G })',
+      'local __run = assert(loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
+      '__run()'
+    ].join('\n');
+    await writeFile(loadEnvironmentPath, loadEnvironmentSource, 'utf8');
+    const loadEnvironmentExecution = execFileSync(luaBin, [loadEnvironmentPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    assert.equal(loadEnvironmentExecution.trim(), testCase.expected,
+      testCase.name + ': output must use the _ENV supplied to loadfile on Lua 5.2+');
+    process.stdout.write('PASS ' + luaBin + ' loadfile-custom-environment\n');
   }
   if (luaBin === 'lua5.1') {
   const largePayloadBytes = 384 * 1024;
