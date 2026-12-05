@@ -727,7 +727,7 @@ try {
   const simpleReturnOutput = obfuscateSimpleLua('return "simple-return", 84');
   const simpleReturnRunnerPath = join(temporaryDirectory, 'simple-obfuscator-return-runner.lua');
   await writeFile(simpleReturnRunnerPath, [
-    'local value, count = (function()',
+    'local value, count = (function(...)',
     simpleReturnOutput,
     'end)()',
     'print(value, count)'
