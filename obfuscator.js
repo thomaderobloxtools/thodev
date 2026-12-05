@@ -3611,6 +3611,45 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % keys.puzzles.checksumModulus;
 
+  const sealCount = 12;
+  const sealOrder = [];
+  while (sealOrder.length < sealCount) {
+    const candidate = randomInteger(19, 239);
+    if (!sealOrder.includes(candidate)) sealOrder.push(candidate);
+  }
+  const sealEntries = sealOrder.map(slot => ({
+    slot,
+    value: randomInteger(10000, 999999),
+    weight: randomInteger(17, 251)
+  }));
+  const sealTextPool = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789[]{}!@#$%^&*+-_=?:;,.';
+  let sealText = '';
+  for (let i = 0; i < sealCount; i++) {
+    sealText += sealTextPool[randomInteger(0, sealTextPool.length - 1)];
+  }
+  const sealBytes = Array.from(sealText, ch => ch.charCodeAt(0));
+  const sealRotation = randomInteger(7, 241);
+  const sealSalt = randomInteger(1000, 999999);
+  const sealModulus = randomInteger(1000003, 2000000000);
+  let sealNumberMix = sealSalt;
+  let sealCharacterMix = 0;
+  for (let i = 0; i < sealCount; i++) {
+    sealNumberMix += sealEntries[i].value * sealEntries[i].weight;
+    sealCharacterMix = (sealCharacterMix + sealBytes[i] * sealEntries[i].weight + (i + 1) * sealRotation) % sealModulus;
+  }
+  const sealKeyMix = (
+    keys.firstKey * 113 + keys.secondKey * 127 +
+    keys.bytecodeKey * 139 + keys.operandKey * 151
+  ) % sealModulus;
+  const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
+  const sealPrefix = [
+    'local __sealOrder={' + sealOrder.join(',') + '}',
+    'local __sealVector={' + sealEntries.map(entry => '[' + entry.slot + ']=' + entry.value).join(',') + '}',
+    'local __sealWeights={' + sealEntries.map(entry => '[' + entry.slot + ']=' + entry.weight).join(',') + '}',
+    'local __sealText=' + JSON.stringify(sealText),
+    'local __sealBase=' + sealSalt + ';for __sealFrontIndex=1,' + sealCount + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end'
+  ].join(';');
+
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
   const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
   const routeEntries = [];
@@ -3820,6 +3859,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __bk=__route[__op]',
     `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
+    `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${sealCount} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
   if (runtimeProtection) {
@@ -3847,7 +3887,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'end;return __OUTER(__CAPSULE(function(level) local __GETENV=getfenv;if __GETENV then return __GETENV(level) end end),...)'
   ].join(' ');
 
-  const typeFixedSrc = replaceTypeCalls(runtimeSrc);
+  const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeSrc);
   const renamedRuntime = renameSymbols(typeFixedSrc);
   const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
