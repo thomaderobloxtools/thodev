@@ -15,7 +15,7 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 - `bot-runtime-policy.js`: chia nhóm tác vụ theo dung lượng, cấp giới hạn heap và tạo tên output
 - `tos-store.js`: lưu và thu hồi trạng thái chấp thuận điều khoản
 - `obfuscator.js`: lõi Tdev VM
-- Xác thực HMAC-SHA256 độc lập cho từng vùng payload 32 KiB trước khi giải mã bytecode
+- Xác thực payload theo vùng 32 KiB trước khi giải mã: HMAC-SHA256 khi runtime có phép bit native; dùng keyed two-lane integrity fallback nhanh trên runtime không có bitwise native để tránh SHA-256 thuần Lua quá chậm
 - `accelerator.wasm`: tăng tốc phần mã hóa payload
 - `package.json`: dependencies và lệnh start
 - `.env.example`: mẫu biến môi trường
