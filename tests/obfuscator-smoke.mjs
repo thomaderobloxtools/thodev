@@ -724,10 +724,14 @@ try {
   const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
   assert.ok(simpleWorkerOutput.startsWith('local '), 'simple worker output must use local declarations');
 
-  const simpleReturnPath = join(temporaryDirectory, 'simple-obfuscator-return.lua');
-  await writeFile(simpleReturnPath, obfuscateSimpleLua('return "simple-return", 84'), 'utf8');
+  const simpleReturnOutput = obfuscateSimpleLua('return "simple-return", 84');
   const simpleReturnRunnerPath = join(temporaryDirectory, 'simple-obfuscator-return-runner.lua');
-  await writeFile(simpleReturnRunnerPath, 'local value, count = dofile(' + JSON.stringify(simpleReturnPath) + '); print(value, count)', 'utf8');
+  await writeFile(simpleReturnRunnerPath, [
+    'local value, count = (function()',
+    simpleReturnOutput,
+    'end)()',
+    'print(value, count)'
+  ].join('\n'), 'utf8');
   const simpleReturnExecution = execFileSync(luaBin, [simpleReturnRunnerPath], {
     encoding: 'utf8',
     timeout: 30000,
