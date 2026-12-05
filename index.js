@@ -761,7 +761,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
       const rawSource = interaction.fields.getTextInputValue('source');
       if (rawSource.length >= INPUT_CODE_MAX_LENGTH) {
-        await sendCannotProcess(interaction, 'Input Code has reached Discord’s 4,000-character limit. Use Upload File for the complete source.');
+        await sendCannotProcess(interaction, 'Input Code has reached Discord’s 4,000-character limit. The pasted script may be incomplete; use Upload File for the full source.');
         return;
       }
 
