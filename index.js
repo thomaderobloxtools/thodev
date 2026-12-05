@@ -667,6 +667,23 @@ client.on(Events.MessageCreate, async message => {
   if (message.author.bot || !message.inGuild()) return;
   if (message.content.trim().toLowerCase() !== TOS_COMMAND) return;
 
+  try {
+    if (await hasAcceptedTerms(message.author.id)) {
+      await message.reply({
+        content: 'You have already verified.',
+        allowedMentions: { parse: [], repliedUser: false }
+      });
+      return;
+    }
+  } catch (error) {
+    console.error('ToS verification lookup failed:', error?.stack || error);
+    await message.reply({
+      embeds: [createBulletEmbed('Error during obfuscation', 'An error occurred during obfuscation.')],
+      allowedMentions: { parse: [], repliedUser: false }
+    }).catch(replyError => console.error('ToS verification error reply failed:', replyError));
+    return;
+  }
+
   await message.reply({
     embeds: [createTosEmbed()],
     components: [createTosButtons(message.author.id)],
