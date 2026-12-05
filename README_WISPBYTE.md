@@ -15,7 +15,7 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 - `bot-runtime-policy.js`: chia nhóm tác vụ theo dung lượng, cấp giới hạn heap và tạo tên output
 - `tos-store.js`: lưu và thu hồi trạng thái chấp thuận điều khoản
 - `obfuscator.js`: lõi VM đầy đủ cho `/obfuscate`
-- `simple-obfuscator.js`: bộ mã hóa payload số và bộ giải mã control-flow nhẹ cho `/obfuscate-simple`
+- `simple-obfuscator.js`: payload `@ $ [ ]`, ma trận nibble/lịch khóa ngẫu nhiên và mini-VM bytecode số cho `/obfuscate-simple`
 - Các vùng payload của VM đầy đủ được xác thực bằng HMAC-SHA256, kể cả trên Lua runtime không có bitwise native
 - `accelerator.wasm`: tăng tốc phần mã hóa payload
 - `package.json`: dependencies và lệnh start
@@ -109,9 +109,10 @@ Lệnh riêng cho script nhỏ, ưu tiên thời gian tạo output và runtime n
 
 - **Upload File**: đính kèm `.lua`, `.luau` hoặc `.txt`, giới hạn **500 KB**.
 - **Input Code**: dùng modal nhập tối đa **4.000 ký tự** như lệnh chính.
-- Payload được chuyển thành các escape số `\ddd`; loader dùng khai báo `local`, một state machine nhỏ và ma trận ký tự nhiễu `@`, `$`, `~` thay vì VM đầy đủ.
-- Chế độ này cần môi trường đích hỗ trợ `loadstring` hoặc `load` để biên dịch source sau khi giải mã.
-- Đây là mức che giấu nhẹ hơn, không thay thế các lớp VM, xác thực và làm rối sâu của `/obfuscate`. Payload có thể được trích xuất khi runtime giải mã nó.
+- Mỗi byte được mã hóa thành 4 ký tự chỉ dùng `@`, `$`, `[` và `]`; hai ma trận nibble cùng hai ma trận lịch khóa được tạo ngẫu nhiên theo từng output.
+- Loader chạy mini-VM bytecode với 6 opcode số ngẫu nhiên, giải mã theo khối 128 byte, cập nhật khóa theo trạng thái byte trước và kiểm tra rolling integrity hash trước khi nạp source.
+- Output gồm đúng 2 dòng: comment tiêu đề và một dòng Lua minify. Chế độ này cần môi trường đích hỗ trợ `loadstring` hoặc `load`.
+- Những lớp này làm phân tích tĩnh khó hơn nhưng không phải mã hóa mật mã và không thể bảo đảm chống deobfuscate tuyệt đối; source vẫn có thể được lấy lại khi runtime giải mã. Với script cần mức bảo vệ cao nhất, dùng `/obfuscate` VM đầy đủ.
 ### /help
 
 Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lua 5.4, Lua 5.3, Lua 5.2 và Lua 5.1.

@@ -713,6 +713,11 @@ try {
   assert.ok(!/[0-9]/.test(symbolPayload) && !symbolPayload.includes('/') && !symbolPayload.includes(String.fromCharCode(92)), 'payload must not use numeric escapes, forward slashes or backslashes');
   assert.ok(/local [A-Za-z][A-Za-z0-9]*=\{(?:[0-9]{1,2},){15}[0-9]{1,2}\};local /.test(simpleOutput), 'simple output must include randomized 16-entry nibble matrices');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
+  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){5}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple output must include a randomized six-opcode numeric VM program');
+  const numericMatrixMatches = simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || [];
+  assert.equal((simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];(?=local )/g) || []).length, 4, 'simple output must include four separate 16-entry numeric matrices');
+  assert.ok(simpleOutput.includes('Symbol payload integrity check failed'), 'simple runtime must validate the decoded payload');
+  assert.ok(simpleOutput.includes('while '), 'simple runtime must execute its numeric bytecode VM');
   assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
   assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');
   assert.ok(simpleOutput.includes('return '), 'simple output must preserve top-level return values');
@@ -720,6 +725,7 @@ try {
   assert.ok(!simpleBody.includes(String.fromCharCode(10)), 'the generated Lua body must be a single minified line');
   assert.ok(simpleOutput.endsWith('(...)'), 'simple output must finish by forwarding all chunk return values');
   assert.ok(symbolPayload.length > 0, 'symbol payload must not be empty');
+  assert.notEqual(simpleOutput, obfuscateSimpleLua(simpleSource), 'each simple output must randomize its matrices, keys and VM opcodes');
   assert.deepEqual(simpleProgress, [18, 86, 100], 'simple mode must report monotonic progress stages');
   assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
   assert.throws(
@@ -749,6 +755,22 @@ try {
     maxBuffer: 4 * 1024 * 1024
   });
   assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple output must preserve the original chunk return values');
+
+  const tamperedPayload = (symbolPayload[0] === '@' ? '$' : '@') + symbolPayload.slice(1);
+  const tamperedOutput = simpleOutput.slice(0, payloadStart) + tamperedPayload + simpleOutput.slice(payloadEnd);
+  const tamperedPath = join(temporaryDirectory, 'simple-obfuscator-tampered.lua');
+  await writeFile(tamperedPath, tamperedOutput, 'utf8');
+  let tamperingRejected = false;
+  try {
+    execFileSync(luaBin, [tamperedPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+  } catch {
+    tamperingRejected = true;
+  }
+  assert.ok(tamperingRejected, 'simple runtime must reject a changed symbol payload');
 
   const simpleLargeBytes = 64 * 1024;
   const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
