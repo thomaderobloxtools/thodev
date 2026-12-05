@@ -697,19 +697,28 @@ try {
       simpleProgress.push(value);
     }
   });
-  assert.ok(simpleOutput.startsWith('local '), 'simple output must start with local declarations, not a top-level return wrapper');
+  assert.ok(simpleOutput.startsWith('--// Obfuscator by thodev 1.0 [thodev.site]\\nlocal '), 'simple output must start with the comment header followed by local declarations');
   assert.ok(!/^return\b/.test(simpleOutput), 'simple output must not use a top-level return wrapper');
   assert.ok(!simpleOutput.includes('simple payload'), 'simple output must not expose source strings in plaintext');
-  assert.ok(['@', String.fromCharCode(36), '~'].every(character => simpleOutput.includes(character)), 'the numeric matrix should contain @, $, and ~');
-  assert.ok(['\\', '"', "'", '[', ']', '~', '@', String.fromCharCode(36)].every(character => simpleOutput.includes(character)), 'simple output must include every requested symbol');
-  assert.ok((simpleOutput.match(/\\[0-9]{3}/g) || []).length > 20, 'simple payload must use three-digit numeric escapes');
-  assert.match(simpleOutput, /local [A-Za-z][A-Za-z0-9]* = \{(?:[0-9]{1,3},){255}[0-9]{1,3}\}/, 'simple output must include a randomized 256-entry substitution matrix');
+  const simpleLines = simpleOutput.split('\\n');
+  assert.equal(simpleLines.length, 2, 'simple output must contain exactly two lines including the header');
+  assert.equal(simpleLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', 'simple output header must be a Lua comment');
+  const payloadStart = simpleOutput.indexOf('="') + 2;
+  const payloadEnd = simpleOutput.indexOf('";local ', payloadStart);
+  assert.ok(payloadStart >= 2 && payloadEnd > payloadStart, 'symbol payload must be emitted as the first local string');
+  const symbolPayload = simpleOutput.slice(payloadStart, payloadEnd);
+  assert.match(symbolPayload, /^[@$\\[\\]]+$/, 'payload must use only @, $, [ and ]');
+  assert.equal(symbolPayload.length, Buffer.byteLength(simpleSource, 'utf8') * 4, 'each source byte must map to four symbol characters');
+  assert.equal(new Set(symbolPayload).size, 4, 'the payload must use all four requested symbols');
+  assert.ok(!/[0-9\\/\\\\]/.test(symbolPayload), 'payload must not use numeric escapes, forward slashes or backslashes');
+  assert.match(simpleOutput, /local [A-Za-z][A-Za-z0-9]*=\\{(?:[0-9]{1,2},){15}[0-9]{1,2}\\};local /, 'simple output must include randomized 16-entry nibble matrices');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
   assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
   assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');
   assert.ok(simpleOutput.includes('return '), 'simple output must preserve top-level return values');
-  const simpleLetterCount = (simpleOutput.match(/[A-Za-z]/g) || []).length;
-  assert.ok(simpleLetterCount < simpleOutput.length / 2, 'simple output should contain fewer letters than non-letter characters');
+  assert.ok(!simpleOutput.slice(simpleOutput.indexOf('\\n') + 1).includes('\\n'), 'the generated Lua body must be a single minified line');
+  assert.ok(simpleOutput.endsWith('(...)'), 'simple output must finish by forwarding all chunk return values');
+  assert.ok(symbolPayload.length > 0, 'symbol payload must not be empty');
   assert.deepEqual(simpleProgress, [18, 86, 100], 'simple mode must report monotonic progress stages');
   assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
   assert.throws(
@@ -722,7 +731,8 @@ try {
   assert.equal(simpleWorkerResult.ok, true, 'Worker must support the simple obfuscation mode: ' + simpleWorkerResult.message);
   assert.ok(simpleWorkerResult.outputBytes instanceof Uint8Array, 'simple worker must transfer output bytes');
   const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
-  assert.ok(simpleWorkerOutput.startsWith('local '), 'simple worker output must use local declarations');
+  assert.ok(simpleWorkerOutput.startsWith('--// Obfuscator by thodev 1.0 [thodev.site]\\nlocal '), 'simple worker output must include the two-line comment header');
+  assert.equal(simpleWorkerOutput.split('\\n').length, 2, 'worker output must remain exactly two lines');
 
   const simpleReturnOutput = obfuscateSimpleLua('return "simple-return", 84');
   const simpleReturnRunnerPath = join(temporaryDirectory, 'simple-obfuscator-return-runner.lua');
