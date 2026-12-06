@@ -34,6 +34,9 @@ const CREDIT_STORE_PATH = join(DATA_DIRECTORY, 'credits.json');
 const REGISTERED_GUILDS_PATH = join(DATA_DIRECTORY, 'registered-command-guilds.json');
 const CREDIT_COSTS = Object.freeze({ standard: 2, simple: 1 });
 const STARTER_CREDITS = 5;
+const DAILY_CREDIT_AMOUNT = 5;
+const DAILY_CREDIT_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DAILY_CREDIT_CHECK_INTERVAL_MS = 60 * 1000;
 const MAX_CREDIT_BALANCE = 1000000000;
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
@@ -42,7 +45,7 @@ const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.3';
+const BOT_BUILD = '1.4';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const SIMPLE_MODAL_CUSTOM_ID = 'thodev_obfuscate_simple_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
@@ -78,11 +81,10 @@ const HELP_TEXT = [
   '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (maximum upload 500 KB).',
   '• Both commands accept `.lua`, `.luau` or `.txt` uploads and also support `Input Code`.',
   '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
-  '• Send `+obfvf` and accept the Terms of Service to receive 5 free credits (one time).',
+  '• Send `+obfvf` and accept the Terms of Service to receive 5 free credits.',
+  '• Verified users automatically receive 5 additional credits every 24 hours.',
   '• `/obfuscate` costs 2 credits per successful output; `/obfuscate-simple` costs 1 credit.',
-  '• Your credit balance is saved between bot restarts.',
-  '• Admin only: `+add 5 @user` or reply to a user with `+add 5` to add credits.',
-  '• Admin only: `+reset @user` clears the balance; `+reset 3 @user` subtracts 3 credits.'
+  '• Your credit balance is saved between bot restarts.'
 ].join('\n');
 
 const guildCommandSettings = command => command;
@@ -144,7 +146,7 @@ let creditState = null;
 let creditWriteChain = Promise.resolve();
 
 function createEmptyCreditRecord() {
-  return { balance: 0, starterGrantedAt: null, reservations: {} };
+  return { balance: 0, starterGrantedAt: null, lastDailyGrantAt: null, reservations: {} };
 }
 
 function getCreditRecord(state, userId) {
@@ -193,9 +195,13 @@ async function loadCreditState() {
         }
       }
 
+      const starterGrantedAt = typeof value.starterGrantedAt === 'string' ? value.starterGrantedAt : null;
       users[userId] = {
         balance,
-        starterGrantedAt: typeof value.starterGrantedAt === 'string' ? value.starterGrantedAt : null,
+        starterGrantedAt,
+        lastDailyGrantAt: typeof value.lastDailyGrantAt === 'string'
+          ? value.lastDailyGrantAt
+          : starterGrantedAt,
         reservations
       };
     }
@@ -254,9 +260,50 @@ async function grantStarterCredits(userId) {
       return { granted: false, balance: getAvailableCreditBalance(record) };
     }
 
+    const now = new Date().toISOString();
     record.balance = Math.min(MAX_CREDIT_BALANCE, record.balance + STARTER_CREDITS);
-    record.starterGrantedAt = new Date().toISOString();
+    record.starterGrantedAt = now;
+    record.lastDailyGrantAt = now;
     return { granted: true, balance: getAvailableCreditBalance(record) };
+  });
+}
+
+
+async function grantDueDailyCredits() {
+  await creditWriteChain;
+  const current = await loadCreditState();
+  const now = Date.now();
+  const hasDueUsers = Object.values(current.users).some(record => {
+    if (!record.starterGrantedAt) return false;
+    const lastGrant = Date.parse(record.lastDailyGrantAt || record.starterGrantedAt);
+    return Number.isFinite(lastGrant) && now - lastGrant >= DAILY_CREDIT_INTERVAL_MS;
+  });
+
+  if (!hasDueUsers) return 0;
+
+  return updateCreditState(state => {
+    let totalGranted = 0;
+    const checkedAt = Date.now();
+
+    for (const record of Object.values(state.users)) {
+      if (!record.starterGrantedAt) continue;
+
+      const lastGrant = Date.parse(record.lastDailyGrantAt || record.starterGrantedAt);
+      if (!Number.isFinite(lastGrant)) {
+        record.lastDailyGrantAt = new Date(checkedAt).toISOString();
+        continue;
+      }
+
+      const elapsedDays = Math.floor((checkedAt - lastGrant) / DAILY_CREDIT_INTERVAL_MS);
+      if (elapsedDays <= 0) continue;
+
+      const grant = elapsedDays * DAILY_CREDIT_AMOUNT;
+      record.balance = Math.min(MAX_CREDIT_BALANCE, record.balance + grant);
+      record.lastDailyGrantAt = new Date(lastGrant + elapsedDays * DAILY_CREDIT_INTERVAL_MS).toISOString();
+      totalGranted += grant;
+    }
+
+    return totalGranted;
   });
 }
 
@@ -365,8 +412,20 @@ async function handleCreditAdminCommand(message) {
 
   const command = match[1].toLowerCase();
   const argumentText = match[2] || '';
-  const targetMention = message.mentions.users.find(user => user.id !== message.author.id) || null;
-  let target = targetMention && !targetMention.bot ? targetMention : null;
+  const mentionMatch = argumentText.match(/<@!?(\d{17,20})>/);
+  let target = mentionMatch
+    ? message.mentions.users.get(mentionMatch[1]) || null
+    : message.mentions.users.find(user => user.id !== message.author.id) || null;
+
+  if (!target && mentionMatch) {
+    try {
+      target = await client.users.fetch(mentionMatch[1]);
+    } catch (error) {
+      console.error('Could not fetch the mentioned credit target:', error?.message || error);
+    }
+  }
+
+  if (target?.bot) target = null;
 
   if (!target && message.reference?.messageId) {
     try {
@@ -383,7 +442,7 @@ async function handleCreditAdminCommand(message) {
   const tokens = withoutMentions ? withoutMentions.split(/\s+/) : [];
   if (tokens.some(token => !/^\d+$/.test(token)) || tokens.length > 1) {
     await message.reply({
-      content: 'Invalid format. Use +add 5 @user or reply with +add 5; use +reset @user to clear all credits or +reset 3 @user to subtract 3.',
+      content: 'Invalid format. Use +add @user 123 or reply with +add 123; use +reset @user to clear all credits or +reset @user 3 to subtract 3.',
       allowedMentions: { parse: [], repliedUser: false }
     });
     return true;
@@ -410,7 +469,7 @@ async function handleCreditAdminCommand(message) {
     if (command === '+add') {
       if (amount === null) {
         await message.reply({
-          content: 'Use +add 5 @user, or reply to a user with +add 5.',
+          content: 'Use +add @user 123, or reply to a user with +add 123.',
           allowedMentions: { parse: [], repliedUser: false }
         });
         return true;
@@ -953,6 +1012,8 @@ async function requireAvailableCredits(interaction, mode) {
   const cost = CREDIT_COSTS[mode] || CREDIT_COSTS.standard;
 
   try {
+    await grantStarterCredits(interaction.user.id);
+    await grantDueDailyCredits();
     const balance = await getAvailableCredits(interaction.user.id);
     if (balance >= cost) return true;
 
@@ -981,6 +1042,8 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
   let creditReserved = false;
 
   try {
+    await grantStarterCredits(interaction.user.id);
+    await grantDueDailyCredits();
     const reservation = await reserveCredits(interaction.user.id, interaction.id, creditCost);
     if (!reservation.ok) {
       await interaction.reply({
@@ -1231,6 +1294,8 @@ client.on(Events.MessageCreate, async message => {
   try {
     if (await hasAcceptedTerms(message.author.id)) {
       const starter = await grantStarterCredits(message.author.id);
+      const dailyGranted = await grantDueDailyCredits();
+      const currentBalance = await getAvailableCredits(message.author.id);
       const verificationReply = {
         content: 'You have already verified.',
         allowedMentions: { parse: [], repliedUser: false }
@@ -1238,7 +1303,10 @@ client.on(Events.MessageCreate, async message => {
       if (starter.granted) {
         verificationReply.content = 'Verification confirmed. You received 5 free credits. You now have ' + starter.balance + ' credits.';
       } else {
-        verificationReply.content += ' Your balance is ' + starter.balance + ' credits.';
+        verificationReply.content += ' Your balance is ' + currentBalance + ' credits.';
+      }
+      if (dailyGranted > 0) {
+        verificationReply.content += ' Daily credits have been added automatically.';
       }
       await message.reply(verificationReply);
       return;
@@ -1493,6 +1561,13 @@ process.on('unhandledRejection', error => {
 
 async function start() {
   await recoverCreditReservations();
+  const dailyGranted = await grantDueDailyCredits();
+  if (dailyGranted > 0) console.log('Daily credits granted during startup: ' + dailyGranted);
+  setInterval(() => {
+    grantDueDailyCredits().then(total => {
+      if (total > 0) console.log('Daily credits granted: ' + total);
+    }).catch(error => console.error('Daily credit grant failed:', error?.stack || error));
+  }, DAILY_CREDIT_CHECK_INTERVAL_MS).unref?.();
   await registerCommands();
   await client.login(DISCORD_TOKEN);
 }
