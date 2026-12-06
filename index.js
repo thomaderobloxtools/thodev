@@ -1307,7 +1307,7 @@ function createInputModal(mode = 'standard') {
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
-      name: 'thodev.site',
+      name: 'Obfuscator Lua',
       type: ActivityType.Playing
     }],
     status: 'idle'
@@ -1315,7 +1315,7 @@ client.once(Events.ClientReady, readyClient => {
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
   console.log('Build: Thodev ' + BOT_BUILD + ' | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
-  console.log('Bot status: thodev.site');
+  console.log('Bot status: Obfuscator Lua');
 });
 
 client.on(Events.Error, error => {
