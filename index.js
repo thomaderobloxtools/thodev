@@ -25,8 +25,8 @@ import { formatOutputSize } from './output-format.js';
 import { createDownloadRequestSignal } from './download-signal.js';
 import { extname, join, resolve } from 'node:path';
 
-const TEST_GUILD_ID = '';
-const PUBLIC_GUILD_ID = '';
+const TEST_GUILD_ID = '1549009391829782548';
+const PUBLIC_GUILD_ID = '1368926078424453322';
 const LEGACY_GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const CREDIT_ADMIN_ID = '1141686701413126174';
 const DATA_DIRECTORY = resolve(process.env.TDEV_DATA_DIR?.trim() || 'data');
