@@ -99,7 +99,7 @@ Chỉ có **một lệnh /obfuscate**. Ngay trong lệnh này chọn đúng mộ
 - Bot trả lời bằng `Wait Process...`, thanh tiến trình và nút đỏ **Stop Obfuscate** ở phía dưới. Chỉ người khởi chạy mới được dừng job; khi dừng, worker bị kết thúc và bot hiện embed đỏ `Stop Process Obfuscate` cùng phần trăm cuối cùng. Với file từ 1 MiB trở lên sẽ có thêm embed xanh nhạt trong lúc xử lý.
 - Tệp kết quả có tên ngẫu nhiên gồm đúng 20 chữ số và phần mở rộng `.txt`.
 - Lỗi được trả về bằng embed tiếng Anh với màu `#393A41`; lỗi cú pháp hiển thị vị trí dòng và cột nếu có.
-- File output `/obfuscate` gồm comment tiêu đề `--// Obfuscator by thodev 1.0 [thodev.site]` và một dòng code runtime.
+- File output `/obfuscate` gồm comment tiêu đề `--// Obfuscator by thodev 1.0 [thodev.site]`, một dòng trống và một dòng code runtime minify.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
 
