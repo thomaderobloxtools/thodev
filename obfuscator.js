@@ -3703,18 +3703,22 @@ export function createPayloadRegionAuthentication(encodedPayload, keys) {
 }
 
 function buildPayloadRegionAuthRuntime(metadata) {
-  const xorOrder = Array.from({ length: 256 }, (_, index) => index);
-  const andOrder = Array.from({ length: 256 }, (_, index) => index);
-  for (let i = 255; i > 0; i--) {
-    const j = randomInteger(0, i);
-    [xorOrder[i], xorOrder[j]] = [xorOrder[j], xorOrder[i]];
-    const k = randomInteger(0, i);
-    [andOrder[i], andOrder[k]] = [andOrder[k], andOrder[i]];
-  }
-  const xorOrderLiteral = luaByteStringLiteral(Uint8Array.from(xorOrder));
-  const xorValuesLiteral = luaByteStringLiteral(Uint8Array.from(xorOrder, value => ((Math.floor(value / 16) ^ (value % 16)) & 15)));
-  const andOrderLiteral = luaByteStringLiteral(Uint8Array.from(andOrder));
-  const andValuesLiteral = luaByteStringLiteral(Uint8Array.from(andOrder, value => ((Math.floor(value / 16) & (value % 16)) & 15)));
+  const xorMultiplier = randomInteger(0, 127) * 2 + 1;
+  const xorOffset = randomInteger(0, 255);
+  const andMultiplier = randomInteger(0, 127) * 2 + 1;
+  const andOffset = randomInteger(0, 255);
+  const xor3Terms = Array.from({ length: 8 }, (_, index) => {
+    const shift = index * 4;
+    const pair = `__regionXorLut[((a${index}*16+b${index})*${xorMultiplier}+${xorOffset})%256+1]`;
+    const triple = `__regionXorLut[( (${pair}*16+c${index})*${xorMultiplier}+${xorOffset})%256+1]`;
+    return triple + '*' + (2 ** shift);
+  }).join('+');
+  const xor3Runtime = 'local function __regionXor3(a,b,c)a=__u32(a);b=__u32(b);c=__u32(c);' +
+    Array.from({ length: 8 }, (_, index) => {
+      const divisor = 16 ** index;
+      return 'local a' + index + '=__floor(a/' + divisor + ')%16;local b' + index +
+        '=__floor(b/' + divisor + ')%16;local c' + index + '=__floor(c/' + divisor + ')%16;';
+    }).join('') + 'return ' + xor3Terms + ' end';
   const maskedRoundConstants = REGION_SHA256_K.map(value => ((value ^ metadata.roundMask) >>> 0));
   const maskedInitialState = REGION_SHA256_INITIAL.map(value => ((value ^ metadata.roundMask) >>> 0));
   const testKey = Array(20).fill(0x0b);
@@ -3733,13 +3737,14 @@ function buildPayloadRegionAuthRuntime(metadata) {
     'local __regionRoundEncoded={' + maskedRoundConstants.join(',') + '}',
     'local __regionInitialEncoded={' + maskedInitialState.join(',') + '}',
     'local __regionBitFactory=__loadstring or __load;local __regionNativeOps=nil;if __regionBitFactory then local __regionChunk=__regionBitFactory(' + nativeBitProgram + ');if __regionChunk then local __regionCandidate=__regionChunk();if type(__regionCandidate)==' + luaQuotedStringLiteral('table') + ' and type(__regionCandidate[1])==' + luaQuotedStringLiteral('function') + ' and type(__regionCandidate[2])==' + luaQuotedStringLiteral('function') + ' and type(__regionCandidate[3])==' + luaQuotedStringLiteral('function') + ' then __regionNativeOps=__regionCandidate end end end',
-    'local __regionXorLut={};local __regionXorOrder=' + xorOrderLiteral + ';local __regionXorValues=' + xorValuesLiteral + ';for i=1,#__regionXorValues do __regionXorLut[__byte(__regionXorOrder,i)+1]=__byte(__regionXorValues,i) end;__regionXorOrder=nil;__regionXorValues=nil',
-    'local __regionAndLut={};local __regionAndOrder=' + andOrderLiteral + ';local __regionAndValues=' + andValuesLiteral + ';for i=1,#__regionAndValues do __regionAndLut[__byte(__regionAndOrder,i)+1]=__byte(__regionAndValues,i) end;__regionAndOrder=nil;__regionAndValues=nil',
-    'local function __regionOp(a,b,lookup)a=__u32(a);b=__u32(b);local a0=a%16;local a1=__floor(a/16)%16;local a2=__floor(a/256)%16;local a3=__floor(a/4096)%16;local a4=__floor(a/65536)%16;local a5=__floor(a/1048576)%16;local a6=__floor(a/16777216)%16;local a7=__floor(a/268435456)%16;local b0=b%16;local b1=__floor(b/16)%16;local b2=__floor(b/256)%16;local b3=__floor(b/4096)%16;local b4=__floor(b/65536)%16;local b5=__floor(b/1048576)%16;local b6=__floor(b/16777216)%16;local b7=__floor(b/268435456)%16;return lookup[a0*16+b0+1]*1+lookup[a1*16+b1+1]*16+lookup[a2*16+b2+1]*256+lookup[a3*16+b3+1]*4096+lookup[a4*16+b4+1]*65536+lookup[a5*16+b5+1]*1048576+lookup[a6*16+b6+1]*16777216+lookup[a7*16+b7+1]*268435456 end',
-    'local __regionXor=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[1](a,b))end;if __bitlib and __bitlib.bxor then return __u32(__bitlib.bxor(a,b))end;return __regionOp(a,b,__regionXorLut)end',
-    'local __regionAnd=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[2](a,b))end;if __bitlib and __bitlib.band then return __u32(__bitlib.band(a,b))end;return __regionOp(a,b,__regionAndLut)end',
+    'local __regionXorLut={};local __regionAndLut={};for __ri=0,255 do local __ra=__floor(__ri/16);local __rb=__ri%16;local __rx,__ry=__ra,__rb;local __x,__a,__p=0,0,1;for __bi=1,4 do local __bx=__rx%2;local __by=__ry%2;if __bx~=__by then __x=__x+__p end;if __bx==1 and __by==1 then __a=__a+__p end;__rx=__floor(__rx/2);__ry=__floor(__ry/2);__p=__p*2 end;__regionXorLut[(__ri*' + xorMultiplier + '+' + xorOffset + ')%256+1]=__x;__regionAndLut[(__ri*' + andMultiplier + '+' + andOffset + ')%256+1]=__a end',
+    'local __regionLookupReady=true',
+
+    'local function __regionOp(a,b,lookup,multiplier,offset)a=__u32(a);b=__u32(b);local a0=a%16;local a1=__floor(a/16)%16;local a2=__floor(a/256)%16;local a3=__floor(a/4096)%16;local a4=__floor(a/65536)%16;local a5=__floor(a/1048576)%16;local a6=__floor(a/16777216)%16;local a7=__floor(a/268435456)%16;local b0=b%16;local b1=__floor(b/16)%16;local b2=__floor(b/256)%16;local b3=__floor(b/4096)%16;local b4=__floor(b/65536)%16;local b5=__floor(b/1048576)%16;local b6=__floor(b/16777216)%16;local b7=__floor(b/268435456)%16;return lookup[((a0*16+b0)*multiplier+offset)%256+1]*1+lookup[((a1*16+b1)*multiplier+offset)%256+1]*16+lookup[((a2*16+b2)*multiplier+offset)%256+1]*256+lookup[((a3*16+b3)*multiplier+offset)%256+1]*4096+lookup[((a4*16+b4)*multiplier+offset)%256+1]*65536+lookup[((a5*16+b5)*multiplier+offset)%256+1]*1048576+lookup[((a6*16+b6)*multiplier+offset)%256+1]*16777216+lookup[((a7*16+b7)*multiplier+offset)%256+1]*268435456 end',
+    'local __regionXor=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[1](a,b))end;if __bitlib and __bitlib.bxor then return __u32(__bitlib.bxor(a,b))end;return __regionOp(a,b,__regionXorLut,' + xorMultiplier + ',' + xorOffset + ')end',
+    'local __regionAnd=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[2](a,b))end;if __bitlib and __bitlib.band then return __u32(__bitlib.band(a,b))end;return __regionOp(a,b,__regionAndLut,' + andMultiplier + ',' + andOffset + ')end',
     'local __regionOr=function(a,b)if __regionNativeOps then return __u32(__regionNativeOps[3](a,b))end;if __bitlib and __bitlib.bor then return __u32(__bitlib.bor(a,b))end;return (__u32(a)+__u32(b)-__regionAnd(a,b))%4294967296 end',
-    'local function __regionXor3(a,b,c)a=__u32(a);b=__u32(b);c=__u32(c);local a0=a%16;local a1=__floor(a/16)%16;local a2=__floor(a/256)%16;local a3=__floor(a/4096)%16;local a4=__floor(a/65536)%16;local a5=__floor(a/1048576)%16;local a6=__floor(a/16777216)%16;local a7=__floor(a/268435456)%16;local b0=b%16;local b1=__floor(b/16)%16;local b2=__floor(b/256)%16;local b3=__floor(b/4096)%16;local b4=__floor(b/65536)%16;local b5=__floor(b/1048576)%16;local b6=__floor(b/16777216)%16;local b7=__floor(b/268435456)%16;local c0=c%16;local c1=__floor(c/16)%16;local c2=__floor(c/256)%16;local c3=__floor(c/4096)%16;local c4=__floor(c/65536)%16;local c5=__floor(c/1048576)%16;local c6=__floor(c/16777216)%16;local c7=__floor(c/268435456)%16;return __regionXorLut[__regionXorLut[a0*16+b0+1]*16+c0+1]*1+__regionXorLut[__regionXorLut[a1*16+b1+1]*16+c1+1]*16+__regionXorLut[__regionXorLut[a2*16+b2+1]*16+c2+1]*256+__regionXorLut[__regionXorLut[a3*16+b3+1]*16+c3+1]*4096+__regionXorLut[__regionXorLut[a4*16+b4+1]*16+c4+1]*65536+__regionXorLut[__regionXorLut[a5*16+b5+1]*16+c5+1]*1048576+__regionXorLut[__regionXorLut[a6*16+b6+1]*16+c6+1]*16777216+__regionXorLut[__regionXorLut[a7*16+b7+1]*16+c7+1]*268435456 end',
+    xor3Runtime,
     'local __regionNot=function(a)return 4294967295-__u32(a)end',
     'local __regionRotR=function(v,n)local power=2^n;local low=v%power;return __floor(v/power)+low*2^(32-n)end',
     'local __regionShiftR=function(v,n)return __floor(v/2^n)end',
