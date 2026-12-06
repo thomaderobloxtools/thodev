@@ -882,8 +882,9 @@ try {
     assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through one getfenv reference');
     assert.ok(!/\b(?:loadstring|load|string|char|byte|error)\b/.test(runtimeLineWithoutStrings), testCase.name + ': bootstrap API names remain visible in generated code');
     assert.ok(outputLines[2].length > 0, testCase.name + ': missing code line');
-    assert.ok(!runtimeLineWithoutStrings.includes('4294967296') && !runtimeLineWithoutStrings.includes('4294967295'),
-      testCase.name + ': fixed 32-bit range constants leaked into runtime');
+    const fixedWordRangeLeaks = runtimeLineWithoutStrings.match(/.{0,70}(?:4294967296|4294967295).{0,70}/g) || [];
+    assert.equal(fixedWordRangeLeaks.length, 0,
+      testCase.name + ': fixed 32-bit range constants leaked into runtime: ' + JSON.stringify(fixedWordRangeLeaks.slice(0, 4)));
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
     assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
