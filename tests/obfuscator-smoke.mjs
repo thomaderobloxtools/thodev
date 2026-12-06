@@ -817,7 +817,7 @@ try {
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealVectorMatch = output.match(/return \(function\(\.\.\.\) local [A-Za-z_][A-Za-z0-9_]*=\{[0-9,]+\};local [A-Za-z_][A-Za-z0-9_]*=\{\[\d+\]=(\d+)/);
+      const sealVectorMatch = output.match(/\blocal [A-Za-z_][A-Za-z0-9_]*=\{[0-9,]+\};local [A-Za-z_][A-Za-z0-9_]*=\{(\d+)/);
       assert.ok(sealVectorMatch, 'output must include a randomized prefix vector linked to the VM tail');
       const sealMatchStart = output.indexOf(sealVectorMatch[0]);
       const sealValueStart = sealMatchStart + sealVectorMatch[0].lastIndexOf(sealVectorMatch[1]);
