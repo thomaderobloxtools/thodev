@@ -315,7 +315,7 @@ async function resetUserCredits(userId, amount = null) {
       return { removed: null, balance: getAvailableCreditBalance(record) };
     }
 
-    const removed = Math.min(record.balance, amount);
+    const removed = Math.min(getAvailableCreditBalance(record), amount);
     record.balance -= removed;
     return { removed, balance: getAvailableCreditBalance(record) };
   });
