@@ -380,6 +380,47 @@ async function recoverCreditReservations() {
   console.log('Credit store ready. Recovered unfinished reservations: ' + recovered);
 }
 
+async function initializeVerifiedCreditAccounts() {
+  let termsRecords;
+
+  try {
+    termsRecords = JSON.parse(await readFile(join(DATA_DIRECTORY, 'tos-acceptances.json'), 'utf8'));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 0;
+    throw error;
+  }
+
+  if (!termsRecords || typeof termsRecords !== 'object' || Array.isArray(termsRecords)) {
+    throw new Error('The Terms of Service data file has an invalid format.');
+  }
+
+  const verifiedUserIds = [];
+  for (const userId of Object.keys(termsRecords)) {
+    if (/^\d{17,20}$/.test(userId) && await hasAcceptedTerms(userId)) {
+      verifiedUserIds.push(userId);
+    }
+  }
+
+  if (verifiedUserIds.length === 0) return 0;
+
+  return updateCreditState(state => {
+    let grantedUsers = 0;
+
+    for (const userId of verifiedUserIds) {
+      const record = getCreditRecord(state, userId);
+      if (record.starterGrantedAt) continue;
+
+      const now = new Date().toISOString();
+      record.balance = Math.min(MAX_CREDIT_BALANCE, record.balance + STARTER_CREDITS);
+      record.starterGrantedAt = now;
+      record.lastDailyGrantAt = now;
+      grantedUsers++;
+    }
+
+    return grantedUsers;
+  });
+}
+
 async function readRegisteredGuildIds() {
   try {
     const parsed = JSON.parse(await readFile(REGISTERED_GUILDS_PATH, 'utf8'));
@@ -1561,6 +1602,8 @@ process.on('unhandledRejection', error => {
 
 async function start() {
   await recoverCreditReservations();
+  const migratedUsers = await initializeVerifiedCreditAccounts();
+  if (migratedUsers > 0) console.log('Existing verified users initialized with starter credits: ' + migratedUsers);
   const dailyGranted = await grantDueDailyCredits();
   if (dailyGranted > 0) console.log('Daily credits granted during startup: ' + dailyGranted);
   setInterval(() => {
