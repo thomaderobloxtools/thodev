@@ -948,7 +948,59 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
   });
 }
 
+
+async function requireAvailableCredits(interaction, mode) {
+  const cost = CREDIT_COSTS[mode] || CREDIT_COSTS.standard;
+
+  try {
+    const balance = await getAvailableCredits(interaction.user.id);
+    if (balance >= cost) return true;
+
+    await interaction.reply({
+      embeds: [createBulletEmbed(
+        'Not enough credits',
+        'This command costs ' + cost + ' credits, but you only have ' + balance + ' available. Verify with +obfvf to receive 5 free credits.'
+      )],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    });
+    return false;
+  } catch (error) {
+    console.error('Credit balance lookup failed:', error?.stack || error);
+    await interaction.reply({
+      embeds: [createBulletEmbed('Credit system unavailable', 'The credit balance could not be loaded. Please try again shortly.')],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    }).catch(() => {});
+    return false;
+  }
+}
+
 async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0, mode = 'standard') {
+  const creditCost = CREDIT_COSTS[mode] || CREDIT_COSTS.standard;
+  let creditReserved = false;
+
+  try {
+    const reservation = await reserveCredits(interaction.user.id, interaction.id, creditCost);
+    if (!reservation.ok) {
+      await interaction.reply({
+        embeds: [createBulletEmbed('Not enough credits', 'This command costs ' + creditCost + ' credits, but you only have ' + reservation.balance + ' available. Verify with +obfvf to receive 5 free credits.')],
+        ephemeral: true,
+        allowedMentions: { parse: [] }
+      });
+      return;
+    }
+    creditReserved = true;
+  } catch (error) {
+    console.error('Credit reservation failed:', error?.stack || error);
+    await interaction.reply({
+      embeds: [createBulletEmbed('Credit system unavailable', 'The credit balance could not be reserved. Please try again shortly.')],
+      ephemeral: true,
+      allowedMentions: { parse: [] }
+    }).catch(() => {});
+    return;
+  }
+
   const control = {
     id: interaction.id,
     ownerId: interaction.user.id,
@@ -1059,7 +1111,28 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
         name: createRandomOutputFilename()
       }]
     });
+
+    try {
+      const remainingCredits = await commitReservedCredits(interaction.user.id, interaction.id);
+      creditReserved = false;
+      await interaction.editReply({
+        content: metadata + '\n**__You have ' + remainingCredits + ' credits.__**'
+      }).catch(error => console.error('Could not append the updated credit balance:', error?.stack || error));
+    } catch (error) {
+      console.error('Output was delivered but credit commit failed; releasing its reservation:', error?.stack || error);
+      if (creditReserved) {
+        await releaseReservedCredits(interaction.user.id, interaction.id)
+          .catch(releaseError => console.error('Could not release the uncommitted credit reservation:', releaseError?.stack || releaseError));
+        creditReserved = false;
+      }
+    }
   } catch (caughtError) {
+    if (creditReserved) {
+      await releaseReservedCredits(interaction.user.id, interaction.id)
+        .catch(error => console.error('Could not release a failed credit reservation:', error?.stack || error));
+      creditReserved = false;
+    }
+
     const error = control.cancelled
       ? createAbortError(control.progress)
       : caughtError;
@@ -1147,12 +1220,21 @@ client.on(Events.Error, error => {
 
 client.on(Events.MessageCreate, async message => {
   if (message.author.bot || !message.inGuild()) return;
+
+  if (/^\+(?:add|reset)\b/i.test(message.content.trim())) {
+    await handleCreditAdminCommand(message);
+    return;
+  }
+
   if (message.content.trim().toLowerCase() !== TOS_COMMAND) return;
 
   try {
     if (await hasAcceptedTerms(message.author.id)) {
+      const starter = await grantStarterCredits(message.author.id);
       await message.reply({
-        content: 'You have already verified.',
+        content: starter.granted
+          ? 'Verification confirmed. You received 5 free credits. You now have ' + starter.balance + ' credits.'
+          : 'You have already verified. Your balance is ' + starter.balance + ' credits.',
         allowedMentions: { parse: [], repliedUser: false }
       });
       return;
@@ -1219,10 +1301,13 @@ async function handleTosButton(interaction) {
   if (action === 'accept') {
     try {
       await recordTermsAcceptance(interaction.user.id);
+      const starter = await grantStarterCredits(interaction.user.id);
       await interaction.update({
         embeds: [createBulletEmbed(
           'Accept tos',
-          'Your acceptance has been recorded. You can now use the slash commands.',
+          starter.granted
+            ? 'Your verification is saved. You received 5 free credits and now have ' + starter.balance + ' credits.'
+            : 'Your verification is saved. You currently have ' + starter.balance + ' credits.',
           TOS_ACCEPT_COLOR
         )],
         components: []
@@ -1343,6 +1428,7 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
+      if (!await requireAvailableCredits(interaction, mode)) return;
       await interaction.showModal(createInputModal(mode));
       return;
     }
@@ -1402,6 +1488,7 @@ process.on('unhandledRejection', error => {
 });
 
 async function start() {
+  await recoverCreditReservations();
   await registerCommands();
   await client.login(DISCORD_TOKEN);
 }
