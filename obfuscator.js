@@ -3871,26 +3871,6 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const onyxMapEncoded = luaByteStringLiteral(Uint8Array.from(VM_OPCODE_NAMES.map(name => opcodeMaps.ONYX[name])));
 
 
-  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
-  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
-  const routeEntries = [];
-  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeEntries.push(`[${num}]=${keys.buckets.OPAL[name]}`);
-  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeEntries.push(`[${num}]=${keys.buckets.ONYX[name]}`);
-  const routeLiteral = '{' + routeEntries.join(',') + '}';
-  const allOpcodeValues = [...Object.values(opcodeMaps.OPAL), ...Object.values(opcodeMaps.ONYX)];
-  const validOpsLua = '{' + allOpcodeValues.map(v => `[${v}]=true`).join(',') + '}';
-  const fieldIndex = { a: 1, b: 2, c: 3, d: 4 };
-  const registerFieldEntries = [];
-  for (const map of [opcodeMaps.OPAL, opcodeMaps.ONYX]) {
-    for (const [name, fields] of Object.entries(OP_FIELD_MAP)) {
-      registerFieldEntries.push(`[${map[name]}]={${fields.map(f => fieldIndex[f]).join(',')}}`);
-    }
-  }
-  const registerFieldsLua = '{' + registerFieldEntries.join(',') + '}';
-  const opcodeSlot = Object.fromEntries(VM_OPCODE_NAMES.map((name, index) => [name, index + 1]));
-  const mapLiteral = map => '{' + VM_OPCODE_NAMES.map(name => `[${opcodeSlot[name]}]=${map[name]}`).join(',') + '}';
-  const opalMapLiteral = mapLiteral(opcodeMaps.OPAL);
-  const onyxMapLiteral = mapLiteral(opcodeMaps.ONYX);
 
   let runtimeAlphabetMultiplier;
   do { runtimeAlphabetMultiplier = randomInteger(1, 25); }
