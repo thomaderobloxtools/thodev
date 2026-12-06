@@ -4095,11 +4095,16 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   ].join(' ');
 
   const u32Name = '__wordRange' + randomInteger(10000, 99999);
+  const u32FloatName = '__wordFloat' + randomInteger(10000, 99999);
   const u32MaxName = '__wordMask' + randomInteger(10000, 99999);
-  let runtimeWithAliases = replaceLuaNumericLiteral(sealPrefix + ' ' + runtimeSrc, '4294967296', u32Name);
+  const u32MaxFloatName = '__wordFloatMask' + randomInteger(10000, 99999);
+  let runtimeWithAliases = replaceLuaNumericLiteral(sealPrefix + ' ' + runtimeSrc, '4294967296.0', u32FloatName);
+  runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295.0', u32MaxFloatName);
+  runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967296', u32Name);
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const runtimePrelude = 'local ' + u32Name + '=' + makeRandomizedIntegerExpression(4294967296) +
-    ';local ' + u32MaxName + '=' + u32Name + '-1;';
+    ';local ' + u32FloatName + '=' + u32Name + '+0.0;local ' + u32MaxName + '=' + u32Name +
+    '-1;local ' + u32MaxFloatName + '=' + u32FloatName + '-1.0;';
   const typeFixedSrc = replaceTypeCalls(runtimePrelude + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
   const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
