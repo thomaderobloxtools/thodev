@@ -3025,6 +3025,89 @@ function encodeNumberExpression(n, _runtimeProtection = true) {
   return `__tonumber(${encodeBootstrapLiteral(text)})`;
 }
 
+function makeRandomizedIntegerExpression(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Expected a non-negative safe integer.');
+  let remaining = value;
+  const products = [];
+  while (remaining > 10000000) {
+    const left = randomInteger(10000, 30000);
+    const maxRight = Math.min(50000, Math.floor(remaining / left));
+    if (maxRight < 1000) break;
+    const right = randomInteger(1000, maxRight);
+    products.push([left, right]);
+    remaining -= left * right;
+  }
+  const divisor = randomInteger(100, 999);
+  const quotient = Math.floor(remaining / divisor);
+  const tail = remaining - quotient * divisor;
+  if (quotient > 0) products.push([quotient, divisor]);
+  for (let i = products.length - 1; i > 0; i--) {
+    const j = randomInteger(0, i);
+    [products[i], products[j]] = [products[j], products[i]];
+  }
+  const parts = products.map(([a, b]) => '(' + a + '*' + b + ')');
+  if (tail > 0) parts.push(String(tail));
+  return '(' + parts.join('+') + ')';
+}
+
+function replaceLuaNumericLiteral(source, target, replacement) {
+  let out = '';
+  let i = 0;
+  const longEnd = start => {
+    const opener = source.slice(start).match(/^\\[(=*)\\[/);
+    if (!opener) return -1;
+    const close = ']' + opener[1] + ']';
+    const found = source.indexOf(close, start + opener[0].length);
+    return found < 0 ? source.length : found + close.length;
+  };
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch, start = i++;
+      while (i < source.length) {
+        const current = source[i++];
+        if (current === '\\\\' && i < source.length) i++;
+        else if (current === quote) break;
+      }
+      out += source.slice(start, i);
+      continue;
+    }
+    if (ch === '-' && source[i + 1] === '-') {
+      const end = source[i + 2] === '[' ? longEnd(i + 2) : -1;
+      if (end >= 0) {
+        out += source.slice(i, end);
+        i = end;
+      } else {
+        const newline = source.indexOf('\\n', i);
+        const endLine = newline < 0 ? source.length : newline;
+        out += source.slice(i, endLine);
+        i = endLine;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      const end = longEnd(i);
+      if (end >= 0) {
+        out += source.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+    const before = i ? source[i - 1] : '';
+    const after = source[i + target.length] || '';
+    if (source.startsWith(target, i) &&
+        !/[A-Za-z0-9_.]/.test(before) &&
+        !/[A-Za-z0-9_.]/.test(after)) {
+      out += replacement;
+      i += target.length;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
 // ============================================================
 // JUNK CODE INJECTION — dead code + flow noise (kiểu Luraph)
 // Chèn lệnh rác không side-effect vào dòng lệnh, remap mọi jump target.
@@ -3710,43 +3793,71 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % keys.puzzles.checksumModulus;
 
   const sealCount = 12;
-  const sealOrder = [];
-  while (sealOrder.length < sealCount) {
-    const candidate = randomInteger(19, 239);
-    if (!sealOrder.includes(candidate)) sealOrder.push(candidate);
+  const sealOrder = Array.from({ length: sealCount }, (_, index) => index + 1);
+  for (let index = sealOrder.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [sealOrder[index], sealOrder[other]] = [sealOrder[other], sealOrder[index]];
   }
-  const sealEntries = sealOrder.map(slot => ({
-    slot,
+  const sealEntries = Array.from({ length: sealCount }, () => ({
     value: randomInteger(200000, 999999),
     weight: randomInteger(17, 251)
   }));
   const sealTextPool = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789[]{}!@#$%^&*+-_=?:;,.';
   let sealText = '';
-  for (let i = 0; i < sealCount; i++) {
-    sealText += sealTextPool[randomInteger(0, sealTextPool.length - 1)];
-  }
+  for (let i = 0; i < sealCount; i++) sealText += sealTextPool[randomInteger(0, sealTextPool.length - 1)];
   const sealBytes = Array.from(sealText, ch => ch.charCodeAt(0));
   const sealRotation = randomInteger(7, 241);
   const sealSalt = randomInteger(1000, 50000);
   const sealModulus = randomInteger(1000003, 2000000000);
   let sealNumberMix = sealSalt;
   let sealCharacterMix = 0;
-  for (let i = 0; i < sealCount; i++) {
-    sealNumberMix += sealEntries[i].value * sealEntries[i].weight;
-    sealCharacterMix = (sealCharacterMix + sealBytes[i] * sealEntries[i].weight + (i + 1) * sealRotation) % sealModulus;
+  for (let index = 0; index < sealCount; index++) {
+    const slot = sealOrder[index];
+    const entry = sealEntries[slot - 1];
+    sealNumberMix += entry.value * entry.weight;
+    sealCharacterMix = (sealCharacterMix + sealBytes[index] * entry.weight + (index + 1) * sealRotation) % sealModulus;
   }
-  const sealKeyMix = (
-    keys.firstKey * 113 + keys.secondKey * 127 +
-    keys.bytecodeKey * 139 + keys.operandKey * 151
-  ) % sealModulus;
+  const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
     'local __sealOrder={' + sealOrder.join(',') + '}',
-    'local __sealVector={' + sealEntries.map(entry => '[' + entry.slot + ']=' + entry.value).join(',') + '}',
-    'local __sealWeights={' + sealEntries.map(entry => '[' + entry.slot + ']=' + entry.weight).join(',') + '}',
+    'local __sealVector={' + sealEntries.map(entry => entry.value).join(',') + '}',
+    'local __sealWeights={' + sealEntries.map(entry => entry.weight).join(',') + '}',
     'local __sealText=' + JSON.stringify(sealText),
     'local __sealBase=' + sealSalt + ';for __sealFrontIndex=1,' + sealCount + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end'
   ].join(';');
+
+  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
+  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
+  const routeRecords = [];
+  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeRecords.push([num, keys.buckets.OPAL[name]]);
+  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeRecords.push([num, keys.buckets.ONYX[name]]);
+  for (let i = routeRecords.length - 1; i > 0; i--) {
+    const j = randomInteger(0, i);
+    [routeRecords[i], routeRecords[j]] = [routeRecords[j], routeRecords[i]];
+  }
+  const routeBytesEncoded = luaByteStringLiteral(Uint8Array.from(routeRecords.flat()));
+  const validOpsValues = [...Object.values(opcodeMaps.OPAL), ...Object.values(opcodeMaps.ONYX)];
+  for (let i = validOpsValues.length - 1; i > 0; i--) {
+    const j = randomInteger(0, i);
+    [validOpsValues[i], validOpsValues[j]] = [validOpsValues[j], validOpsValues[i]];
+  }
+  const validOpsEncoded = luaByteStringLiteral(Uint8Array.from(validOpsValues));
+  const fieldIndex = { a: 1, b: 2, c: 3, d: 4 };
+  const registerFieldRecords = [];
+  for (const map of [opcodeMaps.OPAL, opcodeMaps.ONYX]) {
+    for (const [name, fields] of Object.entries(OP_FIELD_MAP)) registerFieldRecords.push([map[name], fields.map(field => fieldIndex[field])]);
+  }
+  for (let i = registerFieldRecords.length - 1; i > 0; i--) {
+    const j = randomInteger(0, i);
+    [registerFieldRecords[i], registerFieldRecords[j]] = [registerFieldRecords[j], registerFieldRecords[i]];
+  }
+  const registerFieldBytes = [];
+  for (const [opcode, fields] of registerFieldRecords) registerFieldBytes.push(opcode, fields.length, ...fields);
+  const registerFieldsEncoded = luaByteStringLiteral(Uint8Array.from(registerFieldBytes));
+  const opalMapEncoded = luaByteStringLiteral(Uint8Array.from(VM_OPCODE_NAMES.map(name => opcodeMaps.OPAL[name])));
+  const onyxMapEncoded = luaByteStringLiteral(Uint8Array.from(VM_OPCODE_NAMES.map(name => opcodeMaps.ONYX[name])));
+
 
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
   const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
@@ -3923,9 +4034,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `if __hash(__PROGRAM,5381.0)~=${encodeNumberExpression(integrityHash, runtimeProtection)} then ${luaErrBytes('Bytecode integrity failed')} end`,
     `if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
     '__K6=nil',
-    `local __knownVMOps=${validOpsLua}`,
-    `local __vmRegisterFields=${registerFieldsLua}`,
-    `local __OPAL_OPS=${opalMapLiteral};local __ONYX_OPS=${onyxMapLiteral}`,
+    `local __route={};local __routeBytes=${routeBytesEncoded};for __i=1,#__routeBytes,2 do __route[__byte(__routeBytes,__i)]=__byte(__routeBytes,__i+1) end;__routeBytes=nil;local __knownVMOps={};local __knownOpsBytes=${validOpsEncoded};for __i=1,#__knownOpsBytes do __knownVMOps[__byte(__knownOpsBytes,__i)]=true end;__knownOpsBytes=nil;local __vmRegisterFields={};local __registerBytes=${registerFieldsEncoded};local __ri=1;while __ri<=#__registerBytes do local __op=__byte(__registerBytes,__ri);__ri=__ri+1;local __count=__byte(__registerBytes,__ri);__ri=__ri+1;local __fields={};for __fi=1,__count do __fields[__fi]=__byte(__registerBytes,__ri);__ri=__ri+1 end;__vmRegisterFields[__op]=__fields end;__registerBytes=nil;local __OPAL_OPS={};local __opalMapBytes=${opalMapEncoded};for __i=1,#__opalMapBytes do __OPAL_OPS[__i]=__byte(__opalMapBytes,__i) end;__opalMapBytes=nil;local __ONYX_OPS={};local __onyxMapBytes=${onyxMapEncoded};for __i=1,#__onyxMapBytes do __ONYX_OPS[__i]=__byte(__onyxMapBytes,__i) end;__onyxMapBytes=nil`,
     'local function __validInteger(v,lo,hi)return type(v)=="number" and v%1==0 and v>=lo and v<=hi end',
     'local function __selfGuard(p,d,parentMax,parentUpvalues)',
     `d=(d or 0)+1;if d>${encodeNumberExpression(128, runtimeProtection)} or type(p)~=__typeTable or not __validInteger(p[1],0,${encodeNumberExpression(65535, runtimeProtection)}) or not __validInteger(p[2],0,${encodeNumberExpression(1000000, runtimeProtection)}) or not __validInteger(p[3],0,p[2]) or p[2]<p[3]+p[1] or type(p[4])~="boolean" or (p[14]~=1 and p[14]~=2) then ${luaErrBytes('Runtime structure check failed')} end`,
@@ -3944,7 +4053,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'end',
     '__selfGuard(__PROGRAM)',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
-    `local __route=${routeLiteral}`,
+    '__routeReady=true',
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
     'local function __VM(__p,__arguments,__up,...)',
     'local __boxed={};for __i=1,__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __stack={};local __sp=0;local __pc=1;local __opcodes={};local __roll=__K7;for __i=1,#__p[6] do local __raw2=__p[6][__i];local __key=__x32(__K3,((__i*53+__K4*7+__roll)%256));__opcodes[__i]=__x32(__raw2,__key);__roll=(__raw2+__roll*17+__i)%256 end',
@@ -3992,9 +4101,15 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'end;return __OUTER(__CAPSULE(function(level) local __GETENV=getfenv;if __GETENV then return __GETENV(level) end end),...)'
   ].join(' ');
 
-  const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeSrc);
+  const u32Name = '__wordRange' + randomInteger(10000, 99999);
+  const u32MaxName = '__wordMask' + randomInteger(10000, 99999);
+  let runtimeWithAliases = replaceLuaNumericLiteral(sealPrefix + ' ' + runtimeSrc, '4294967296', u32Name);
+  runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
+  const runtimePrelude = 'local ' + u32Name + '=' + makeRandomizedIntegerExpression(4294967296) +
+    ';local ' + u32MaxName + '=' + u32Name + '-1;';
+  const typeFixedSrc = replaceTypeCalls(runtimePrelude + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.0 [thodev.site]\\n\\n' + renamedRuntime;
   reportProgress(100);
   return finalOutput;
   } finally {
