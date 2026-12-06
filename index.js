@@ -1231,12 +1231,16 @@ client.on(Events.MessageCreate, async message => {
   try {
     if (await hasAcceptedTerms(message.author.id)) {
       const starter = await grantStarterCredits(message.author.id);
-      await message.reply({
-        content: starter.granted
-          ? 'Verification confirmed. You received 5 free credits. You now have ' + starter.balance + ' credits.'
-          : 'You have already verified. Your balance is ' + starter.balance + ' credits.',
+      const verificationReply = {
+        content: 'You have already verified.',
         allowedMentions: { parse: [], repliedUser: false }
-      });
+      };
+      if (starter.granted) {
+        verificationReply.content = 'Verification confirmed. You received 5 free credits. You now have ' + starter.balance + ' credits.';
+      } else {
+        verificationReply.content += ' Your balance is ' + starter.balance + ' credits.';
+      }
+      await message.reply(verificationReply);
       return;
     }
   } catch (error) {
