@@ -808,7 +808,7 @@ function createInputModal(mode = 'standard') {
 client.once(Events.ClientReady, readyClient => {
   readyClient.user.setPresence({
     activities: [{
-      name: '+obfvf | /help | /obfuscate | /obfuscate-simple',
+      name: 'thodev.site',
       type: ActivityType.Playing
     }],
     status: 'idle'
@@ -816,7 +816,7 @@ client.once(Events.ClientReady, readyClient => {
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
   console.log('Build: Thodev ' + BOT_BUILD + ' | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
-  console.log('Bot status: +obfvf | /help | /obfuscate | /obfuscate-simple');
+  console.log('Bot status: thodev.site');
 });
 
 client.on(Events.Error, error => {
