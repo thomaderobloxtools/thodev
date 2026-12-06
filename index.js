@@ -5,11 +5,9 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
-  ApplicationIntegrationType,
   Client,
   Events,
   GatewayIntentBits,
-  InteractionContextType,
   ModalBuilder,
   REST,
   Routes,
@@ -18,22 +16,33 @@ import {
   TextInputStyle
 } from 'discord.js';
 import { Worker } from 'node:worker_threads';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { normalizeInputCode } from './input-normalizer.js';
 import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourceLimitsFor, parseMemoryGuardMb } from './bot-runtime-policy.js';
 import { hasAcceptedTerms, recordTermsAcceptance, revokeTermsAcceptance } from './tos-store.js';
 import { formatOutputSize } from './output-format.js';
 import { createDownloadRequestSignal } from './download-signal.js';
-import { extname } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 
+const TEST_GUILD_ID = '';
+const PUBLIC_GUILD_ID = '';
+const LEGACY_GUILD_ID = process.env.GUILD_ID?.trim() || '';
+const CREDIT_ADMIN_ID = '1141686701413126174';
+const DATA_DIRECTORY = resolve(process.env.TDEV_DATA_DIR?.trim() || 'data');
+const CREDIT_STORE_PATH = join(DATA_DIRECTORY, 'credits.json');
+const REGISTERED_GUILDS_PATH = join(DATA_DIRECTORY, 'registered-command-guilds.json');
+const CREDIT_COSTS = Object.freeze({ standard: 2, simple: 1 });
+const STARTER_CREDITS = 5;
+const MAX_CREDIT_BALANCE = 1000000000;
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
-const GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.2';
+const BOT_BUILD = '1.3';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const SIMPLE_MODAL_CUSTOM_ID = 'thodev_obfuscate_simple_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
@@ -69,15 +78,14 @@ const HELP_TEXT = [
   '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (maximum upload 500 KB).',
   '• Both commands accept `.lua`, `.luau` or `.txt` uploads and also support `Input Code`.',
   '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
-  '• Send `+obfvf` and accept the Terms of Service before using slash commands.'
+  '• Send `+obfvf` and accept the Terms of Service to receive 5 free credits (one time).',
+  '• `/obfuscate` costs 2 credits per successful output; `/obfuscate-simple` costs 1 credit.',
+  '• Your credit balance is saved between bot restarts.',
+  '• Admin only: `+add 5 @user` or reply to a user with `+add 5` to add credits.',
+  '• Admin only: `+reset @user` clears the balance; `+reset 3 @user` subtracts 3 credits.'
 ].join('\n');
 
-const guildCommandSettings = command => {
-  if (GUILD_ID) return command;
-  return command
-    .setContexts(InteractionContextType.Guild)
-    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall);
-};
+const guildCommandSettings = command => command;
 
 const commands = [
   guildCommandSettings(
@@ -131,6 +139,310 @@ const commands = [
   )
 ];
 
+
+let creditState = null;
+let creditWriteChain = Promise.resolve();
+
+function createEmptyCreditRecord() {
+  return { balance: 0, starterGrantedAt: null, reservations: {} };
+}
+
+function getCreditRecord(state, userId) {
+  if (!state.users[userId]) state.users[userId] = createEmptyCreditRecord();
+  return state.users[userId];
+}
+
+function getAvailableCreditBalance(record) {
+  const reserved = Object.values(record.reservations || {}).reduce(
+    (total, reservation) => total + (Number.isSafeInteger(reservation?.amount) ? reservation.amount : 0),
+    0
+  );
+  return Math.max(0, record.balance - reserved);
+}
+
+async function loadCreditState() {
+  if (creditState) return creditState;
+
+  try {
+    const parsed = JSON.parse(await readFile(CREDIT_STORE_PATH, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        !parsed.users || typeof parsed.users !== 'object' || Array.isArray(parsed.users)) {
+      throw new Error('The credit store has an invalid format.');
+    }
+
+    const users = {};
+    for (const [userId, value] of Object.entries(parsed.users)) {
+      if (!/^\d{17,20}$/.test(userId) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+
+      const balance = Number.isSafeInteger(value.balance)
+        ? Math.max(0, Math.min(MAX_CREDIT_BALANCE, value.balance))
+        : 0;
+      const reservations = {};
+
+      if (value.reservations && typeof value.reservations === 'object' && !Array.isArray(value.reservations)) {
+        for (const [reservationId, reservation] of Object.entries(value.reservations)) {
+          if (/^\d{17,20}$/.test(reservationId) &&
+              Number.isSafeInteger(reservation?.amount) &&
+              reservation.amount > 0 &&
+              reservation.amount <= MAX_CREDIT_BALANCE) {
+            reservations[reservationId] = {
+              amount: reservation.amount,
+              createdAt: typeof reservation.createdAt === 'string' ? reservation.createdAt : ''
+            };
+          }
+        }
+      }
+
+      users[userId] = {
+        balance,
+        starterGrantedAt: typeof value.starterGrantedAt === 'string' ? value.starterGrantedAt : null,
+        reservations
+      };
+    }
+
+    creditState = { version: 1, users };
+  } catch (error) {
+    if (error?.code === 'ENOENT') creditState = { version: 1, users: {} };
+    else throw error;
+  }
+
+  return creditState;
+}
+
+async function saveJsonAtomically(path, value) {
+  await mkdir(DATA_DIRECTORY, { recursive: true });
+  const temporaryPath = path + '.' + randomUUID() + '.tmp';
+
+  try {
+    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', {
+      encoding: 'utf8',
+      flag: 'wx',
+      mode: 0o600
+    });
+    await rename(temporaryPath, path);
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+function updateCreditState(mutator) {
+  const operation = creditWriteChain.then(async () => {
+    const current = await loadCreditState();
+    const next = structuredClone(current);
+    const result = mutator(next);
+    await saveJsonAtomically(CREDIT_STORE_PATH, next);
+    creditState = next;
+    return result;
+  });
+
+  creditWriteChain = operation.catch(() => {});
+  return operation;
+}
+
+async function getAvailableCredits(userId) {
+  await creditWriteChain;
+  const state = await loadCreditState();
+  const record = state.users[String(userId)];
+  return record ? getAvailableCreditBalance(record) : 0;
+}
+
+async function grantStarterCredits(userId) {
+  return updateCreditState(state => {
+    const record = getCreditRecord(state, String(userId));
+    if (record.starterGrantedAt) {
+      return { granted: false, balance: getAvailableCreditBalance(record) };
+    }
+
+    record.balance = Math.min(MAX_CREDIT_BALANCE, record.balance + STARTER_CREDITS);
+    record.starterGrantedAt = new Date().toISOString();
+    return { granted: true, balance: getAvailableCreditBalance(record) };
+  });
+}
+
+async function reserveCredits(userId, reservationId, amount) {
+  return updateCreditState(state => {
+    const record = getCreditRecord(state, String(userId));
+    if (record.reservations[reservationId]) {
+      return { ok: true, balance: getAvailableCreditBalance(record) };
+    }
+
+    const available = getAvailableCreditBalance(record);
+    if (available < amount) return { ok: false, balance: available };
+
+    record.reservations[reservationId] = { amount, createdAt: new Date().toISOString() };
+    return { ok: true, balance: getAvailableCreditBalance(record) };
+  });
+}
+
+async function commitReservedCredits(userId, reservationId) {
+  return updateCreditState(state => {
+    const record = state.users[String(userId)];
+    if (!record) return 0;
+
+    const reservation = record.reservations[reservationId];
+    if (!reservation) return getAvailableCreditBalance(record);
+
+    record.balance = Math.max(0, record.balance - reservation.amount);
+    delete record.reservations[reservationId];
+    return getAvailableCreditBalance(record);
+  });
+}
+
+async function releaseReservedCredits(userId, reservationId) {
+  return updateCreditState(state => {
+    const record = state.users[String(userId)];
+    if (!record) return 0;
+
+    delete record.reservations[reservationId];
+    return getAvailableCreditBalance(record);
+  });
+}
+
+async function addUserCredits(userId, amount) {
+  return updateCreditState(state => {
+    const record = getCreditRecord(state, String(userId));
+    record.balance = Math.min(MAX_CREDIT_BALANCE, record.balance + amount);
+    return getAvailableCreditBalance(record);
+  });
+}
+
+async function resetUserCredits(userId, amount = null) {
+  return updateCreditState(state => {
+    const record = getCreditRecord(state, String(userId));
+    if (amount === null) {
+      record.balance = 0;
+      return { removed: null, balance: getAvailableCreditBalance(record) };
+    }
+
+    const removed = Math.min(record.balance, amount);
+    record.balance -= removed;
+    return { removed, balance: getAvailableCreditBalance(record) };
+  });
+}
+
+async function recoverCreditReservations() {
+  const recovered = await updateCreditState(state => {
+    let count = 0;
+    for (const record of Object.values(state.users)) {
+      count += Object.keys(record.reservations || {}).length;
+      record.reservations = {};
+    }
+    return count;
+  });
+  console.log('Credit store ready. Recovered unfinished reservations: ' + recovered);
+}
+
+async function readRegisteredGuildIds() {
+  try {
+    const parsed = JSON.parse(await readFile(REGISTERED_GUILDS_PATH, 'utf8'));
+    if (!Array.isArray(parsed)) throw new Error('The registered guild store has an invalid format.');
+    return parsed.filter(id => typeof id === 'string' && /^\d{17,20}$/.test(id));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+function getConfiguredGuildIds() {
+  const configured = [TEST_GUILD_ID || LEGACY_GUILD_ID, PUBLIC_GUILD_ID]
+    .map(id => String(id || '').trim())
+    .filter(Boolean);
+
+  for (const id of configured) {
+    if (!/^\d{17,20}$/.test(id)) {
+      throw new Error('TEST_GUILD_ID or PUBLIC_GUILD_ID is not a valid Discord server ID.');
+    }
+  }
+
+  return [...new Set(configured)];
+}
+
+async function handleCreditAdminCommand(message) {
+  const match = message.content.trim().match(/^(\+add|\+reset)\b\s*([\s\S]*)$/i);
+  if (!match) return false;
+  if (message.author.id !== CREDIT_ADMIN_ID) return true;
+
+  const command = match[1].toLowerCase();
+  const argumentText = match[2] || '';
+  const targetMention = message.mentions.users.find(user => user.id !== message.author.id) || null;
+  let target = targetMention && !targetMention.bot ? targetMention : null;
+
+  if (!target && message.reference?.messageId) {
+    try {
+      const referencedMessage = await message.fetchReference();
+      if (referencedMessage?.author && !referencedMessage.author.bot) {
+        target = referencedMessage.author;
+      }
+    } catch (error) {
+      console.error('Could not resolve the replied-to user for a credit command:', error?.message || error);
+    }
+  }
+
+  const withoutMentions = argumentText.replace(/<@!?\d{17,20}>/g, ' ').trim();
+  const tokens = withoutMentions ? withoutMentions.split(/\s+/) : [];
+  if (tokens.some(token => !/^\d+$/.test(token)) || tokens.length > 1) {
+    await message.reply({
+      content: 'Invalid format. Use +add 5 @user or reply with +add 5; use +reset @user to clear all credits or +reset 3 @user to subtract 3.',
+      allowedMentions: { parse: [], repliedUser: false }
+    });
+    return true;
+  }
+
+  if (!target) {
+    await message.reply({
+      content: 'Please mention a user or reply to that user’s message.',
+      allowedMentions: { parse: [], repliedUser: false }
+    });
+    return true;
+  }
+
+  const amount = tokens.length ? Number(tokens[0]) : null;
+  if (amount !== null && (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000)) {
+    await message.reply({
+      content: 'The credit amount must be a whole number from 1 to 1,000,000.',
+      allowedMentions: { parse: [], repliedUser: false }
+    });
+    return true;
+  }
+
+  try {
+    if (command === '+add') {
+      if (amount === null) {
+        await message.reply({
+          content: 'Use +add 5 @user, or reply to a user with +add 5.',
+          allowedMentions: { parse: [], repliedUser: false }
+        });
+        return true;
+      }
+
+      const balance = await addUserCredits(target.id, amount);
+      await message.reply({
+        content: 'Added ' + amount + ' credits to <@' + target.id + '>. They now have ' + balance + ' available credits.',
+        allowedMentions: { users: [target.id], repliedUser: false }
+      });
+      return true;
+    }
+
+    const result = await resetUserCredits(target.id, amount);
+    await message.reply({
+      content: amount === null
+        ? 'Cleared all credits for <@' + target.id + '>. Available balance: ' + result.balance + '.'
+        : 'Removed ' + result.removed + ' credits from <@' + target.id + '>. Available balance: ' + result.balance + '.',
+      allowedMentions: { users: [target.id], repliedUser: false }
+    });
+  } catch (error) {
+    console.error('Credit admin command failed:', error?.stack || error);
+    await message.reply({
+      content: 'Could not update the credit balance because the data store failed.',
+      allowedMentions: { parse: [], repliedUser: false }
+    }).catch(() => {});
+  }
+
+  return true;
+}
+
+
 if (!DISCORD_TOKEN || !CLIENT_ID) {
   console.error('Thiếu DISCORD_TOKEN hoặc CLIENT_ID trong biến môi trường.');
   process.exit(1);
@@ -152,21 +464,31 @@ let activeExclusiveJobs = 0;
 
 async function registerCommands() {
   const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
-  const route = GUILD_ID
-    ? Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID)
-    : Routes.applicationCommands(CLIENT_ID);
+  const guildIds = getConfiguredGuildIds();
+  const previouslyRegistered = await readRegisteredGuildIds();
 
-  if (GUILD_ID) {
-    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: [] });
+  await rest.put(Routes.applicationCommands(CLIENT_ID), { body: [] });
+
+  const guildsToClear = [...new Set([...previouslyRegistered, LEGACY_GUILD_ID].filter(
+    id => typeof id === 'string' && /^\d{17,20}$/.test(id) && !guildIds.includes(id)
+  ))];
+
+  for (const guildId of guildsToClear) {
+    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guildId), { body: [] });
+    console.log('Removed old slash commands from guild ' + guildId + '.');
   }
 
-  await rest.put(route, {
-    body: commands.map(command => command.toJSON())
-  });
+  for (const guildId of guildIds) {
+    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guildId), {
+      body: commands.map(command => command.toJSON())
+    });
+    console.log('Slash commands synced to guild ' + guildId + '.');
+  }
 
-  console.log(GUILD_ID
-    ? 'Đã đồng bộ slash commands cho máy chủ thử nghiệm.'
-    : 'Đã đồng bộ slash commands toàn ứng dụng, chỉ trong server.');
+  await saveJsonAtomically(REGISTERED_GUILDS_PATH, guildIds);
+  console.log(guildIds.length
+    ? 'Slash commands registered only in the configured test/public guilds.'
+    : 'No guild IDs configured; global slash commands were cleared.');
 }
 
 function enqueueJob(task, estimatedBytes = 0, control = null) {
