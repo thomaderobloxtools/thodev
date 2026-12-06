@@ -885,6 +885,8 @@ try {
     const fixedWordRangeLeaks = runtimeLineWithoutStrings.match(/.{0,70}(?:4294967296|4294967295).{0,70}/g) || [];
     assert.equal(fixedWordRangeLeaks.length, 0,
       testCase.name + ': fixed 32-bit range constants leaked into runtime: ' + JSON.stringify(fixedWordRangeLeaks.slice(0, 4)));
+    assert.ok(!/\(\d{4,}\s*\*\s*\d{4,}\)\s*\+\s*\(\d{4,}\s*\*\s*\d{4,}\)/.test(runtimeLineWithoutStrings),
+      testCase.name + ': large multiply-add constant expression remains visible');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
     assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
