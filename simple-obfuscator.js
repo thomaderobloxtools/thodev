@@ -16,7 +16,7 @@ export async function obfuscateSimpleLua(source, options = {}) {
     error.name = 'UserInputError';
     throw error;
   }
-  return obfuscateLua(source, { ...options, profile: 'simple' });
+  return obfuscateLua(source, { ...options, profile: 'simple', runtimeProtection: true });
 }
 
 export const SIMPLE_OBFUSCATOR_MAX_BYTES = MAX_SIMPLE_SOURCE_BYTES;
