@@ -33,7 +33,7 @@ jobs:
       - name: Run Lua regression suite through native encoder
         env:
           LUA_BIN: lua5.1
-          TDEV_VM_NATIVE_PATH: \${{ github.workspace }}/build/tdev-payload-encoder
+          TDEV_VM_NATIVE_PATH: build/tdev-payload-encoder
           TDEV_VM_ENCODER_VERIFY: "1"
         run: npm test
       - name: Publish native Linux artifact
