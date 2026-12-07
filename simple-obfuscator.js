@@ -5,7 +5,7 @@ const DECODE_BLOCK_SIZE = 128;
 const STREAM_MODULUS = 65521;
 const HASH_MODULUS = 2147483629;
 const OUTPUT_HEADER = '--// Obfuscator by thodev 1.0 [thodev.site]';
-const SYMBOLS = ['@', '
+const SYMBOLS = ['@', '$', '[', ']', '!', '#', '%', '&', '(', ')', '+', '-', '0', '1', 'x', '2'];
 
 function randomIdentifier() {
   const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
