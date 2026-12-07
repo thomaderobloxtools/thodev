@@ -36,7 +36,7 @@ assert.ok(botSource.includes('createStopButtonRow(interaction.id)'), 'the stop b
 assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
 assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must not expose a mode field');
 assert.ok(botSource.includes(".setName('option')"), 'the command must expose one choice field');
-assert.ok(botSource.includes("{ name: 'Upload File', value: 'file' }"), 'Upload File choice missing');
+assert.equal((botSource.match(/\{ name: 'Upload File \(Recommend\)', value: 'file' \}/g) || []).length, 2, 'both obfuscators must recommend file uploads');
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
 assert.ok(botSource.includes('interaction.showModal(createInputModal(mode))'), 'Input Code must open the mode-specific modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
@@ -88,7 +88,7 @@ assert.ok(botSource.includes('Math.max(0, Math.min(100, Math.round(Number(percen
 assert.ok((botSource.split('allowedMentions: { parse: [] }').length - 1) >= 3, 'all user-derived error replies must disable mention parsing');
 assert.ok(!botSource.includes("status: 'online'"), 'bot presence must not use online status');
 assert.ok(botSource.includes("interaction.options.getString('option', true)"), 'choice must be required');
-assert.ok(botSource.includes("rawSource.length >= INPUT_CODE_MAX_LENGTH"), 'modal must warn at Discord’s hard character limit');
+assert.ok(botSource.includes("rawSource.length > INPUT_CODE_MAX_LENGTH"), 'modal must allow exactly 4,000 characters and reject longer input');
 assert.ok(botSource.includes("normalizeInputCode(rawSource)"), 'modal source must be normalized before parsing');
 assert.ok(botSource.includes("use Upload File for the full source."), 'modal must explain the full-file path for long scripts');
 const CR = String.fromCharCode(13);
@@ -707,16 +707,23 @@ try {
   const payloadEnd = simpleOutput.indexOf('";local ', payloadStart);
   assert.ok(payloadStart >= 2 && payloadEnd > payloadStart, 'symbol payload must be emitted as the first local string');
   const symbolPayload = simpleOutput.slice(payloadStart, payloadEnd);
-  assert.ok(Array.from(symbolPayload).every(character => ['@', '$', '[', ']'].includes(character)), 'payload must use only @, $, [ and ]');
-  assert.equal(symbolPayload.length, Buffer.byteLength(simpleSource, 'utf8') * 4, 'each source byte must map to four symbol characters');
-  assert.equal(new Set(symbolPayload).size, 4, 'the payload must use all four requested symbols');
-  assert.ok(!/[0-9]/.test(symbolPayload) && !symbolPayload.includes('/') && !symbolPayload.includes(String.fromCharCode(92)), 'payload must not use numeric escapes, forward slashes or backslashes');
+  const simpleAlphabet = ['@', '$', '[', ']', '!', '#', '%', '&', '(', ')', '+', '-', '0', '1', 'x', '2'];
+  assert.ok(Array.from(symbolPayload).every(character => simpleAlphabet.includes(character)), 'payload must use only the 16-symbol alphabet');
+  assert.equal(symbolPayload.length, Buffer.byteLength(simpleSource, 'utf8') * 2, 'each source byte must map to two symbol characters');
+  for (const symbol of simpleAlphabet) {
+    assert.ok(simpleOutput.includes('[' + symbol.charCodeAt(0) + ']='), 'symbol lookup table must include ' + symbol);
+  }
+  assert.ok(!symbolPayload.includes('/') && !symbolPayload.includes(String.fromCharCode(92)), 'payload must not use forward slashes or backslashes');
   assert.ok(/local [A-Za-z][A-Za-z0-9]*=\{(?:[0-9]{1,2},){15}[0-9]{1,2}\};local /.test(simpleOutput), 'simple output must include randomized 16-entry nibble matrices');
   assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
-  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){5}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple output must include a randomized six-opcode numeric VM program');
+  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){3}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple decoder must include a randomized four-opcode numeric VM program');
+  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){2}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple integrity gate must include a separate randomized three-opcode VM program');
   const numericMatrixMatches = simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || [];
   assert.equal((simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];(?=local )/g) || []).length, 4, 'simple output must include four separate 16-entry numeric matrices');
-  assert.ok(simpleOutput.includes('Symbol payload integrity check failed'), 'simple runtime must validate the decoded payload');
+  assert.ok(!simpleOutput.includes('Invalid symbol payload'), 'simple output must not expose the payload-format error string');
+  assert.ok(!simpleOutput.includes('Symbol payload integrity check failed'), 'simple output must not expose the integrity error string');
+  assert.ok(!simpleOutput.includes('Unable to load protected chunk'), 'simple output must not expose the loader failure string');
+  assert.ok((simpleOutput.match(/while /g) || []).length >= 2, 'simple output must contain separate decoder and integrity VM loops');
   assert.ok(simpleOutput.includes('while '), 'simple runtime must execute its numeric bytecode VM');
   assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
   assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');

@@ -1,0 +1,46 @@
+name: Native Payload Encoder
+
+on:
+  push:
+    branches:
+      - main
+      - upgrade/native-vm-simple-2026-12
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  native-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compile optimized C++ encoder
+        run: node scripts/build-native-encoder.mjs
+      - name: Check JavaScript syntax
+        run: npm run check
+      - name: Verify C++ parity against JavaScript reference
+        run: node tests/native-encoder-smoke.mjs build/tdev-payload-encoder
+      - name: Install Lua 5.1 runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1
+      - name: Run Lua regression suite through native encoder
+        env:
+          LUA_BIN: lua5.1
+          TDEV_VM_NATIVE_PATH: build/tdev-payload-encoder
+          TDEV_VM_ENCODER_VERIFY: "1"
+          TDEV_VM_ENCODER_REQUIRED: "1"
+        run: npm test
+      - name: Publish native Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tdev-payload-encoder-linux-x64
+          path: build/tdev-payload-encoder
+          if-no-files-found: error
+          retention-days: 30

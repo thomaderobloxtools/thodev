@@ -1,6 +1,8 @@
 // obfuscator.js
 // Thodev 1.0 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHmac, randomFillSync } from 'node:crypto';
 
@@ -2636,10 +2638,20 @@ function fillRandomWords(words) {
     }
   }
 }
+function getNativeEncoderPath() {
+  const configuredPath = process.env.TDEV_VM_NATIVE_PATH?.trim();
+  if (configuredPath) return configuredPath;
+  const binaryName = process.platform === 'win32' ? 'tdev-payload-encoder.exe' : 'tdev-payload-encoder';
+  return fileURLToPath(new URL('./build/' + binaryName, import.meta.url));
+}
+
 function nativeRuntimeAvailable() {
-  return typeof process !== 'undefined' && process.release && process.release.name === 'node' &&
-    process.env && typeof process.env.TDEV_VM_NATIVE_PATH === 'string' &&
-    process.env.TDEV_VM_NATIVE_PATH.length > 0 && typeof nodeSpawn === 'function';
+  if (typeof process === 'undefined' || process.release?.name !== 'node' || typeof nodeSpawn !== 'function') return false;
+  try {
+    return existsSync(getNativeEncoderPath());
+  } catch {
+    return false;
+  }
 }
 function makeNativePayloadPacket(bytes, pads, keys) {
   const alphabet = new TextEncoder().encode(keys.alphabet);
@@ -2686,9 +2698,14 @@ async function encodePayloadAlphabetNative(bytes, keys) {
       } catch {}
     };
     try {
-      child = nodeSpawn(process.env.TDEV_VM_NATIVE_PATH, [], {
+      child = nodeSpawn(getNativeEncoderPath(), [], {
         stdio: ['pipe', 'pipe', 'ignore'],
-        windowsHide: true
+        windowsHide: true,
+        env: {
+          PATH: process.env.PATH || '',
+          LANG: 'C',
+          LC_ALL: 'C'
+        }
       });
     } catch {
       finish(null);
@@ -2850,13 +2867,29 @@ function payloadAlphabetMatchesBytes(encoded, bytes, keys) {
   return true;
 }
 
+function payloadAlphabetHasValidShape(encoded, keys, inputLength) {
+  if (typeof encoded !== 'string' || encoded.length !== inputLength * 2) return false;
+  const allowed = new Set(keys.alphabet);
+  for (let index = 0; index < encoded.length; index++) {
+    if (!allowed.has(encoded[index])) return false;
+  }
+  return true;
+}
+
 async function encodePayloadAlphabet(bytes, keys) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
 
   if (input.length >= 32768) {
-    if (input.length >= 524288) {
+    if (input.length >= 262144) {
       const nativeOutput = await encodePayloadAlphabetNative(input, keys);
-      if (nativeOutput !== null && payloadAlphabetMatchesBytes(nativeOutput, input, keys)) return nativeOutput;
+      if (nativeOutput !== null && payloadAlphabetHasValidShape(nativeOutput, keys, input.length)) {
+        if (process.env.TDEV_VM_ENCODER_VERIFY !== '1' || payloadAlphabetMatchesBytes(nativeOutput, input, keys)) {
+          return nativeOutput;
+        }
+      }
+      if (process.env.TDEV_VM_ENCODER_REQUIRED === '1') {
+        throw new Error('The required native payload encoder did not produce a valid payload.');
+      }
     }
 
     const wasmOutput = await encodePayloadAlphabetWasm(input, keys);

@@ -5,7 +5,7 @@ const DECODE_BLOCK_SIZE = 128;
 const STREAM_MODULUS = 65521;
 const HASH_MODULUS = 2147483629;
 const OUTPUT_HEADER = '--// Obfuscator by thodev 1.0 [thodev.site]';
-const SYMBOLS = ['@', '$', '[', ']'];
+const SYMBOLS = ['@', '$', '[', ']', '!', '#', '%', '&', '(', ')', '+', '-', '0', '1', 'x', '2'];
 
 function randomIdentifier() {
   const first = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -58,9 +58,20 @@ function createNibbleMatrix() {
   };
 }
 
+function hiddenLuaErrorStatement(message) {
+  const bytes = Buffer.from(message, 'utf8');
+  const key = randomInt(1, 256);
+  const step = randomInt(1, 256);
+  const expressions = Array.from(bytes, (value, index) => {
+    const offset = index * step;
+    return '(' + (value + key + offset) + '-' + key + '-' + offset + ')%256';
+  });
+  return 'error(string.char(' + expressions.join(',') + '))';
+}
+
 function encodePayload(source, matrix, keys, schedules, initialStreamState) {
   const bytes = Buffer.from(source, 'utf8');
-  const output = Buffer.allocUnsafe(bytes.length * 4);
+  const output = Buffer.allocUnsafe(bytes.length * 2);
   const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
   const [highSchedule, lowSchedule] = schedules;
   let streamState = initialStreamState;
@@ -78,12 +89,9 @@ function encodePayload(source, matrix, keys, schedules, initialStreamState) {
     ) % 16;
     const encodedHigh = matrix.high[((value >> 4) + highKey) & 15];
     const encodedLow = matrix.low[((value & 15) + lowKey) & 15];
-    const offset = index * 4;
-
-    output[offset] = matrix.symbolCodes[encodedHigh >> 2];
-    output[offset + 1] = matrix.symbolCodes[encodedHigh & 3];
-    output[offset + 2] = matrix.symbolCodes[encodedLow >> 2];
-    output[offset + 3] = matrix.symbolCodes[encodedLow & 3];
+    const offset = index * 2;
+    output[offset] = matrix.symbolCodes[encodedHigh];
+    output[offset + 1] = matrix.symbolCodes[encodedLow];
 
     streamState = (
       streamState * 33 + value +
@@ -140,16 +148,16 @@ export function obfuscateSimpleLua(source, options = {}) {
   const sourceName = randomIdentifier();
   const chunkName = randomIdentifier();
 
-  const vmOpcodes = randomUniqueIntegers(6, 101, 997);
-  const [opCheck, opRead, opFlush, opAdvance, opVerify, opHalt] = vmOpcodes;
+  const vmOpcodes = randomUniqueIntegers(4, 101, 997);
+  const [opCheck, opRead, opFlush, opAdvance] = vmOpcodes;
   const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
   const [highSchedule, lowSchedule] = schedules;
   const vmHandlers = shuffle([
     {
       opcode: opCheck,
       statements: [
-        'if #' + payloadName + '%4~=0 then',
-        'error("Invalid symbol payload")',
+        'if #' + payloadName + '%2~=0 then',
+        hiddenLuaErrorStatement('Invalid symbol payload'),
         'end',
         vmPositionName + '=' + vmPositionName + '+1'
       ]
@@ -157,20 +165,20 @@ export function obfuscateSimpleLua(source, options = {}) {
     {
       opcode: opRead,
       statements: [
-        'local ' + chunkEndName + '=' + positionName + '+' + (DECODE_BLOCK_SIZE * 4 - 1),
+        'local ' + chunkEndName + '=' + positionName + '+' + (DECODE_BLOCK_SIZE * 2 - 1),
         'if ' + chunkEndName + '>#' + payloadName + ' then',
         chunkEndName + '=#' + payloadName,
         'end',
         'while ' + positionName + '<=' + chunkEndName + ' do',
-        'local ' + firstName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + ')]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+1)]',
-        'local ' + secondName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+2)]*4+' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+3)]',
+        'local ' + firstName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + ')]',
+        'local ' + secondName + '=' + symbolMapName + '[string.byte(' + payloadName + ',' + positionName + '+1)]',
         'local ' + highName + '=(' + highMatrixName + '[' + firstName + '+1]-(' + seedHigh + '+' + byteIndexName + '*' + stepHigh + '+((' + byteIndexName + '%11)*' + saltHigh + ')+' + highScheduleName + '[(' + byteIndexName + '%16)+1]+(' + streamStateName + '%16))+16)%16',
         'local ' + lowName + '=(' + lowMatrixName + '[' + secondName + '+1]-(' + seedLow + '+' + byteIndexName + '*' + stepLow + '+((' + byteIndexName + '%7)*' + saltLow + ')+' + lowScheduleName + '[((' + byteIndexName + '*5)%16)+1]+(math.floor(' + streamStateName + '/16)%16))+16)%16',
         'local ' + valueName + '=' + highName + '*16+' + lowName,
         blockName + '[#' + blockName + '+1]=' + valueName,
         streamStateName + '=' + streamStateName + '*33+' + valueName + '+' + highScheduleName + '[(' + byteIndexName + '%16)+1]+' + lowScheduleName + '[((' + byteIndexName + '*5)%16)+1]+(' + byteIndexName + '%251);' + streamStateName + '=' + streamStateName + '%' + STREAM_MODULUS,
         hashName + '=' + hashName + '*257+' + valueName + '+(' + byteIndexName + '%251);' + hashName + '=' + hashName + '%' + HASH_MODULUS,
-        positionName + '=' + positionName + '+4',
+        positionName + '=' + positionName + '+2',
         byteIndexName + '=' + byteIndexName + '+1',
         'end',
         vmPositionName + '=' + vmPositionName + '+1'
@@ -190,27 +198,40 @@ export function obfuscateSimpleLua(source, options = {}) {
       opcode: opAdvance,
       statements: [
         'if ' + positionName + '>#' + payloadName + ' then',
-        vmPositionName + '=' + vmPositionName + '+1',
+        vmActiveName + '=0',
         'else',
         vmPositionName + '=2',
         'end'
       ]
-    },
+    }
+  ]);
+
+  const sealProgramName = randomIdentifier();
+  const sealPositionName = randomIdentifier();
+  const sealActiveName = randomIdentifier();
+  const sealOpcodeName = randomIdentifier();
+  const sealOpcodes = randomUniqueIntegers(3, 101, 997);
+  const [sealCheckOpcode, sealAssembleOpcode, sealHaltOpcode] = sealOpcodes;
+  const sealHandlers = shuffle([
     {
-      opcode: opVerify,
+      opcode: sealCheckOpcode,
       statements: [
         'if ' + hashName + '~=' + expectedHash + ' then',
-        'error("Symbol payload integrity check failed")',
+        hiddenLuaErrorStatement('Symbol payload integrity check failed'),
         'end',
-        sourceName + '=table.concat(' + decodedName + ')',
-        vmPositionName + '=' + vmPositionName + '+1'
+        sealPositionName + '=' + sealPositionName + '+1'
       ]
     },
     {
-      opcode: opHalt,
+      opcode: sealAssembleOpcode,
       statements: [
-        vmActiveName + '=0'
+        sourceName + '=table.concat(' + decodedName + ')',
+        sealPositionName + '=' + sealPositionName + '+1'
       ]
+    },
+    {
+      opcode: sealHaltOpcode,
+      statements: [sealActiveName + '=0']
     }
   ]);
 
@@ -245,6 +266,19 @@ export function obfuscateSimpleLua(source, options = {}) {
 
   statements.push('else', vmActiveName + '=0', 'end', 'end');
   statements.push(
+    'local ' + sealProgramName + '={' + sealOpcodes.join(',') + '}',
+    'local ' + sealPositionName + '=1',
+    'local ' + sealActiveName + '=1',
+    'while ' + sealActiveName + '~=0 do',
+    'local ' + sealOpcodeName + '=' + sealProgramName + '[' + sealPositionName + ']'
+  );
+  for (let index = 0; index < sealHandlers.length; index++) {
+    const handler = sealHandlers[index];
+    statements.push((index === 0 ? 'if ' : 'elseif ') + sealOpcodeName + '==' + handler.opcode + ' then');
+    statements.push(...handler.statements);
+  }
+  statements.push('else', sealActiveName + '=0', 'end', 'end');
+  statements.push(
     'local ' + environmentName + '=getfenv and getfenv(1) or _ENV',
     'local ' + loaderName + '=loadstring',
     'local ' + chunkName,
@@ -254,7 +288,7 @@ export function obfuscateSimpleLua(source, options = {}) {
     'else',
     chunkName + '=load(' + sourceName + ',nil,"t",' + environmentName + ')',
     'end',
-    'if not ' + chunkName + ' then error("Unable to load protected chunk") end',
+    'if not ' + chunkName + ' then ' + hiddenLuaErrorStatement('Unable to load protected chunk') + ' end',
     'return ' + chunkName + '(...)'
   );
 
