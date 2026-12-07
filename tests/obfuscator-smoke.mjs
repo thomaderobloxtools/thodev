@@ -799,6 +799,8 @@ try {
   assert.ok(simpleLargeOutput.slice(largePayloadStart, largePayloadEnd).length < Buffer.byteLength(simpleLargeSource, 'utf8'),
     'highly repetitive simple source should compress before symbol encoding');
   assert.ok(simpleObfuscatorSource.includes("hiddenLuaErrorStatement('Invalid compressed payload')"), 'compressed payload runtime must validate LZ77 bounds without exposing the diagnostic in generated output');
+assert.ok(simpleObfuscatorSource.includes("writtenCountName + '+' + runLengthName + '>' + originalBytes.length"), 'LZ77 decompression must cap output to the original source size');
+assert.ok(simpleObfuscatorSource.includes("distanceName + '>' + writtenCountName + ' or '"), 'LZ77 backreferences must not read before the decoded buffer');
   const simpleLargeGenerationMs = Number(process.hrtime.bigint() - simpleLargeStartedAt) / 1000000;
   const simpleLargePath = join(temporaryDirectory, 'simple-obfuscator-large.lua');
   await writeFile(simpleLargePath, simpleLargeOutput, 'utf8');
