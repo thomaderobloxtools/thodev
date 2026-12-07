@@ -625,7 +625,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.0'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.1'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
