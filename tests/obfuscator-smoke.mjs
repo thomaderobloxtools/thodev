@@ -24,6 +24,7 @@ const luaBin = process.env.LUA_BIN || 'lua5.1';
 
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
+const simpleObfuscatorSource = await readFile(new URL('../simple-obfuscator.js', import.meta.url), 'utf8');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
 assert.ok(obfuscatorSource.includes('storedGuard+__layoutMix'), 'opcode key must bind instruction guard to the per-prototype layout mix');
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
@@ -797,7 +798,7 @@ try {
   assert.ok(largePayloadStart >= 2 && largePayloadEnd > largePayloadStart, 'compressed simple payload must be emitted as a string');
   assert.ok(simpleLargeOutput.slice(largePayloadStart, largePayloadEnd).length < Buffer.byteLength(simpleLargeSource, 'utf8'),
     'highly repetitive simple source should compress before symbol encoding');
-  assert.ok(simpleLargeOutput.includes('Invalid compressed payload'), 'compressed payload runtime must validate LZ77 bounds');
+  assert.ok(simpleObfuscatorSource.includes("hiddenLuaErrorStatement('Invalid compressed payload')"), 'compressed payload runtime must validate LZ77 bounds without exposing the diagnostic in generated output');
   const simpleLargeGenerationMs = Number(process.hrtime.bigint() - simpleLargeStartedAt) / 1000000;
   const simpleLargePath = join(temporaryDirectory, 'simple-obfuscator-large.lua');
   await writeFile(simpleLargePath, simpleLargeOutput, 'utf8');
