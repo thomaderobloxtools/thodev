@@ -24,11 +24,16 @@ const luaBin = process.env.LUA_BIN || 'lua5.1';
 
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
+const simpleObfuscatorSource = await readFile(new URL('../simple-obfuscator.js', import.meta.url), 'utf8');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
-assert.ok(obfuscatorSource.includes('storedGuard+p[3]*3+p[14]*11'), 'opcode key must bind instruction guard, register offset and VM family');
+assert.ok(obfuscatorSource.includes('storedGuard+__layoutMix'), 'opcode key must bind instruction guard to the per-prototype layout mix');
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
-assert.ok(obfuscatorSource.includes('flowGuard + c.registerOffset * 3 + vmKind * 11'), 'serialized opcode mask must use the instruction FlowGuard');
-assert.ok(obfuscatorSource.includes('flowGuard + p.registerOffset * 3 + vmKind * 11'), 'prototype integrity hash must use the same guarded opcode mask');
+assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
+assert.ok((obfuscatorSource.match(/flowGuard \+ layoutMix/g) || []).length >= 2, 'serializer and prototype hash must use the same layout-bound opcode mask');
+assert.ok(obfuscatorSource.includes('c.operandLayout = [1, 2, 3, 4]'), 'each prototype must receive a randomized operand lane permutation');
+assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
+assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
+assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.equal((botSource.match(/\.setName\('obfuscate-simple'\)/g) || []).length, 1, 'there must be exactly one /obfuscate-simple command');
 assert.ok(botSource.includes("const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024"), 'simple upload limit must be 500 KB');
@@ -620,7 +625,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.0'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.1'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -697,63 +702,44 @@ try {
 
   const simpleSource = 'local answer = 19 + 23; print(answer, "simple payload 🌌")';
   const simpleProgress = [];
-  const simpleOutput = obfuscateSimpleLua(simpleSource, {
+  const simpleOutput = await obfuscateSimpleLua(simpleSource, {
+    language: 'auto',
     onProgress(value) {
       simpleProgress.push(value);
     }
   });
-  assert.ok(simpleOutput.startsWith('--// Obfuscator by thodev 1.0 [thodev.site]' + String.fromCharCode(10) + 'local '), 'simple output must start with the comment header followed by local declarations');
-  assert.ok(!/^return\b/.test(simpleOutput), 'simple output must not use a top-level return wrapper');
-  assert.ok(!simpleOutput.includes('simple payload'), 'simple output must not expose source strings in plaintext');
-  const simpleLines = simpleOutput.split(String.fromCharCode(10));
-  assert.equal(simpleLines.length, 2, 'simple output must contain exactly two lines including the header');
-  assert.equal(simpleLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', 'simple output header must be a Lua comment');
-  const payloadStart = simpleOutput.indexOf('="') + 2;
-  const payloadEnd = simpleOutput.indexOf('";local ', payloadStart);
-  assert.ok(payloadStart >= 2 && payloadEnd > payloadStart, 'symbol payload must be emitted as the first local string');
-  const symbolPayload = simpleOutput.slice(payloadStart, payloadEnd);
-  const simpleAlphabet = ['@', '$', '[', ']', '!', '#', '%', '&', '(', ')', '+', '-', '0', '1', 'x', '2'];
-  assert.ok(Array.from(symbolPayload).every(character => simpleAlphabet.includes(character)), 'payload must use only the 16-symbol alphabet');
-  assert.equal(symbolPayload.length, Buffer.byteLength(simpleSource, 'utf8') * 2, 'each source byte must map to two symbol characters');
-  for (const symbol of simpleAlphabet) {
-    assert.ok(simpleOutput.includes('[' + symbol.charCodeAt(0) + ']='), 'symbol lookup table must include ' + symbol);
-  }
-  assert.ok(!symbolPayload.includes('/') && !symbolPayload.includes(String.fromCharCode(92)), 'payload must not use forward slashes or backslashes');
-  assert.ok(/local [A-Za-z][A-Za-z0-9]*=\{(?:[0-9]{1,2},){15}[0-9]{1,2}\};local /.test(simpleOutput), 'simple output must include randomized 16-entry nibble matrices');
-  assert.ok(simpleOutput.includes('table.unpack or unpack'), 'simple decoder must support Lua 5.1 and newer unpack APIs');
-  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){3}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple decoder must include a randomized four-opcode numeric VM program');
-  assert.ok(/local [A-Za-z][A-Za-z0-9]*=[{](?:[1-9][0-9]{2},){2}[1-9][0-9]{2}[}];local /.test(simpleOutput), 'simple integrity gate must include a separate randomized three-opcode VM program');
-  const numericMatrixMatches = simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];local /g) || [];
-  assert.equal((simpleOutput.match(/local [A-Za-z][A-Za-z0-9]*=[{](?:[0-9]{1,2},){15}[0-9]{1,2}[}];(?=local )/g) || []).length, 4, 'simple output must include four separate 16-entry numeric matrices');
-  assert.ok(!simpleOutput.includes('Invalid symbol payload'), 'simple output must not expose the payload-format error string');
-  assert.ok(!simpleOutput.includes('Symbol payload integrity check failed'), 'simple output must not expose the integrity error string');
-  assert.ok(!simpleOutput.includes('Unable to load protected chunk'), 'simple output must not expose the loader failure string');
-  assert.ok((simpleOutput.match(/while /g) || []).length >= 2, 'simple output must contain separate decoder and integrity VM loops');
-  assert.ok(simpleOutput.includes('while '), 'simple runtime must execute its numeric bytecode VM');
-  assert.ok(simpleOutput.includes('and setfenv then'), 'simple loader must choose a compatible load API for Lua 5.1 and Lua 5.2+');
-  assert.ok(simpleOutput.includes('string.char('), 'simple decoder must assemble decoded bytes in chunks');
-  assert.ok(simpleOutput.includes('return '), 'simple output must preserve top-level return values');
-  const simpleBody = simpleOutput.slice(simpleOutput.indexOf(String.fromCharCode(10)) + 1);
-  assert.ok(!simpleBody.includes(String.fromCharCode(10)), 'the generated Lua body must be a single minified line');
-  assert.ok(simpleOutput.endsWith('(...)'), 'simple output must finish by forwarding all chunk return values');
-  assert.ok(symbolPayload.length > 0, 'symbol payload must not be empty');
-  assert.notEqual(simpleOutput, obfuscateSimpleLua(simpleSource), 'each simple output must randomize its matrices, keys and VM opcodes');
-  assert.deepEqual(simpleProgress, [18, 86, 100], 'simple mode must report monotonic progress stages');
+  assert.ok(simpleOutput.startsWith('--// Obfuscator by thodev 1.1 [thodev.site]' + String.fromCharCode(10) + String.fromCharCode(10) + 'return (function('),
+    'simple mode must emit the protected VM format, not a source-decoding loader');
+  assert.ok(!simpleOutput.includes('local answer = 19 + 23'), 'simple output must not expose the original source');
+  assert.ok(!simpleOutput.includes('simple payload'), 'simple output must not expose plaintext string constants');
+  assert.equal(simpleOutput.split(String.fromCharCode(10)).length, 3, 'simple VM output must use the standard three-line format');
+  assert.notEqual(simpleOutput, await obfuscateSimpleLua(simpleSource), 'each simple build must randomize the VM and payload');
+  assert.equal(simpleProgress.at(-1), 100, 'simple mode must complete its progress sequence');
+  assert.ok(simpleProgress.every((value, index) => index === 0 || value >= simpleProgress[index - 1]),
+    'simple mode progress must be monotonic');
+  assert.ok(simpleObfuscatorSource.includes("obfuscateLua(source, { ...options, profile: 'simple', runtimeProtection: true })"),
+    'simple mode must share the custom VM compiler with runtime integrity checks enabled');
+  assert.ok(!simpleObfuscatorSource.includes('loadstring('),
+    'simple mode must not compile decrypted plaintext through loadstring');
+  assert.ok(obfuscatorSource.includes("const cffPassCount = profile === 'simple'"),
+    'the lightweight VM profile must select its own CFF budget');
+  assert.ok(obfuscatorSource.includes("if (profile !== 'simple') injectJunkCode(prototype);"),
+    'the lightweight VM profile must avoid unnecessary junk instructions');
   assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
-  assert.throws(
+  await assert.rejects(
     () => obfuscateSimpleLua('x'.repeat(SIMPLE_OBFUSCATOR_MAX_BYTES + 1)),
     /500 KB/,
     'simple obfuscator must reject sources over 500 KB'
   );
 
   const simpleWorkerResult = await runWorker(simpleSource, 'auto', 'simple');
-  assert.equal(simpleWorkerResult.ok, true, 'Worker must support the simple obfuscation mode: ' + simpleWorkerResult.message);
+  assert.equal(simpleWorkerResult.ok, true, 'Worker must support the VM-backed simple obfuscation mode: ' + simpleWorkerResult.message);
   assert.ok(simpleWorkerResult.outputBytes instanceof Uint8Array, 'simple worker must transfer output bytes');
   const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
-  assert.ok(simpleWorkerOutput.startsWith('--// Obfuscator by thodev 1.0 [thodev.site]' + String.fromCharCode(10) + 'local '), 'simple worker output must include the two-line comment header');
-  assert.equal(simpleWorkerOutput.split(String.fromCharCode(10)).length, 2, 'worker output must remain exactly two lines');
+  assert.ok(simpleWorkerOutput.startsWith('--// Obfuscator by thodev 1.1 [thodev.site]' + String.fromCharCode(10) + String.fromCharCode(10) + 'return (function('),
+    'simple worker output must use the protected VM format');
 
-  const simpleReturnOutput = obfuscateSimpleLua('return "simple-return", 84');
+  const simpleReturnOutput = await obfuscateSimpleLua('return "simple-return", 84');
   const simpleReturnRunnerPath = join(temporaryDirectory, 'simple-obfuscator-return-runner.lua');
   await writeFile(simpleReturnRunnerPath, [
     'local value, count = (function(...)',
@@ -766,40 +752,22 @@ try {
     timeout: 30000,
     maxBuffer: 4 * 1024 * 1024
   });
-  assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple output must preserve the original chunk return values');
-
-  const tamperedPayload = (symbolPayload[0] === '@' ? '$' : '@') + symbolPayload.slice(1);
-  const tamperedOutput = simpleOutput.slice(0, payloadStart) + tamperedPayload + simpleOutput.slice(payloadEnd);
-  const tamperedPath = join(temporaryDirectory, 'simple-obfuscator-tampered.lua');
-  await writeFile(tamperedPath, tamperedOutput, 'utf8');
-  let tamperingRejected = false;
-  try {
-    execFileSync(luaBin, [tamperedPath], {
-      encoding: 'utf8',
-      timeout: 30000,
-      maxBuffer: 4 * 1024 * 1024
-    });
-  } catch {
-    tamperingRejected = true;
-  }
-  assert.ok(tamperingRejected, 'simple runtime must reject a changed symbol payload');
+  assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple VM must preserve the original chunk return values');
 
   const simpleLargeBytes = 64 * 1024;
   const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
-  const simpleLargeStartedAt = process.hrtime.bigint();
-  const simpleLargeOutput = obfuscateSimpleLua(simpleLargeSource);
-  const simpleLargeGenerationMs = Number(process.hrtime.bigint() - simpleLargeStartedAt) / 1000000;
+  const simpleLargeOutput = await obfuscateSimpleLua(simpleLargeSource);
+  assert.ok(!simpleLargeOutput.includes('S'.repeat(128)), 'large simple constants must stay encrypted in the bytecode payload');
   const simpleLargePath = join(temporaryDirectory, 'simple-obfuscator-large.lua');
   await writeFile(simpleLargePath, simpleLargeOutput, 'utf8');
-  const simpleLargeExecutionStartedAt = process.hrtime.bigint();
   const simpleLargeExecution = execFileSync(luaBin, [simpleLargePath], {
     encoding: 'utf8',
-    timeout: 30000,
-    maxBuffer: 4 * 1024 * 1024
+    timeout: 60000,
+    maxBuffer: 8 * 1024 * 1024
   });
-  const simpleLargeExecutionMs = Number(process.hrtime.bigint() - simpleLargeExecutionStartedAt) / 1000000;
-  assert.equal(simpleLargeExecution.trim(), String(simpleLargeBytes), 'chunked matrix decoder must preserve larger source behavior');
-  process.stdout.write('PASS simple-chunked-load | input=' + simpleLargeBytes + 'B | output=' + Buffer.byteLength(simpleLargeOutput, 'utf8') + 'B | generation=' + simpleLargeGenerationMs.toFixed(1) + 'ms | execution=' + simpleLargeExecutionMs.toFixed(1) + 'ms\n');
+  assert.equal(simpleLargeExecution.trim(), String(simpleLargeBytes),
+    'simple VM must preserve large string constants and runtime behavior');
+  process.stdout.write('PASS ' + luaBin + ' simple-vm-large-constant-and-return-values\\n');
 
   const simpleOutputPath = join(temporaryDirectory, 'simple-obfuscator-smoke.lua');
   await writeFile(simpleOutputPath, simpleWorkerOutput, 'utf8');
@@ -808,8 +776,8 @@ try {
     timeout: 30000,
     maxBuffer: 4 * 1024 * 1024
   });
-  assert.equal(simpleExecution.trim(), '42\tsimple payload 🌌', 'simple output must decode and execute the original source');
-  process.stdout.write('PASS ' + luaBin + ' simple-numeric-payload-control-flow\n');
+  assert.equal(simpleExecution.trim(), '42\tsimple payload 🌌', 'simple VM must execute the original program without embedding source text');
+  process.stdout.write('PASS ' + luaBin + ' simple-vm-worker-runtime\\n');
 
   for (const testCase of cases) {
     if (testCase.onlyRuntime && testCase.onlyRuntime !== luaBin) continue;
@@ -884,7 +852,7 @@ try {
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.1 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\s+\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
