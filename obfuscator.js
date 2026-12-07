@@ -4355,6 +4355,7 @@ export async function obfuscateLua(source, options = {}) {
   activeBootstrapErrorCodes = createBuildBootstrapErrorCodes();
   try {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+  const profile = options.profile === 'simple' ? 'simple' : 'standard';
   let tokens;
   try {
     tokens = tokenizeLua(source, { language: options && options.language });
@@ -4381,12 +4382,18 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  const cffPassCount = prototype.soa.opcodes.length > 50000 ? 2 : prototype.soa.opcodes.length > 128 ? randomInteger(2, 3) : 2;
+  const cffPassCount = profile === 'simple'
+    ? 1
+    : prototype.soa.opcodes.length > 50000
+      ? 2
+      : prototype.soa.opcodes.length > 128
+        ? randomInteger(2, 3)
+        : 2;
   flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
-  injectJunkCode(prototype);
+  if (profile !== 'simple') injectJunkCode(prototype);
   reportProgress(58);
   const opcodeMaps = createDualOpcodeMaps();
   const buckets = {
