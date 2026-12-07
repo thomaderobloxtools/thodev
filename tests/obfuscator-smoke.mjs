@@ -24,6 +24,11 @@ const luaBin = process.env.LUA_BIN || 'lua5.1';
 
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
+assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
+assert.ok(obfuscatorSource.includes('storedGuard+p[3]*3+p[14]*11'), 'opcode key must bind instruction guard, register offset and VM family');
+assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
+assert.ok(obfuscatorSource.includes('flowGuard + c.registerOffset * 3 + vmKind * 11'), 'serialized opcode mask must use the instruction FlowGuard');
+assert.ok(obfuscatorSource.includes('flowGuard + p.registerOffset * 3 + vmKind * 11'), 'prototype integrity hash must use the same guarded opcode mask');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.equal((botSource.match(/\.setName\('obfuscate-simple'\)/g) || []).length, 1, 'there must be exactly one /obfuscate-simple command');
 assert.ok(botSource.includes("const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024"), 'simple upload limit must be 500 KB');
