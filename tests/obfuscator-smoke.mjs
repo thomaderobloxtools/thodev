@@ -1069,7 +1069,7 @@ try {
   }
   }
   if (luaBin === 'lua5.1') {
-  const largePayloadBytes = 384 * 1024;
+  const largePayloadBytes = 600 * 1024;
   const largePayloadSource = 'local payload = "' + 'L'.repeat(largePayloadBytes) + '"; print(#payload)';
   const largePayloadStartedAt = process.hrtime.bigint();
   const largePayloadOutput = await obfuscateLua(largePayloadSource, { language: 'lua51', runtimeProtection: true });
