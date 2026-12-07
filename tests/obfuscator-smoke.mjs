@@ -574,6 +574,664 @@ async function assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output,
   execFileSync(luaBin, [hookPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
   process.stdout.write('PASS ' + luaBin + ' primitive-hook-integrity-' + name + '\n');
 }
+async function assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory) {
+  const secret = 'THODEV_LOAD_HOOK_SECRET_1A7C';
+  const source = 'local secret = "' + secret + '"; print(#secret)';
+  const output = await obfuscateLua(source, { language: 'auto', runtimeProtection: true });
+  assert.ok(!output.includes(secret), 'loader-hook probe source must not appear in generated output');
+
+  const outputPath = join(temporaryDirectory, 'loader-hook-probe-obfuscated.lua');
+  const runnerPath = join(temporaryDirectory, 'loader-hook-probe-runner.lua');
+  await writeFile(outputPath, output, 'utf8');
+
+  const runner = [
+    'local __base = _G',
+    'local __seen = {}',
+    'local __env = {}',
+    'setmetatable(__env, { __index = __base })',
+    '__env._G = __env',
+    'local function __wrapLoader(__fn)',
+    '  if type(__fn) ~= "function" then return nil end',
+    '  return function(__source, ...)',
+    '    if type(__source) == "string" then __seen[#__seen + 1] = __source end',
+    '    return __fn(__source, ...)',
+    '  end',
+    'end',
+    'if type(__base.loadstring) == "function" then __env.loadstring = __wrapLoader(__base.loadstring) end',
+    'if type(__base.load) == "function" then __env.load = __wrapLoader(__base.load) end',
+    'local __chunk',
+    'if type(__base.setfenv) == "function" then',
+    '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + '))',
+    '  __base.setfenv(__chunk, __env)',
+    'else',
+    '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
+    'end',
+    'local __ok, __err = __base.pcall(__chunk)',
+    'if not __ok then __base.error(__err, 0) end',
+    'for __i = 1, #__seen do',
+    '  local __loaderInput = __seen[__i]',
+    '  if __loaderInput:find(' + JSON.stringify(secret) + ', 1, true) then __base.error("Original source reached load/loadstring", 0) end',
+    '  if #__loaderInput > 4096 then __base.error("Unexpectedly large dynamic loader input", 0) end',
+    'end',
+    'print("LOAD_HOOK_CHECK", #__seen)'
+  ].join(String.fromCharCode(10));
+
+  await writeFile(runnerPath, runner, 'utf8');
+  const execution = execFileSync(luaBin, [runnerPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  }).trim();
+  assert.match(execution, new RegExp('^' + secret.length + '\\nLOAD_HOOK_CHECK\\t\\d+
+  const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
+  return await new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../obfuscate-worker.js', import.meta.url), {
+      workerData: { sourceBytes, language, mode },
+      transferList: [sourceBytes.buffer],
+      resourceLimits: {
+        maxOldGenerationSizeMb: 256,
+        maxYoungGenerationSizeMb: 32,
+        stackSizeMb: 8
+      }
+    });
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      worker.terminate().catch(() => {});
+      reject(new Error('Worker regression test timed out.'));
+    }, 180000);
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    worker.on('message', message => {
+      if (message && message.type === 'result') finish(null, message);
+    });
+    worker.once('error', error => finish(error));
+    worker.once('exit', code => {
+      if (!settled) finish(new Error('Worker exited before returning a result: ' + code));
+    });
+  });
+}
+
+if (luaBin === 'lua5.1') {
+  const sourceUrl = 'https://raw.githubusercontent.com/thodev-212/thohub/a0861f379c4e99f62a3ae8f20092fd1fa9f7c2f2/script.lua';
+  const response = await fetch(sourceUrl);
+  assert.ok(response.ok, 'Could not retrieve the pinned Roblox parser regression source');
+  const robloxSource = await response.text();
+  assert.ok(robloxSource.length > 100000, 'Pinned Roblox regression source is unexpectedly short');
+
+  for (const language of ['auto', 'luau']) {
+    const result = await runWorker(robloxSource, language);
+    assert.equal(result.ok, true,
+      'full Roblox source must pass through the same Worker path as the Discord bot (' +
+      language + '): ' + (result.message || 'unknown worker error'));
+    assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
+      'Worker must transfer complete obfuscator output bytes (' + language + ')');
+    const workerOutput = new TextDecoder().decode(result.outputBytes);
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.1'),
+      'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
+    process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
+  }
+}
+
+await assert.rejects(
+  () => obfuscateLua('goto finish\n::finish::', { language: 'lua52' }),
+  error => error && /goto\/label/.test(error.message),
+  'goto/labels must be rejected explicitly until VM jump semantics are implemented'
+);
+await assert.rejects(
+  () => obfuscateLua('local resource <close> = {}', { language: 'lua54' }),
+  error => error && /<close>/.test(error.message),
+  'Lua 5.4 close attributes must not be silently compiled without unwinding semantics'
+);
+await assert.rejects(
+  () => obfuscateLua('global explicitGlobal', { language: 'lua55' }),
+  error => error && /explicit global declarations/.test(error.message),
+  'Lua 5.5 explicit globals must be rejected until their scope semantics are implemented'
+);
+await assert.rejects(
+  () => obfuscateLua('const immutable: number = 1; immutable = 2', { language: 'luau' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Luau const bindings must be read-only after initialization'
+);
+await assert.rejects(
+  () => obfuscateLua('const function immutable() return 1 end; immutable = function() return 2 end', { language: 'luau' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Luau const function bindings must be read-only after initialization'
+);
+await assert.rejects(
+  () => obfuscateLua('local function immutable(...rest) rest = {} end', { language: 'lua55' }),
+  error => error && /Không thể gán lại biến/.test(error.message),
+  'Lua 5.5 named vararg binding must be read-only'
+);
+
+const parentDownloadController = new AbortController();
+const linkedDownload = createDownloadRequestSignal(parentDownloadController.signal, 1000);
+parentDownloadController.abort();
+assert.equal(linkedDownload.signal.aborted, true, 'parent cancellation must abort the linked download signal');
+linkedDownload.cleanup();
+
+const timedDownload = createDownloadRequestSignal(null, 5);
+await new Promise(resolve => timedDownload.signal.addEventListener('abort', resolve, { once: true }));
+assert.equal(timedDownload.signal.reason?.name, 'TimeoutError', 'download timeout must abort with a timeout error');
+timedDownload.cleanup();
+
+const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
+
+try {
+  const previousDataDirectory = process.env.TDEV_DATA_DIR;
+  process.env.TDEV_DATA_DIR = join(temporaryDirectory, 'tos-data');
+  const {
+    hasAcceptedTerms: hasAcceptedTermsTest,
+    recordTermsAcceptance: recordTermsAcceptanceTest,
+    revokeTermsAcceptance: revokeTermsAcceptanceTest,
+    TOS_VERSION
+  } = await import('../tos-store.js?smoke-test');
+  const tosTestUser = '123456789012345678';
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'new users must not have accepted ToS');
+  await Promise.all([
+    recordTermsAcceptanceTest(tosTestUser),
+    recordTermsAcceptanceTest('123456789012345679'),
+    recordTermsAcceptanceTest('123456789012345680')
+  ]);
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), true, 'accepted ToS must be persisted');
+  const tosRecords = JSON.parse(await readFile(join(temporaryDirectory, 'tos-data', 'tos-acceptances.json'), 'utf8'));
+  assert.equal(tosRecords[tosTestUser].version, TOS_VERSION, 'accepted ToS version must be stored');
+  assert.equal(Object.keys(tosRecords).length, 3, 'concurrent ToS writes must not overwrite other users');
+  await revokeTermsAcceptanceTest(tosTestUser);
+  assert.equal(await hasAcceptedTermsTest(tosTestUser), false, 'declining ToS must revoke an earlier acceptance');
+  if (previousDataDirectory === undefined) delete process.env.TDEV_DATA_DIR;
+  else process.env.TDEV_DATA_DIR = previousDataDirectory;
+
+  const simpleSource = 'local answer = 19 + 23; print(answer, "simple payload 🌌")';
+  const simpleProgress = [];
+  const simpleOutput = await obfuscateSimpleLua(simpleSource, {
+    language: 'auto',
+    onProgress(value) {
+      simpleProgress.push(value);
+    }
+  });
+  assert.ok(simpleOutput.startsWith('--// Obfuscator by thodev 1.1 [thodev.site]' + String.fromCharCode(10) + String.fromCharCode(10) + 'return (function('),
+    'simple mode must emit the protected VM format, not a source-decoding loader');
+  assert.ok(!simpleOutput.includes('local answer = 19 + 23'), 'simple output must not expose the original source');
+  assert.ok(!simpleOutput.includes('simple payload'), 'simple output must not expose plaintext string constants');
+  assert.equal(simpleOutput.split(String.fromCharCode(10)).length, 3, 'simple VM output must use the standard three-line format');
+  assert.notEqual(simpleOutput, await obfuscateSimpleLua(simpleSource), 'each simple build must randomize the VM and payload');
+  assert.equal(simpleProgress.at(-1), 100, 'simple mode must complete its progress sequence');
+  assert.ok(simpleProgress.every((value, index) => index === 0 || value >= simpleProgress[index - 1]),
+    'simple mode progress must be monotonic');
+  assert.ok(simpleObfuscatorSource.includes("obfuscateLua(source, { ...options, profile: 'simple', runtimeProtection: true })"),
+    'simple mode must share the custom VM compiler with runtime integrity checks enabled');
+  assert.ok(!simpleObfuscatorSource.includes('loadstring('),
+    'simple mode must not compile decrypted plaintext through loadstring');
+  assert.ok(obfuscatorSource.includes("const cffPassCount = profile === 'simple'"),
+    'the lightweight VM profile must select its own CFF budget');
+  assert.ok(obfuscatorSource.includes("prototype.soa.opcodes.length > 50000\n      ? 2\n      : 3;"),
+    'standard VM builds must use three CFF passes for regular scripts and two for huge scripts');
+  assert.ok(obfuscatorSource.includes("if (profile !== 'simple') injectJunkCode(prototype);"),
+    'the lightweight VM profile must avoid unnecessary junk instructions');
+  assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
+  await assert.rejects(
+    () => obfuscateSimpleLua('x'.repeat(SIMPLE_OBFUSCATOR_MAX_BYTES + 1)),
+    /500 KB/,
+    'simple obfuscator must reject sources over 500 KB'
+  );
+
+  const simpleWorkerResult = await runWorker(simpleSource, 'auto', 'simple');
+  assert.equal(simpleWorkerResult.ok, true, 'Worker must support the VM-backed simple obfuscation mode: ' + simpleWorkerResult.message);
+  assert.ok(simpleWorkerResult.outputBytes instanceof Uint8Array, 'simple worker must transfer output bytes');
+  const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
+  assert.ok(simpleWorkerOutput.startsWith('--// Obfuscator by thodev 1.1 [thodev.site]' + String.fromCharCode(10) + String.fromCharCode(10) + 'return (function('),
+    'simple worker output must use the protected VM format');
+
+  const simpleReturnOutput = await obfuscateSimpleLua('return "simple-return", 84');
+  const simpleReturnRunnerPath = join(temporaryDirectory, 'simple-obfuscator-return-runner.lua');
+  await writeFile(simpleReturnRunnerPath, [
+    'local value, count = (function(...)',
+    simpleReturnOutput,
+    'end)()',
+    'print(value, count)'
+  ].join('\n'), 'utf8');
+  const simpleReturnExecution = execFileSync(luaBin, [simpleReturnRunnerPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(simpleReturnExecution.trim(), 'simple-return\t84', 'simple VM must preserve the original chunk return values');
+
+  const simpleLargeBytes = 64 * 1024;
+  const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
+  const simpleLargeOutput = await obfuscateSimpleLua(simpleLargeSource);
+  assert.ok(!simpleLargeOutput.includes('S'.repeat(128)), 'large simple constants must stay encrypted in the bytecode payload');
+  const simpleLargePath = join(temporaryDirectory, 'simple-obfuscator-large.lua');
+  await writeFile(simpleLargePath, simpleLargeOutput, 'utf8');
+  const simpleLargeExecution = execFileSync(luaBin, [simpleLargePath], {
+    encoding: 'utf8',
+    timeout: 60000,
+    maxBuffer: 8 * 1024 * 1024
+  });
+  assert.equal(simpleLargeExecution.trim(), String(simpleLargeBytes),
+    'simple VM must preserve large string constants and runtime behavior');
+  process.stdout.write('PASS ' + luaBin + ' simple-vm-large-constant-and-return-values\\n');
+
+  const simpleOutputPath = join(temporaryDirectory, 'simple-obfuscator-smoke.lua');
+  await writeFile(simpleOutputPath, simpleWorkerOutput, 'utf8');
+  const simpleExecution = execFileSync(luaBin, [simpleOutputPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(simpleExecution.trim(), '42\tsimple payload 🌌', 'simple VM must execute the original program without embedding source text');
+  process.stdout.write('PASS ' + luaBin + ' simple-vm-worker-runtime\\n');
+
+  for (const testCase of cases) {
+    if (testCase.onlyRuntime && testCase.onlyRuntime !== luaBin) continue;
+    const progressValues = [];
+    const output = await obfuscateLua(testCase.source, {
+      runtimeProtection: true,
+      language: testCase.language,
+      onProgress(value) {
+        progressValues.push(value);
+      }
+    });
+
+    assert.ok(progressValues.length >= 5, testCase.name + ': progress stages were not reported');
+    assert.equal(progressValues.at(-1), 100, testCase.name + ': progress did not complete');
+    assert.ok(progressValues.every((value, index) => index === 0 || value >= progressValues[index - 1]), testCase.name + ': progress must be monotonic');
+
+    assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
+    assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
+    if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
+      const sealVectorMatch = output.match(/\blocal [A-Za-z_][A-Za-z0-9_]*=\{[0-9,]+\};local [A-Za-z_][A-Za-z0-9_]*=\{(\d+)/);
+      assert.ok(sealVectorMatch, 'output must include a randomized prefix vector linked to the VM tail');
+      const sealMatchStart = output.indexOf(sealVectorMatch[0]);
+      const sealValueStart = sealMatchStart + sealVectorMatch[0].lastIndexOf(sealVectorMatch[1]);
+      const tamperedValue = String(Number(sealVectorMatch[1]) + 1);
+      const tamperedSealOutput = output.slice(0, sealValueStart) + tamperedValue + output.slice(sealValueStart + sealVectorMatch[1].length);
+      const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
+      await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
+      let sealTamperRejected = false;
+      try {
+        execFileSync(luaBin, [tamperedSealPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+      } catch {
+        sealTamperRejected = true;
+      }
+      assert.ok(sealTamperRejected, 'changing a prefix seal value must be rejected by the closing VM integrity check');
+      process.stdout.write('PASS runtime-build-seal-tamper\n');
+    }
+
+    const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
+    assert.equal(countDecimalEscapesInLuaStrings(output), 0,
+      testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
+    for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
+      assert.ok(!output.includes(oldRoundConstant),
+        testCase.name + ': fixed ARX round constant leaked into generated output');
+    }
+    assert.ok(!output.includes('0123456789abcdefghijklmnopqrstuv'),
+      testCase.name + ': internal 32-bit XOR width marker should not be emitted');
+    assert.ok(!/(?:__ERR|error)\s*\(\s*["']E4[123]["']\s*,\s*0\s*\)/.test(output),
+      testCase.name + ': fixed bootstrap failure marker leaked into a decoder error branch');
+    assert.ok(!/\berror\s*\(/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': bootstrap decoder must use the captured error function, not a global lookup');
+    assert.ok(!/\b[A-Za-z_][A-Za-z0-9_]*\s*\(\s*getfenv\s*\)/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': getfenv must not be passed directly as the capsule argument');
+    assert.ok(!/_ENV\s+or\s+_G\s+or\s*\{\s*\}/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': empty global environment fallback must not be emitted');
+    assert.ok(!/\bmath\s*\.\s*floor\b/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': direct math.floor runtime dependency must not be emitted');
+    assert.ok(!/\btable\s*\.\s*concat\b/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': table.concat must not be exposed as a plaintext runtime pattern');
+    assert.ok(!/\*31\s*\+\s*\([^)]*%65521\)\*17/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': fixed flow-integrity formula signature must not be emitted');
+    assert.ok(!runtimeCodeWithoutStrings.includes('__runtimeSeed') && !runtimeCodeWithoutStrings.includes('__envText'),
+      testCase.name + ': environment identity must not depend on tostring-based fingerprinting');
+    for (const fixedIntegrityValue of ['65521', '99991', '2147483647', '2147483629']) {
+      assert.ok(!new RegExp('(?:^|[^0-9])' + fixedIntegrityValue + '(?:[^0-9]|$)').test(runtimeCodeWithoutStrings),
+        testCase.name + ': fixed integrity constant ' + fixedIntegrityValue + ' leaked into runtime');
+    }
+    if (testCase.name === 'literal-secrecy-sentinel') {
+      assert.ok(!output.includes(testCase.expected),
+        testCase.name + ': plaintext string constant leaked into generated output');
+    }
+
+    const outputLines = output.split(/\r?\n/);
+    assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
+    // Keep this exact header in sync with the branded output generated by obfuscator.js.
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.1 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
+    assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
+    assert.ok(/^return\s+\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
+    assert.ok(/end\)\(\.\.\.\)$/.test(outputLines[2]), testCase.name + ': outer return wrapper is not closed correctly');
+    const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[2]);
+    assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
+    assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through one getfenv reference');
+    assert.ok(!/\b(?:loadstring|load|string|char|byte|error)\b/.test(runtimeLineWithoutStrings), testCase.name + ': bootstrap API names remain visible in generated code');
+    assert.ok(outputLines[2].length > 0, testCase.name + ': missing code line');
+    const fixedWordRangeLeaks = runtimeLineWithoutStrings.match(/.{0,70}(?:4294967296|4294967295).{0,70}/g) || [];
+    assert.equal(fixedWordRangeLeaks.length, 0,
+      testCase.name + ': fixed 32-bit range constants leaked into runtime: ' + JSON.stringify(fixedWordRangeLeaks.slice(0, 4)));
+    assert.ok(!/\(\d{4,}\s*\*\s*\d{4,}\)\s*\+\s*\(\d{4,}\s*\*\s*\d{4,}\)/.test(runtimeLineWithoutStrings),
+      testCase.name + ': large multiply-add constant expression remains visible');
+    assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
+    assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
+    assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
+
+    const outputPath = join(temporaryDirectory, testCase.name + '.lua');
+    await writeFile(outputPath, output, 'utf8');
+    const sourcePath = join(temporaryDirectory, testCase.name + '-source.lua');
+    if (testCase.differential) {
+      await writeFile(sourcePath, testCase.source, 'utf8');
+    }
+
+    let execution;
+    try {
+      execution = execFileSync(luaBin, [outputPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+    } catch (error) {
+      process.stderr.write('Runtime: ' + luaBin + '\n');
+      process.stderr.write('Generated output for ' + testCase.name + ':\n' + output + '\n');
+      throw error;
+    }
+
+    if (testCase.differential) {
+      const sourceExecution = execFileSync(luaBin, [sourcePath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(execution.trim(), sourceExecution.trim(),
+        testCase.name + ': obfuscated execution differs from original source execution');
+    } else {
+      assert.equal(execution.trim(), testCase.expected, testCase.name + ': Lua runtime output mismatch');
+    }
+    process.stdout.write('PASS ' + luaBin + ' ' + testCase.name + '\n');
+
+    const supportsEnvironmentSandbox = luaBin === 'lua5.1' || luaBin === 'luajit' || /(^|[\\/])luau(?:\.exe)?$/.test(luaBin);
+    if (testCase.name === 'plain-lua' && supportsEnvironmentSandbox) {
+      const sandboxPath = join(temporaryDirectory, 'plain-lua-roblox-environment.lua');
+      const sandboxSource = [
+        'local __base = getfenv(0)',
+        'local __env = setmetatable({ _G = {} }, { __index = __base })',
+        'local __run = function(...)',
+        output,
+        'end',
+        'setfenv(__run, __env)',
+        '__run()'
+      ].join('\n');
+      await writeFile(sandboxPath, sandboxSource, 'utf8');
+      const sandboxExecution = execFileSync(luaBin, [sandboxPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(sandboxExecution.trim(), testCase.expected,
+        testCase.name + ': output must work when Roblox-style _G is a separate shared table');
+      process.stdout.write('PASS ' + luaBin + ' plain-lua-roblox-environment\n');
+
+      const guardPath = join(temporaryDirectory, 'plain-lua-custom-environment-tostring.lua');
+      const guardSource = [
+        'local __base = getfenv(0)',
+        'local __calls = 0',
+        'local __env = setmetatable({ _G = {} }, {',
+        '  __index = __base,',
+        '  __tostring = function() __calls = __calls + 1; return "environment-" .. __calls end',
+        '})',
+        'local __run = function(...)',
+        output,
+        'end',
+        'setfenv(__run, __env)',
+        'local __ok, __error = pcall(__run)',
+        'if not __ok then error("Custom environment tostring broke protected output: " .. tostring(__error)) end',
+        'if __calls ~= 0 then error("Protected runtime must not stringify the environment") end'
+      ].join('\n');
+      await writeFile(guardPath, guardSource, 'utf8');
+      const customEnvironmentExecution = execFileSync(luaBin, [guardPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(customEnvironmentExecution.trim(), testCase.expected,
+        testCase.name + ': custom environment tostring must not affect valid execution');
+      process.stdout.write('PASS ' + luaBin + ' custom-environment-tostring\n');
+      const noMathPath = join(temporaryDirectory, 'plain-lua-without-math-global.lua');
+      const noMathSource = [
+        'local __base = getfenv(0)',
+        'local __env = setmetatable({ _G = {} }, {',
+        '  __index = function(_, key)',
+        '    if key == "math" then error("unexpected math global lookup") end',
+        '    return __base[key]',
+        '  end',
+        '})',
+        'local __run = function(...)',
+        output,
+        'end',
+        'setfenv(__run, __env)',
+        '__run()'
+      ].join('\n');
+      await writeFile(noMathPath, noMathSource, 'utf8');
+      const noMathExecution = execFileSync(luaBin, [noMathPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      assert.equal(noMathExecution.trim(), testCase.expected,
+        testCase.name + ': runtime must not depend on the math global');
+      assert.ok(!/local __E=_ENV or _G or \{\}/.test(output),
+        testCase.name + ': bootstrap must not fabricate an empty global environment');
+      process.stdout.write('PASS ' + luaBin + ' runtime-without-math-global\n');
+      if (luaBin === 'lua5.1') {
+        const noBitApiPath = join(temporaryDirectory, 'plain-lua-without-bit-apis.lua');
+        const noBitApiSource = [
+          'local __base = getfenv(0)',
+          'local __env = setmetatable({ _G = {} }, {',
+          '  __index = function(_, key)',
+          '    if key == "loadstring" or key == "load" or key == "bit" or key == "bit32" then return nil end',
+          '    return __base[key]',
+          '  end',
+          '})',
+          'local __run = function(...)',
+          output,
+          'end',
+          'setfenv(__run, __env)',
+          '__run()'
+        ].join('\n');
+        await writeFile(noBitApiPath, noBitApiSource, 'utf8');
+        const noBitApiExecution = execFileSync(luaBin, [noBitApiPath], {
+          encoding: 'utf8',
+          timeout: 30000,
+          maxBuffer: 4 * 1024 * 1024
+        });
+        assert.equal(noBitApiExecution.trim(), testCase.expected,
+          testCase.name + ': HMAC integrity must work without load/loadstring/bit/bit32');
+        process.stdout.write('PASS ' + luaBin + ' hmac-without-bit-apis\n');
+      }
+      const hookCases = [
+        ['string-byte', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.byte = function() return 0 end; __env.string = __string']],
+        ['string-char', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.char = function() return "" end; __env.string = __string']],
+        ['string-sub', ['local __string = {}; for k, v in pairs(__base.string) do __string[k] = v end; __string.sub = function() return "" end; __env.string = __string']],
+        ['table-concat', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.concat = function() return "" end; __env.table = __table']],
+        ['tonumber', ['__env.tonumber = function() return 0 end']],
+        ['type', ['__env.type = function() return "table" end']],
+        ['select', ['__env.select = function() return 0 end']],
+        ['pairs', ['__env.pairs = function() return function() return nil end, {}, nil end']],
+        ['next', ['__env.next = function() return nil end']],
+        ['getmetatable', ['__env.getmetatable = function() return {} end']],
+        ['unpack', ['local __table = {}; for k, v in pairs(__base.table) do __table[k] = v end; __table.unpack = function() return nil end; __env.table = __table; __env.unpack = function() return nil end']],
+        ['tostring', ['__env.tostring = function() return "hooked" end']],
+        ['pcall', ['__env.pcall = function() return true, 1 end']],
+        ['error', ['__env.error = function() return nil end']]
+      ];
+      for (const [hookName, overrides] of hookCases) {
+        await assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output, hookName, overrides);
+      }
+
+    }
+  if (testCase.name === 'plain-lua' && ['lua5.2', 'lua5.3', 'lua5.4', 'lua'].includes(luaBin)) {
+    const loadEnvironmentPath = join(temporaryDirectory, 'plain-lua-load-environment.lua');
+    const loadEnvironmentSource = [
+      'local __env = setmetatable({}, { __index = _G })',
+      'local __run = assert(loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
+      '__run()'
+    ].join('\n');
+    await writeFile(loadEnvironmentPath, loadEnvironmentSource, 'utf8');
+    const loadEnvironmentExecution = execFileSync(luaBin, [loadEnvironmentPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    assert.equal(loadEnvironmentExecution.trim(), testCase.expected,
+      testCase.name + ': output must use the _ENV supplied to loadfile on Lua 5.2+');
+    process.stdout.write('PASS ' + luaBin + ' loadfile-custom-environment\n');
+  }
+  }
+  await assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory);
+
+  if (luaBin === 'lua5.1') {
+  const largePayloadBytes = 384 * 1024;
+  const largePayloadSource = 'local payload = "' + 'L'.repeat(largePayloadBytes) + '"; print(#payload)';
+  const largePayloadStartedAt = process.hrtime.bigint();
+  const largePayloadOutput = await obfuscateLua(largePayloadSource, { language: 'lua51', runtimeProtection: true });
+  const largePayloadElapsedMs = Number(process.hrtime.bigint() - largePayloadStartedAt) / 1000000;
+  assert.ok(largePayloadOutput.length > largePayloadBytes * 1.4,
+    'large string payload must remain substantially encoded, not collapse to a tiny output');
+  const largePayloadPath = join(temporaryDirectory, 'large-payload-performance.lua');
+  await writeFile(largePayloadPath, largePayloadOutput, 'utf8');
+  const largePayloadExecution = execFileSync(luaBin, [largePayloadPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(largePayloadExecution.trim(), String(largePayloadBytes),
+    'large payload must decode and execute with the original semantics');
+  process.stdout.write('PASS large-payload-startup | input=' + largePayloadBytes +
+    'B | output=' + Buffer.byteLength(largePayloadOutput, 'utf8') +
+    'B | generation=' + largePayloadElapsedMs.toFixed(1) + 'ms\n');
+  }
+
+  const randomizedSource = [
+    'local total = 0',
+    'for i = 1, 120 do',
+    '  if i % 3 == 0 then total = total + i * 2 else total = total + i end',
+    'end',
+    'local marker = "THODEV_RANDOMIZED_BUILD_SENTINEL_9C71"',
+    'print(total, #marker)'
+  ].join('\n');
+  let randomizedExpectedTotal = 0;
+  for (let i = 1; i <= 120; i++) randomizedExpectedTotal += i % 3 === 0 ? i * 2 : i;
+  const randomizedExpected = randomizedExpectedTotal + '\t' + 'THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'.length;
+  const randomizedOutputs = new Set();
+  let randomizedOutputBytes = 0;
+  const randomizedGenerationSamples = [];
+  const randomizedExecutionSamples = [];
+  const medianMs = samples => {
+    const sorted = samples.slice().sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
+  for (let iteration = 0; iteration < 5; iteration++) {
+    const generationStartedAt = process.hrtime.bigint();
+    const randomizedOutput = await obfuscateLua(randomizedSource, { language: 'lua51', runtimeProtection: true });
+    randomizedGenerationSamples.push(Number(process.hrtime.bigint() - generationStartedAt) / 1000000);
+    randomizedOutputs.add(randomizedOutput);
+    randomizedOutputBytes += Buffer.byteLength(randomizedOutput, 'utf8');
+    assert.ok(!randomizedOutput.includes('THODEV_RANDOMIZED_BUILD_SENTINEL_9C71'), 'randomized string sentinel must remain encrypted');
+    const randomizedPath = join(temporaryDirectory, 'randomized-build-' + iteration + '.lua');
+    await writeFile(randomizedPath, randomizedOutput, 'utf8');
+    const runStartedAt = process.hrtime.bigint();
+    const randomizedExecution = execFileSync(luaBin, [randomizedPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+    randomizedExecutionSamples.push(Number(process.hrtime.bigint() - runStartedAt) / 1000000);
+    assert.equal(randomizedExecution.trim(), randomizedExpected, 'randomized build ' + iteration + ' changed source behavior');
+  }
+  assert.ok(randomizedOutputs.size > 1, 'independent builds must produce polymorphic outputs');
+  process.stdout.write('PASS randomized-obfuscation x5 | outputs=' + randomizedOutputs.size + '/5 | avg-output=' + (randomizedOutputBytes / 5).toFixed(0) + 'B | median-generation=' + medianMs(randomizedGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(randomizedExecutionSamples).toFixed(1) + 'ms\n');
+  const cffStatements = ['local total = 0'];
+  let cffExpectedTotal = 0;
+  for (let i = 1; i <= 48; i++) {
+    const value = i * 7 + 13;
+    cffStatements.push('do local value' + i + ' = ' + value + '; if value' + i + ' % 3 == 0 then total = total + value' + i + ' * 2 else total = total - value' + i + ' end end');
+    cffExpectedTotal += value % 3 === 0 ? value * 2 : -value;
+  }
+  cffStatements.push('print(total)');
+  const cffStressSource = cffStatements.join('\n');
+  const cffSourcePath = join(temporaryDirectory, 'cff-stress-source.lua');
+  await writeFile(cffSourcePath, cffStressSource, 'utf8');
+  const cffSourceExecution = execFileSync(luaBin, [cffSourcePath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(cffSourceExecution.trim(), String(cffExpectedTotal), 'CFF stress source produced an unexpected result');
+  const cffGenerationSamples = [];
+  const cffExecutionSamples = [];
+  let cffOutputBytes = 0;
+  for (let iteration = 0; iteration < 3; iteration++) {
+    const cffGenerationStartedAt = process.hrtime.bigint();
+    const cffOutput = await obfuscateLua(cffStressSource, { language: 'lua51', runtimeProtection: true });
+    cffGenerationSamples.push(Number(process.hrtime.bigint() - cffGenerationStartedAt) / 1000000);
+    cffOutputBytes += Buffer.byteLength(cffOutput, 'utf8');
+    const cffOutputPath = join(temporaryDirectory, 'cff-stress-' + iteration + '.lua');
+    await writeFile(cffOutputPath, cffOutput, 'utf8');
+    const cffRunStartedAt = process.hrtime.bigint();
+    const cffExecution = execFileSync(luaBin, [cffOutputPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    cffExecutionSamples.push(Number(process.hrtime.bigint() - cffRunStartedAt) / 1000000);
+    assert.equal(cffExecution.trim(), cffSourceExecution.trim(),
+      'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
+  }
+  process.stdout.write('PASS control-flow-stress x3 | branches=48 | avg-output=' + (cffOutputBytes / 3).toFixed(0) + 'B | median-generation=' + medianMs(cffGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(cffExecutionSamples).toFixed(1) + 'ms\n');
+  if (luaBin === 'lua5.1') {
+    const tamperCase = makeTamperRegressionSource();
+    const tamperOutput = await obfuscateLua(tamperCase.source, {
+      runtimeProtection: true,
+      language: 'lua51'
+    });
+    assert.ok(!tamperOutput.includes('THODEV_TAMPER_SENTINEL_'),
+      'tamper regression source literals must not appear in clear text');
+    const intactPath = join(temporaryDirectory, 'payload-integrity-intact.lua');
+    await writeFile(intactPath, tamperOutput, 'utf8');
+    const intactExecution = execFileSync(luaBin, [intactPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    assert.equal(intactExecution.trim(), tamperCase.expected,
+      'large obfuscated payload must execute before tampering');
+
+    const tamperedPath = join(temporaryDirectory, 'payload-integrity-tampered.lua');
+    await writeFile(tamperedPath, mutateLongestLuaStringLiteral(tamperOutput), 'utf8');
+    let tamperRejected = false;
+    try {
+      execFileSync(luaBin, [tamperedPath], {
+        encoding: 'utf8',
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+    } catch {
+      tamperRejected = true;
+    }
+    assert.ok(tamperRejected, 'modified encoded payload must be rejected by runtime integrity checks');
+    process.stdout.write('PASS ' + luaBin + ' payload-tamper-integrity\n');
+  }
+
+} finally {
+  await rm(temporaryDirectory, { recursive: true, force: true });
+}
+),
+    'loader-hook probe must execute without passing the original source to load/loadstring: ' + execution);
+  process.stdout.write('PASS ' + luaBin + ' loader-hook-source-separation\\n');
+}
+
 async function runWorker(source, language, mode = 'standard') {
   const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
   return await new Promise((resolve, reject) => {
@@ -723,6 +1381,8 @@ try {
     'simple mode must not compile decrypted plaintext through loadstring');
   assert.ok(obfuscatorSource.includes("const cffPassCount = profile === 'simple'"),
     'the lightweight VM profile must select its own CFF budget');
+  assert.ok(obfuscatorSource.includes("prototype.soa.opcodes.length > 50000\n      ? 2\n      : 3;"),
+    'standard VM builds must use three CFF passes for regular scripts and two for huge scripts');
   assert.ok(obfuscatorSource.includes("if (profile !== 'simple') injectJunkCode(prototype);"),
     'the lightweight VM profile must avoid unnecessary junk instructions');
   assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
