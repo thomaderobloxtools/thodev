@@ -29,6 +29,10 @@ assert.ok(obfuscatorSource.includes('storedGuard+p[3]*3+p[14]*11'), 'opcode key 
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + c.registerOffset * 3 + vmKind * 11'), 'serialized opcode mask must use the instruction FlowGuard');
 assert.ok(obfuscatorSource.includes('flowGuard + p.registerOffset * 3 + vmKind * 11'), 'prototype integrity hash must use the same guarded opcode mask');
+assert.ok(obfuscatorSource.includes('c.operandLayout = [1, 2, 3, 4]'), 'each prototype must receive a randomized operand lane permutation');
+assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
+assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
+assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.equal((botSource.match(/\.setName\('obfuscate-simple'\)/g) || []).length, 1, 'there must be exactly one /obfuscate-simple command');
 assert.ok(botSource.includes("const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024"), 'simple upload limit must be 500 KB');
@@ -702,12 +706,12 @@ try {
       simpleProgress.push(value);
     }
   });
-  assert.ok(simpleOutput.startsWith('--// Obfuscator by thodev 1.0 [thodev.site]' + String.fromCharCode(10) + 'local '), 'simple output must start with the comment header followed by local declarations');
+  assert.ok(simpleOutput.startsWith('--// Obfuscator by thodev 1.1 [thodev.site]' + String.fromCharCode(10) + 'local '), 'simple output must start with the comment header followed by local declarations');
   assert.ok(!/^return\b/.test(simpleOutput), 'simple output must not use a top-level return wrapper');
   assert.ok(!simpleOutput.includes('simple payload'), 'simple output must not expose source strings in plaintext');
   const simpleLines = simpleOutput.split(String.fromCharCode(10));
   assert.equal(simpleLines.length, 2, 'simple output must contain exactly two lines including the header');
-  assert.equal(simpleLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', 'simple output header must be a Lua comment');
+  assert.equal(simpleLines[0], '--// Obfuscator by thodev 1.1 [thodev.site]', 'simple output header must be a Lua comment');
   const payloadStart = simpleOutput.indexOf('="') + 2;
   const payloadEnd = simpleOutput.indexOf('";local ', payloadStart);
   assert.ok(payloadStart >= 2 && payloadEnd > payloadStart, 'symbol payload must be emitted as the first local string');
@@ -750,7 +754,7 @@ try {
   assert.equal(simpleWorkerResult.ok, true, 'Worker must support the simple obfuscation mode: ' + simpleWorkerResult.message);
   assert.ok(simpleWorkerResult.outputBytes instanceof Uint8Array, 'simple worker must transfer output bytes');
   const simpleWorkerOutput = new TextDecoder().decode(simpleWorkerResult.outputBytes);
-  assert.ok(simpleWorkerOutput.startsWith('--// Obfuscator by thodev 1.0 [thodev.site]' + String.fromCharCode(10) + 'local '), 'simple worker output must include the two-line comment header');
+  assert.ok(simpleWorkerOutput.startsWith('--// Obfuscator by thodev 1.1 [thodev.site]' + String.fromCharCode(10) + 'local '), 'simple worker output must include the two-line comment header');
   assert.equal(simpleWorkerOutput.split(String.fromCharCode(10)).length, 2, 'worker output must remain exactly two lines');
 
   const simpleReturnOutput = obfuscateSimpleLua('return "simple-return", 84');
@@ -788,6 +792,12 @@ try {
   const simpleLargeSource = 'local payload = "' + 'S'.repeat(simpleLargeBytes) + '"; print(#payload)';
   const simpleLargeStartedAt = process.hrtime.bigint();
   const simpleLargeOutput = obfuscateSimpleLua(simpleLargeSource);
+  const largePayloadStart = simpleLargeOutput.indexOf('="') + 2;
+  const largePayloadEnd = simpleLargeOutput.indexOf('";local ', largePayloadStart);
+  assert.ok(largePayloadStart >= 2 && largePayloadEnd > largePayloadStart, 'compressed simple payload must be emitted as a string');
+  assert.ok(simpleLargeOutput.slice(largePayloadStart, largePayloadEnd).length < Buffer.byteLength(simpleLargeSource, 'utf8'),
+    'highly repetitive simple source should compress before symbol encoding');
+  assert.ok(simpleLargeOutput.includes('Invalid compressed payload'), 'compressed payload runtime must validate LZ77 bounds');
   const simpleLargeGenerationMs = Number(process.hrtime.bigint() - simpleLargeStartedAt) / 1000000;
   const simpleLargePath = join(temporaryDirectory, 'simple-obfuscator-large.lua');
   await writeFile(simpleLargePath, simpleLargeOutput, 'utf8');
@@ -884,7 +894,7 @@ try {
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.1 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\s+\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
