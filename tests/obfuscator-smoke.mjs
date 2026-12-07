@@ -574,6 +574,72 @@ async function assertHookedPrimitiveRejected(luaBin, temporaryDirectory, output,
   execFileSync(luaBin, [hookPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
   process.stdout.write('PASS ' + luaBin + ' primitive-hook-integrity-' + name + '\n');
 }
+async function assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory) {
+  const secret = 'THODEV_LOAD_HOOK_SECRET_1A7C';
+  const source = 'local secret = "' + secret + '"; print(#secret)';
+  const output = await obfuscateLua(source, { language: 'auto', runtimeProtection: true });
+  assert.ok(!output.includes(secret), 'loader-hook probe source must not appear in generated output');
+
+  const outputPath = join(temporaryDirectory, 'loader-hook-probe-obfuscated.lua');
+  const runnerPath = join(temporaryDirectory, 'loader-hook-probe-runner.lua');
+  await writeFile(outputPath, output, 'utf8');
+  const isLuau = luaBin.endsWith('/luau') || luaBin.toLowerCase() === 'luau.exe';
+  const runner = [
+    'local __base = _G',
+    'local __seen = {}',
+    'local __env = {}',
+    'setmetatable(__env, { __index = __base })',
+    '__env._G = __env',
+    'local function __wrapLoader(__fn)',
+    '  if type(__fn) ~= "function" then return nil end',
+    '  return function(__source, ...)',
+    '    if type(__source) == "string" then __seen[#__seen + 1] = __source end',
+    '    return __fn(__source, ...)',
+    '  end',
+    'end',
+    'if type(__base.loadstring) == "function" then __env.loadstring = __wrapLoader(__base.loadstring) end',
+    'if type(__base.load) == "function" then __env.load = __wrapLoader(__base.load) end',
+    ...(isLuau ? [
+      'local __run = function(...)',
+      output,
+      'end',
+      '__base.setfenv(__run, __env)',
+      'local __ok, __err = __base.pcall(__run)'
+    ] : [
+      'local __chunk',
+      'if type(__base.setfenv) == "function" then',
+      '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + '))',
+      '  __base.setfenv(__chunk, __env)',
+      'else',
+      '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
+      'end',
+      'local __ok, __err = __base.pcall(__chunk)'
+    ]),
+    'if not __ok then __base.error(__err, 0) end',
+    'for __i = 1, #__seen do',
+    '  local __loaderInput = __seen[__i]',
+    '  if __loaderInput:find(' + JSON.stringify(secret) + ', 1, true) then __base.error("Original source reached load/loadstring", 0) end',
+    '  if #__loaderInput > 4096 then __base.error("Unexpectedly large dynamic loader input", 0) end',
+    'end',
+    'print("LOAD_HOOK_CHECK", #__seen)'
+  ].join(String.fromCharCode(10));
+
+  await writeFile(runnerPath, runner, 'utf8');
+  const execution = execFileSync(luaBin, [runnerPath], {
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 4 * 1024 * 1024
+  }).trim();
+  const outputLines = execution.split(String.fromCharCode(10));
+  assert.equal(outputLines.length, 2, 'loader-hook probe must print exactly two result lines');
+  assert.equal(outputLines[0], String(secret.length), 'loader-hook probe changed runtime output');
+  const loadCheckPrefix = 'LOAD_HOOK_CHECK' + String.fromCharCode(9);
+  assert.ok(outputLines[1].startsWith(loadCheckPrefix), 'loader-hook probe result line is malformed');
+  const loaderCount = Number(outputLines[1].slice(loadCheckPrefix.length));
+  assert.ok(Number.isSafeInteger(loaderCount) && loaderCount >= 0, 'loader-hook probe count must be a nonnegative integer');
+  process.stdout.write('PASS ' + luaBin + ' loader-hook-source-separation' + String.fromCharCode(10));
+}
+
 async function runWorker(source, language, mode = 'standard') {
   const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
   return await new Promise((resolve, reject) => {
@@ -723,6 +789,8 @@ try {
     'simple mode must not compile decrypted plaintext through loadstring');
   assert.ok(obfuscatorSource.includes("const cffPassCount = profile === 'simple'"),
     'the lightweight VM profile must select its own CFF budget');
+  assert.ok(obfuscatorSource.includes("prototype.soa.opcodes.length > 50000\n      ? 2\n      : 3;"),
+    'standard VM builds must use three CFF passes for regular scripts and two for huge scripts');
   assert.ok(obfuscatorSource.includes("if (profile !== 'simple') injectJunkCode(prototype);"),
     'the lightweight VM profile must avoid unnecessary junk instructions');
   assert.equal(SIMPLE_OBFUSCATOR_MAX_BYTES, 500 * 1024, 'simple mode limit must be exactly 500 KiB');
@@ -1042,6 +1110,8 @@ try {
     process.stdout.write('PASS ' + luaBin + ' loadfile-custom-environment\n');
   }
   }
+  await assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory);
+
   if (luaBin === 'lua5.1') {
   const largePayloadBytes = 384 * 1024;
   const largePayloadSource = 'local payload = "' + 'L'.repeat(largePayloadBytes) + '"; print(#payload)';

@@ -1,5 +1,5 @@
 // obfuscator.js
-// Thodev 1.0 - Node.js runtime adapted from the stable web core
+// Thodev 1.1 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -4386,9 +4386,7 @@ export async function obfuscateLua(source, options = {}) {
     ? 1
     : prototype.soa.opcodes.length > 50000
       ? 2
-      : prototype.soa.opcodes.length > 128
-        ? randomInteger(2, 3)
-        : 2;
+      : 3;
   flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
