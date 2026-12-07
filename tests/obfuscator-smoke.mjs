@@ -583,6 +583,7 @@ async function assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory) {
   const outputPath = join(temporaryDirectory, 'loader-hook-probe-obfuscated.lua');
   const runnerPath = join(temporaryDirectory, 'loader-hook-probe-runner.lua');
   await writeFile(outputPath, output, 'utf8');
+  const isLuau = luaBin.endsWith('/luau') || luaBin.toLowerCase() === 'luau.exe';
   const runner = [
     'local __base = _G',
     'local __seen = {}',
@@ -598,14 +599,22 @@ async function assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory) {
     'end',
     'if type(__base.loadstring) == "function" then __env.loadstring = __wrapLoader(__base.loadstring) end',
     'if type(__base.load) == "function" then __env.load = __wrapLoader(__base.load) end',
-    'local __chunk',
-    'if type(__base.setfenv) == "function" then',
-    '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + '))',
-    '  __base.setfenv(__chunk, __env)',
-    'else',
-    '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
-    'end',
-    'local __ok, __err = __base.pcall(__chunk)',
+    ...(isLuau ? [
+      'local __run = function(...)',
+      output,
+      'end',
+      '__base.setfenv(__run, __env)',
+      'local __ok, __err = __base.pcall(__run)'
+    ] : [
+      'local __chunk',
+      'if type(__base.setfenv) == "function" then',
+      '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + '))',
+      '  __base.setfenv(__chunk, __env)',
+      'else',
+      '  __chunk = assert(__base.loadfile(' + JSON.stringify(outputPath) + ', "t", __env))',
+      'end',
+      'local __ok, __err = __base.pcall(__chunk)'
+    ]),
     'if not __ok then __base.error(__err, 0) end',
     'for __i = 1, #__seen do',
     '  local __loaderInput = __seen[__i]',
@@ -628,8 +637,9 @@ async function assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory) {
   assert.ok(outputLines[1].startsWith(loadCheckPrefix), 'loader-hook probe result line is malformed');
   const loaderCount = Number(outputLines[1].slice(loadCheckPrefix.length));
   assert.ok(Number.isSafeInteger(loaderCount) && loaderCount >= 0, 'loader-hook probe count must be a nonnegative integer');
-  process.stdout.write('PASS ' + luaBin + ' loader-hook-source-separation\\n');
+  process.stdout.write('PASS ' + luaBin + ' loader-hook-source-separation' + String.fromCharCode(10));
 }
+
 async function runWorker(source, language, mode = 'standard') {
   const sourceBytes = Uint8Array.from(Buffer.from(source, 'utf8'));
   return await new Promise((resolve, reject) => {
