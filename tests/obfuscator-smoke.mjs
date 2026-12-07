@@ -717,8 +717,8 @@ try {
   assert.equal(simpleProgress.at(-1), 100, 'simple mode must complete its progress sequence');
   assert.ok(simpleProgress.every((value, index) => index === 0 || value >= simpleProgress[index - 1]),
     'simple mode progress must be monotonic');
-  assert.ok(simpleObfuscatorSource.includes("obfuscateLua(source, { ...options, profile: 'simple' })"),
-    'simple mode must share the custom VM compiler');
+  assert.ok(simpleObfuscatorSource.includes("obfuscateLua(source, { ...options, profile: 'simple', runtimeProtection: true })"),
+    'simple mode must share the custom VM compiler with runtime integrity checks enabled');
   assert.ok(!simpleObfuscatorSource.includes('loadstring('),
     'simple mode must not compile decrypted plaintext through loadstring');
   assert.ok(obfuscatorSource.includes("const cffPassCount = profile === 'simple'"),
