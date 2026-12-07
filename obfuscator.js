@@ -2880,7 +2880,7 @@ async function encodePayloadAlphabet(bytes, keys) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
 
   if (input.length >= 32768) {
-    if (input.length >= 524288) {
+    if (input.length >= 262144) {
       const nativeOutput = await encodePayloadAlphabetNative(input, keys);
       if (nativeOutput !== null && payloadAlphabetHasValidShape(nativeOutput, keys, input.length)) {
         if (process.env.TDEV_VM_ENCODER_VERIFY !== '1' || payloadAlphabetMatchesBytes(nativeOutput, input, keys)) {
