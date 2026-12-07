@@ -621,10 +621,13 @@ async function assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory) {
     timeout: 30000,
     maxBuffer: 4 * 1024 * 1024
   }).trim();
-  const outputLines = execution.split(/\\r?\\n/);
+  const outputLines = execution.split(String.fromCharCode(10));
   assert.equal(outputLines.length, 2, 'loader-hook probe must print exactly two result lines');
   assert.equal(outputLines[0], String(secret.length), 'loader-hook probe changed runtime output');
-  assert.match(outputLines[1], /^LOAD_HOOK_CHECK\\t\\d+$/, 'loader-hook probe result line is malformed');
+  const loadCheckPrefix = 'LOAD_HOOK_CHECK' + String.fromCharCode(9);
+  assert.ok(outputLines[1].startsWith(loadCheckPrefix), 'loader-hook probe result line is malformed');
+  const loaderCount = Number(outputLines[1].slice(loadCheckPrefix.length));
+  assert.ok(Number.isSafeInteger(loaderCount) && loaderCount >= 0, 'loader-hook probe count must be a nonnegative integer');
   process.stdout.write('PASS ' + luaBin + ' loader-hook-source-separation\\n');
 }
 async function runWorker(source, language, mode = 'standard') {
