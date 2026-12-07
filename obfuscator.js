@@ -2887,6 +2887,9 @@ async function encodePayloadAlphabet(bytes, keys) {
           return nativeOutput;
         }
       }
+      if (process.env.TDEV_VM_ENCODER_REQUIRED === '1') {
+        throw new Error('The required native payload encoder did not produce a valid payload.');
+      }
     }
 
     const wasmOutput = await encodePayloadAlphabetWasm(input, keys);
