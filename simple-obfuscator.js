@@ -4,7 +4,8 @@ const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const DECODE_BLOCK_SIZE = 128;
 const STREAM_MODULUS = 65521;
 const HASH_MODULUS = 2147483629;
-const OUTPUT_HEADER = '--// Obfuscator by thodev 1.0 [thodev.site]';
+const HASH_SECOND_MODULUS = 2147483587;
+const OUTPUT_HEADER = '--// Obfuscator by thodev 1.1 [thodev.site]';
 const SYMBOLS = ['@', '$', '[', ']', '!', '#', '%', '&', '(', ')', '+', '-', '0', '1', 'x', '2'];
 
 function randomIdentifier() {
@@ -69,13 +70,79 @@ function hiddenLuaErrorStatement(message) {
   return 'error(string.char(' + expressions.join(',') + '))';
 }
 
-function encodePayload(source, matrix, keys, schedules, initialStreamState) {
-  const bytes = Buffer.from(source, 'utf8');
+function lz77Compress(bytes) {
+  const length = bytes.length;
+  const heads = new Int32Array(65536);
+  const previous = new Int32Array(length);
+  heads.fill(-1);
+  previous.fill(-1);
+  const output = [];
+  const hash4 = index => (((bytes[index] << 16) ^ (bytes[index + 1] << 8) ^ bytes[index + 2] ^ (bytes[index + 3] << 4)) & 65535);
+  const flushLiterals = (start, end) => {
+    let cursor = start;
+    while (cursor < end) {
+      const count = Math.min(128, end - cursor);
+      output.push(count - 1);
+      for (let offset = 0; offset < count; offset++) output.push(bytes[cursor + offset]);
+      cursor += count;
+    }
+  };
+
+  let literalStart = 0;
+  let cursor = 0;
+  while (cursor < length) {
+    let bestLength = 0;
+    let bestDistance = 0;
+    if (cursor + 4 <= length) {
+      const hash = hash4(cursor);
+      let candidate = heads[hash];
+      let steps = 0;
+      const maxLength = Math.min(131, length - cursor);
+      while (candidate !== -1 && cursor - candidate <= 65536 && steps < 32) {
+        if (bytes[candidate] === bytes[cursor] && bytes[candidate + 1] === bytes[cursor + 1]) {
+          let matchLength = 2;
+          while (matchLength < maxLength && bytes[candidate + matchLength] === bytes[cursor + matchLength]) matchLength++;
+          if (matchLength >= 4 && matchLength > bestLength) {
+            bestLength = matchLength;
+            bestDistance = cursor - candidate;
+            if (matchLength === 131) break;
+          }
+        }
+        candidate = previous[candidate];
+        steps++;
+      }
+      if (bestLength >= 4) {
+        flushLiterals(literalStart, cursor);
+        const distance = bestDistance - 1;
+        output.push(128 + bestLength - 4, (distance >>> 8) & 255, distance & 255);
+        for (let offset = 0; offset < bestLength; offset++) {
+          const position = cursor + offset;
+          if (position + 4 <= length) {
+            const key = hash4(position);
+            previous[position] = heads[key];
+            heads[key] = position;
+          }
+        }
+        cursor += bestLength;
+        literalStart = cursor;
+        continue;
+      }
+      previous[cursor] = heads[hash];
+      heads[hash] = cursor;
+    }
+    cursor++;
+  }
+  flushLiterals(literalStart, length);
+  return Uint8Array.from(output);
+}
+
+function encodePayload(bytes, matrix, keys, schedules, initialStreamState, hashParameters) {
   const output = Buffer.allocUnsafe(bytes.length * 2);
   const [seedHigh, stepHigh, saltHigh, seedLow, stepLow, saltLow] = keys;
   const [highSchedule, lowSchedule] = schedules;
   let streamState = initialStreamState;
   let integrityHash = 19;
+  let integrityHash2 = hashParameters.seed;
 
   for (let index = 0; index < bytes.length; index++) {
     const value = bytes[index];
@@ -100,9 +167,10 @@ function encodePayload(source, matrix, keys, schedules, initialStreamState) {
       (index % 251)
     ) % STREAM_MODULUS;
     integrityHash = (integrityHash * 257 + value + (index % 251)) % HASH_MODULUS;
+    integrityHash2 = (integrityHash2 * hashParameters.multiplier + value + (((index + 1) * hashParameters.salt) % HASH_SECOND_MODULUS)) % HASH_SECOND_MODULUS;
   }
 
-  return { payload: output.toString('ascii'), integrityHash };
+  return { payload: output.toString('ascii'), integrityHash, integrityHash2 };
 }
 
 export function obfuscateSimpleLua(source, options = {}) {
@@ -132,9 +200,20 @@ export function obfuscateSimpleLua(source, options = {}) {
   ];
   const initialStreamState = randomInt(1, STREAM_MODULUS - 1);
   const matrix = createNibbleMatrix();
-  const encoded = encodePayload(source, matrix, keys, schedules, initialStreamState);
+  const originalBytes = Buffer.from(source, 'utf8');
+  const compressedBytes = lz77Compress(originalBytes);
+  const minimumSaving = Math.max(8, Math.ceil(originalBytes.length * 0.015));
+  const useCompression = compressedBytes.length + minimumSaving <= originalBytes.length;
+  const payloadBytes = useCompression ? compressedBytes : originalBytes;
+  const hashParameters = {
+    seed: randomInt(1, HASH_SECOND_MODULUS - 1),
+    multiplier: randomInt(257, 65521),
+    salt: randomInt(1, 65521)
+  };
+  const encoded = encodePayload(payloadBytes, matrix, keys, schedules, initialStreamState, hashParameters);
   const payload = encoded.payload;
   const expectedHash = encoded.integrityHash;
+  const expectedHash2 = encoded.integrityHash2;
 
   const names = Array.from({ length: 23 }, randomIdentifier);
   const [
@@ -147,6 +226,15 @@ export function obfuscateSimpleLua(source, options = {}) {
   const chunkEndName = randomIdentifier();
   const sourceName = randomIdentifier();
   const chunkName = randomIdentifier();
+  const hashTwoName = randomIdentifier();
+  const compressedName = randomIdentifier();
+  const decompressedBytesName = randomIdentifier();
+  const decompressedPartsName = randomIdentifier();
+  const readCursorName = randomIdentifier();
+  const writtenCountName = randomIdentifier();
+  const controlByteName = randomIdentifier();
+  const runLengthName = randomIdentifier();
+  const distanceName = randomIdentifier();
 
   const vmOpcodes = randomUniqueIntegers(4, 101, 997);
   const [opCheck, opRead, opFlush, opAdvance] = vmOpcodes;
@@ -178,6 +266,7 @@ export function obfuscateSimpleLua(source, options = {}) {
         blockName + '[#' + blockName + '+1]=' + valueName,
         streamStateName + '=' + streamStateName + '*33+' + valueName + '+' + highScheduleName + '[(' + byteIndexName + '%16)+1]+' + lowScheduleName + '[((' + byteIndexName + '*5)%16)+1]+(' + byteIndexName + '%251);' + streamStateName + '=' + streamStateName + '%' + STREAM_MODULUS,
         hashName + '=' + hashName + '*257+' + valueName + '+(' + byteIndexName + '%251);' + hashName + '=' + hashName + '%' + HASH_MODULUS,
+        hashTwoName + '=' + hashTwoName + '*' + hashParameters.multiplier + '+' + valueName + '+(((' + byteIndexName + '+1)*' + hashParameters.salt + ')%' + HASH_SECOND_MODULUS + ');' + hashTwoName + '=' + hashTwoName + '%' + HASH_SECOND_MODULUS,
         positionName + '=' + positionName + '+2',
         byteIndexName + '=' + byteIndexName + '+1',
         'end',
@@ -216,7 +305,7 @@ export function obfuscateSimpleLua(source, options = {}) {
     {
       opcode: sealCheckOpcode,
       statements: [
-        'if ' + hashName + '~=' + expectedHash + ' then',
+        'if ' + hashName + '~=' + expectedHash + ' or ' + hashTwoName + '~=' + expectedHash2 + ' then',
         hiddenLuaErrorStatement('Symbol payload integrity check failed'),
         'end',
         sealPositionName + '=' + sealPositionName + '+1'
@@ -253,6 +342,7 @@ export function obfuscateSimpleLua(source, options = {}) {
     'local ' + byteIndexName + '=0',
     'local ' + streamStateName + '=' + initialStreamState,
     'local ' + hashName + '=19',
+    'local ' + hashTwoName + '=' + hashParameters.seed,
     'local ' + sourceName,
     'while ' + vmActiveName + '~=0 do',
     'local ' + vmOpcodeName + '=' + vmProgramName + '[' + vmPositionName + ']'
@@ -278,6 +368,34 @@ export function obfuscateSimpleLua(source, options = {}) {
     statements.push(...handler.statements);
   }
   statements.push('else', sealActiveName + '=0', 'end', 'end');
+  statements.push(decodedName + '=nil', blockName + '=nil');
+  if (useCompression) {
+    statements.push(
+      'local ' + compressedName + '=' + sourceName,
+      sourceName + '=nil',
+      'local ' + decompressedBytesName + '={}',
+      'local ' + readCursorName + '=1;local ' + writtenCountName + '=0',
+      'local ' + controlByteName + ';local ' + runLengthName + ';local ' + distanceName,
+      'while ' + readCursorName + '<=#' + compressedName + ' do',
+      controlByteName + '=string.byte(' + compressedName + ',' + readCursorName + ');' + readCursorName + '=' + readCursorName + '+1',
+      'if ' + controlByteName + '<128 then',
+      runLengthName + '=' + controlByteName + '+1',
+      'if ' + readCursorName + '+' + runLengthName + '-1>#' + compressedName + ' then ' + hiddenLuaErrorStatement('Invalid compressed payload') + ' end',
+      'for __lzI=1,' + runLengthName + ' do ' + writtenCountName + '=' + writtenCountName + '+1;' + decompressedBytesName + '[' + writtenCountName + ']=string.byte(' + compressedName + ',' + readCursorName + ');' + readCursorName + '=' + readCursorName + '+1 end',
+      'else',
+      'if ' + readCursorName + '+1>#' + compressedName + ' then ' + hiddenLuaErrorStatement('Invalid compressed payload') + ' end',
+      distanceName + '=string.byte(' + compressedName + ',' + readCursorName + ')*256+string.byte(' + compressedName + ',' + readCursorName + '+1)+1',
+      readCursorName + '=' + readCursorName + '+2;' + runLengthName + '=' + controlByteName + '-124',
+      'if ' + distanceName + '>' + writtenCountName + ' then ' + hiddenLuaErrorStatement('Invalid compressed payload') + ' end',
+      'for __lzI=1,' + runLengthName + ' do ' + writtenCountName + '=' + writtenCountName + '+1;' + decompressedBytesName + '[' + writtenCountName + ']=' + decompressedBytesName + '[' + writtenCountName + '-' + distanceName + '] end',
+      'end',
+      'end',
+      'if ' + writtenCountName + '~=' + originalBytes.length + ' then ' + hiddenLuaErrorStatement('Invalid compressed payload') + ' end',
+      'local ' + decompressedPartsName + '={};for __lzStart=1,' + writtenCountName + ',64 do local __lzEnd=__lzStart+63;if __lzEnd>' + writtenCountName + ' then __lzEnd=' + writtenCountName + ' end;' + decompressedPartsName + '[#' + decompressedPartsName + '+1]=string.char((table.unpack or unpack)(' + decompressedBytesName + ',__lzStart,__lzEnd)) end',
+      sourceName + '=table.concat(' + decompressedPartsName + ')',
+      compressedName + '=nil;' + decompressedBytesName + '=nil;' + decompressedPartsName + '=nil;' + readCursorName + '=nil;' + writtenCountName + '=nil;' + controlByteName + '=nil;' + runLengthName + '=nil;' + distanceName + '=nil'
+    );
+  }
   statements.push(
     'local ' + environmentName + '=getfenv and getfenv(1) or _ENV',
     'local ' + loaderName + '=loadstring',
@@ -288,6 +406,7 @@ export function obfuscateSimpleLua(source, options = {}) {
     'else',
     chunkName + '=load(' + sourceName + ',nil,"t",' + environmentName + ')',
     'end',
+    sourceName + '=nil',
     'if not ' + chunkName + ' then ' + hiddenLuaErrorStatement('Unable to load protected chunk') + ' end',
     'return ' + chunkName + '(...)'
   );
