@@ -45,7 +45,7 @@ const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.4';
+const BOT_BUILD = '1.5';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const SIMPLE_MODAL_CUSTOM_ID = 'thodev_obfuscate_simple_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
@@ -59,7 +59,7 @@ const ERROR_COLOR = 0x393A41;
 const LARGE_FILE_COLOR = 0x91BCE8;
 const ALLOWED_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
 const MAX_CONCURRENT_LIGHT_JOBS = Math.max(1, Math.min(2, Number.parseInt(
-  process.env.TDEV_MAX_CONCURRENT_JOBS || '2', 10
+  process.env.TDEV_MAX_CONCURRENT_JOBS || '1', 10
 ) || 2));
 const MAX_QUEUED_JOBS = Math.max(1, Math.min(30, Number.parseInt(process.env.TDEV_MAX_QUEUED_JOBS || '12', 10) || 12));
 const PROGRESS_EDIT_INTERVAL_MS = 1200;
@@ -77,8 +77,8 @@ const HELP_TEXT = [
   '• Lua 5.1',
   '',
   '**Obfuscator Usage:**',
-  '• `/obfuscate`: choose `Upload File` or `Input Code` for the full VM obfuscator (maximum upload 10 MB).',
-  '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (maximum upload 500 KB).',
+  '• `/obfuscate`: choose `Upload File (Recommend)` or `Input Code` for the full VM obfuscator (maximum upload 10 MB).',
+  '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (recommended upload: `Upload File (Recommend)`) (maximum upload 500 KB).',
   '• Both commands accept `.lua`, `.luau` or `.txt` uploads and also support `Input Code`.',
   '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
   '• Send `+obfvf` and accept the Terms of Service to receive 5 free credits.',
@@ -100,7 +100,7 @@ const commands = [
           .setDescription('Choose Upload File or Input Code.')
           .setRequired(true)
           .addChoices(
-            { name: 'Upload File', value: 'file' },
+            { name: 'Upload File (Recommend)', value: 'file' },
             { name: 'Input Code', value: 'input' }
           )
       )
@@ -122,7 +122,7 @@ const commands = [
           .setDescription('Choose Upload File or Input Code.')
           .setRequired(true)
           .addChoices(
-            { name: 'Upload File', value: 'file' },
+            { name: 'Upload File (Recommend)', value: 'file' },
             { name: 'Input Code', value: 'input' }
           )
       )
@@ -1498,7 +1498,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!await requireAcceptedTerms(interaction)) return;
 
       const rawSource = interaction.fields.getTextInputValue('source');
-      if (rawSource.length >= INPUT_CODE_MAX_LENGTH) {
+      if (rawSource.length > INPUT_CODE_MAX_LENGTH) {
         await sendCannotProcess(interaction, 'Input Code has reached Discord’s 4,000-character limit. The pasted script may be incomplete; use Upload File for the full source.');
         return;
       }
