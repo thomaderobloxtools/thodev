@@ -707,7 +707,8 @@ try {
   const payloadEnd = simpleOutput.indexOf('";local ', payloadStart);
   assert.ok(payloadStart >= 2 && payloadEnd > payloadStart, 'symbol payload must be emitted as the first local string');
   const symbolPayload = simpleOutput.slice(payloadStart, payloadEnd);
-  const simpleAlphabet = ['@', '
+  const simpleAlphabet = ['@', '$', '[', ']', '!', '#', '%', '&', '(', ')', '+', '-', '0', '1', 'x', '2'];
+  assert.ok(Array.from(symbolPayload).every(character => simpleAlphabet.includes(character)), 'payload must use only the 16-symbol alphabet');
   assert.equal(symbolPayload.length, Buffer.byteLength(simpleSource, 'utf8') * 2, 'each source byte must map to two symbol characters');
   for (const symbol of simpleAlphabet) {
     assert.ok(simpleOutput.includes('[' + symbol.charCodeAt(0) + ']='), 'symbol lookup table must include ' + symbol);
