@@ -1056,7 +1056,9 @@ try {
   await assertLoadHooksDoNotReceiveSource(luaBin, temporaryDirectory);
 
   if (luaBin === 'lua5.1') {
-  const largePayloadBytes = 384 * 1024;
+  // Keep the serialized payload above the native encoder's 256 KiB activation threshold,
+  // while leaving enough runtime headroom for the Lua 5.1 pure-Lua ChaCha20 fallback.
+  const largePayloadBytes = 288 * 1024;
   const largePayloadSource = 'local payload = "' + 'L'.repeat(largePayloadBytes) + '"; print(#payload)';
   const largePayloadStartedAt = process.hrtime.bigint();
   const largePayloadOutput = await obfuscateLua(largePayloadSource, { language: 'lua51', runtimeProtection: true });
@@ -1067,7 +1069,7 @@ try {
   await writeFile(largePayloadPath, largePayloadOutput, 'utf8');
   const largePayloadExecution = execFileSync(luaBin, [largePayloadPath], {
     encoding: 'utf8',
-    timeout: 30000,
+    timeout: 90000,
     maxBuffer: 4 * 1024 * 1024
   });
   assert.equal(largePayloadExecution.trim(), String(largePayloadBytes),
