@@ -70,8 +70,8 @@ jobs:
           node --check index.js
           node --check download-signal.js
           node --check obfuscator.js
+          node --check payload-cipher.js
           node --check obfuscate-worker.js
-          node --check simple-obfuscator.js
           node --check bot-runtime-policy.js
           node --check tos-store.js
           node --check tests/obfuscator-smoke.mjs
@@ -86,6 +86,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -104,8 +106,8 @@ jobs:
           node --check index.js
           node --check download-signal.js
           node --check obfuscator.js
+          node --check payload-cipher.js
           node --check obfuscate-worker.js
-          node --check simple-obfuscator.js
           node --check bot-runtime-policy.js
           node --check tos-store.js
           node --check tests/obfuscator-smoke.mjs

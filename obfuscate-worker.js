@@ -2,7 +2,6 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { TextDecoder } from 'node:util';
 import { createHash } from 'node:crypto';
 import { obfuscateLua } from './obfuscator.js';
-import { obfuscateSimpleLua } from './simple-obfuscator.js';
 
 let sourceBytes = null;
 let sourceSha256 = null;
@@ -19,8 +18,7 @@ try {
   sourceBytes = Buffer.byteLength(source, 'utf8');
   sourceSha256 = createHash('sha256').update(source, 'utf8').digest('hex');
 
-  const obfuscator = workerData.mode === 'simple' ? obfuscateSimpleLua : obfuscateLua;
-  const output = await obfuscator(source, {
+  const output = await obfuscateLua(source, {
     runtimeProtection: true,
     language: workerData.language || 'auto',
     onProgress(progress) {
