@@ -1,5 +1,5 @@
 // obfuscator.js
-// Thodev 1.1 - Node.js runtime adapted from the stable web core
+// Thodev 1.1.1 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -4166,7 +4166,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.1 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.1.1 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -4355,7 +4355,6 @@ export async function obfuscateLua(source, options = {}) {
   activeBootstrapErrorCodes = createBuildBootstrapErrorCodes();
   try {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const profile = options.profile === 'simple' ? 'simple' : 'standard';
   let tokens;
   try {
     tokens = tokenizeLua(source, { language: options && options.language });
@@ -4382,16 +4381,12 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  const cffPassCount = profile === 'simple'
-    ? 1
-    : prototype.soa.opcodes.length > 50000
-      ? 2
-      : 3;
+  const cffPassCount = prototype.soa.opcodes.length > 50000 ? 2 : 3;
   flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
-  if (profile !== 'simple') injectJunkCode(prototype);
+  injectJunkCode(prototype);
   reportProgress(58);
   const opcodeMaps = createDualOpcodeMaps();
   const buckets = {
