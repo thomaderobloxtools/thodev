@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obfuscateLua, createPayloadRegionAuthentication } from '../obfuscator.js';
+import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeInputCode } from '../input-normalizer.js';
@@ -22,6 +23,22 @@ import {
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
+const fromHex = value => Uint8Array.from(value.match(/../g), pair => Number.parseInt(pair, 16));
+const chachaVectorKey = fromHex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f');
+const chachaVectorNonce = fromHex('000000090000004a00000000');
+const chachaVectorOutput = chacha20Xor(new Uint8Array(64), chachaVectorKey, chachaVectorNonce, 1);
+assert.equal(
+  Buffer.from(chachaVectorOutput).toString('hex'),
+  '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
+  'ChaCha20 must match the RFC 8439 block-function test vector'
+);
+const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.1.1 authenticated VM payload round trip 🌌');
+assert.deepEqual(
+  chacha20Xor(chacha20Xor(chachaRoundTripInput, chachaVectorKey, chachaVectorNonce), chachaVectorKey, chachaVectorNonce),
+  chachaRoundTripInput,
+  'ChaCha20 encryption and decryption must be symmetric'
+);
+
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const workerSource = await readFile(new URL('../obfuscate-worker.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
@@ -34,6 +51,11 @@ assert.ok(obfuscatorSource.includes('c.operandLayout = [1, 2, 3, 4]'), 'each pro
 assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
 assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
 assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
+assert.ok(obfuscatorSource.includes('chacha20Xor(packed, keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
+assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
+assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
+assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 50000 ? 2 : 3;'), 'full VM must apply three CFF passes to normal scripts and two to very large scripts');
+assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);'), 'all full VM builds must receive junk-instruction injection');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('obfuscate-simple'), 'the retired /obfuscate-simple command must not be registered or routed');
 assert.ok(!workerSource.includes('simple-obfuscator') && !workerSource.includes('workerData.mode'), 'worker must expose only the full VM path');
