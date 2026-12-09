@@ -51,7 +51,7 @@ assert.ok(obfuscatorSource.includes('c.operandLayout = [1, 2, 3, 4]'), 'each pro
 assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
 assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
 assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
-assert.ok(obfuscatorSource.includes('chacha20Xor(packed, keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
+assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
 assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 50000 ? 2 : 3;'), 'full VM must apply three CFF passes to normal scripts and two to very large scripts');
