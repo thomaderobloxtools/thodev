@@ -32,7 +32,7 @@ const CREDIT_ADMIN_ID = '1141686701413126174';
 const DATA_DIRECTORY = resolve(process.env.TDEV_DATA_DIR?.trim() || 'data');
 const CREDIT_STORE_PATH = join(DATA_DIRECTORY, 'credits.json');
 const REGISTERED_GUILDS_PATH = join(DATA_DIRECTORY, 'registered-command-guilds.json');
-const CREDIT_COSTS = Object.freeze({ standard: 2, simple: 1 });
+const OBFUSCATE_CREDIT_COST = 2;
 const STARTER_CREDITS = 5;
 const DAILY_CREDIT_AMOUNT = 5;
 const DAILY_CREDIT_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -41,13 +41,11 @@ const MAX_CREDIT_BALANCE = 1000000000;
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN?.trim();
 const CLIENT_ID = process.env.CLIENT_ID?.trim();
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
-const MAX_SIMPLE_SOURCE_BYTES = 500 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
 const BOT_BUILD = '1.5';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
-const SIMPLE_MODAL_CUSTOM_ID = 'thodev_obfuscate_simple_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
 const TOS_COMMAND = '+obfvf';
 const TOS_BUTTON_PREFIX = 'thodev_tos';
@@ -78,12 +76,11 @@ const HELP_TEXT = [
   '',
   '**Obfuscator Usage:**',
   '• `/obfuscate`: choose `Upload File (Recommend)` or `Input Code` for the full VM obfuscator (maximum upload 10 MB).',
-  '• `/obfuscate-simple`: a lightweight numeric-payload mode for smaller scripts (recommended upload: `Upload File (Recommend)`) (maximum upload 500 KB).',
-  '• Both commands accept `.lua`, `.luau` or `.txt` uploads and also support `Input Code`.',
+  '• `/obfuscate` accepts `.lua`, `.luau` or `.txt` uploads and also supports `Input Code`.',
   '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
   '• Send `+obfvf` and accept the Terms of Service to receive 5 free credits.',
   '• Verified users automatically receive 5 additional credits every 24 hours.',
-  '• `/obfuscate` costs 2 credits per successful output; `/obfuscate-simple` costs 1 credit.',
+  '• `/obfuscate` costs 2 credits per successful output.',
   '• Your credit balance is saved between bot restarts.'
 ].join('\n');
 
@@ -108,28 +105,6 @@ const commands = [
         option
           .setName('file')
           .setDescription('Attach a .lua, .luau or .txt file when Upload File is selected.')
-          .setRequired(false)
-          .setFileTypes('.lua', '.luau', '.txt')
-      )
-  ),
-  guildCommandSettings(
-    new SlashCommandBuilder()
-      .setName('obfuscate-simple')
-      .setDescription('Lightweight obfuscation for small Lua or Luau scripts.')
-      .addStringOption(option =>
-        option
-          .setName('option')
-          .setDescription('Choose Upload File or Input Code.')
-          .setRequired(true)
-          .addChoices(
-            { name: 'Upload File (Recommend)', value: 'file' },
-            { name: 'Input Code', value: 'input' }
-          )
-      )
-      .addAttachmentOption(option =>
-        option
-          .setName('file')
-          .setDescription('Attach a .lua, .luau or .txt file (maximum 500 KB).')
           .setRequired(false)
           .setFileTypes('.lua', '.luau', '.txt')
       )
@@ -926,7 +901,7 @@ async function downloadSource(attachment, allowedBytes, signal = null) {
   }
 }
 
-function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, mode = 'standard', control = null) {
+function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, control = null) {
   return new Promise((resolve, reject) => {
     if (control?.cancelled) {
       reject(createAbortError(control.progress));
@@ -942,8 +917,7 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
       workerData: {
         sourceBytes: transferableBytes,
-        language,
-        mode
+        language
       },
       transferList: [transferableBytes.buffer],
       resourceLimits: workerResourceLimitsFor(estimatedBytes)
@@ -1049,8 +1023,8 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
 }
 
 
-async function requireAvailableCredits(interaction, mode) {
-  const cost = CREDIT_COSTS[mode] || CREDIT_COSTS.standard;
+async function requireAvailableCredits(interaction) {
+  const cost = OBFUSCATE_CREDIT_COST;
 
   try {
     await grantStarterCredits(interaction.user.id);
@@ -1078,8 +1052,8 @@ async function requireAvailableCredits(interaction, mode) {
   }
 }
 
-async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0, mode = 'standard') {
-  const creditCost = CREDIT_COSTS[mode] || CREDIT_COSTS.standard;
+async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0) {
+  const creditCost = OBFUSCATE_CREDIT_COST;
   let creditReserved = false;
 
   try {
@@ -1171,7 +1145,6 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
         language,
         queueProgress,
         estimatedSourceBytes,
-        mode,
         control
       );
       const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
@@ -1286,7 +1259,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     control.cancelWorker = null;
   }
 }
-function createInputModal(mode = 'standard') {
+function createInputModal() {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
     .setLabel('Lua/Luau code (max 4,000 chars)')
@@ -1297,7 +1270,7 @@ function createInputModal(mode = 'standard') {
     .setRequired(true);
 
   return new ModalBuilder()
-    .setCustomId(mode === 'simple' ? SIMPLE_MODAL_CUSTOM_ID : MODAL_CUSTOM_ID)
+    .setCustomId(MODAL_CUSTOM_ID)
     .setTitle('Input Code')
     .addComponents(
       new ActionRowBuilder().addComponents(sourceInput)
@@ -1314,7 +1287,7 @@ client.once(Events.ClientReady, readyClient => {
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Thodev ' + BOT_BUILD + ' | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
+  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.1.1 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
   console.log('Bot status: Obfuscator Lua');
 });
 
@@ -1493,7 +1466,7 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    if (interaction.isModalSubmit() && [MODAL_CUSTOM_ID, SIMPLE_MODAL_CUSTOM_ID].includes(interaction.customId)) {
+    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
       if (!interaction.inGuild()) return;
       if (!await requireAcceptedTerms(interaction)) return;
 
@@ -1509,13 +1482,11 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      const mode = interaction.customId === SIMPLE_MODAL_CUSTOM_ID ? 'simple' : 'standard';
       await processObfuscation(
         interaction,
         async () => Uint8Array.from(Buffer.from(source, 'utf8')),
         'auto',
-        Buffer.byteLength(source, 'utf8'),
-        mode
+        Buffer.byteLength(source, 'utf8')
       );
       return;
     }
@@ -1529,8 +1500,7 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    if (!['obfuscate', 'obfuscate-simple'].includes(interaction.commandName)) return;
-    const mode = interaction.commandName === 'obfuscate-simple' ? 'simple' : 'standard';
+    if (interaction.commandName !== 'obfuscate') return;
 
     const choice = interaction.options.getString('option', true);
     const attachment = interaction.options.getAttachment('file');
@@ -1541,8 +1511,8 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      if (!await requireAvailableCredits(interaction, mode)) return;
-      await interaction.showModal(createInputModal(mode));
+      if (!await requireAvailableCredits(interaction)) return;
+      await interaction.showModal(createInputModal());
       return;
     }
 
@@ -1559,7 +1529,7 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
-      const sourceLimit = mode === 'simple' ? MAX_SIMPLE_SOURCE_BYTES : MAX_SOURCE_BYTES;
+      const sourceLimit = MAX_SOURCE_BYTES;
       const discordLimit = Number(interaction.attachmentSizeLimit) || sourceLimit;
       const allowedBytes = Math.min(sourceLimit, discordLimit);
 
@@ -1572,8 +1542,7 @@ client.on(Events.InteractionCreate, async interaction => {
         interaction,
         signal => downloadSource(attachment, allowedBytes, signal),
         extension === '.luau' ? 'luau' : 'auto',
-        attachment.size,
-        mode
+        attachment.size
       );
     }
   } catch (error) {
