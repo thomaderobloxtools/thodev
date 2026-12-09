@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHmac, randomFillSync } from 'node:crypto';
+import { chacha20Xor } from './payload-cipher.js';
 
 // ============================================================
 // UTILS
@@ -3819,10 +3820,11 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const runtimeProtection = runtimeOptions.runtimeProtection !== false;
   const reportProgress = typeof runtimeOptions.onProgress === 'function' ? runtimeOptions.onProgress : () => {};
   const packed = serializePrototype(prototype, opcodeMaps, keys);
+  const encryptedPacked = chacha20Xor(packed, keys.payloadCipher.key, keys.payloadCipher.nonce, 1);
   reportProgress(70);
   const inverseSBox = new Array(256);
   for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
-  const encodedPayload = await encodePayloadAlphabet(packed, keys);
+  const encodedPayload = await encodePayloadAlphabet(encryptedPacked, keys);
   const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
   reportProgress(80);
   const previousBootstrapLiteralPool = activeBootstrapLiteralPool;
@@ -3843,10 +3845,35 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     return xorByte(value, (inverseSBoxKey + position * 37 + position * position * 11) % 256);
   });
   const integrityHash = calculateHash(prototype, opcodeMaps, keys);
-  const [payloadChecksumA, payloadChecksumB] = calculatePayloadChecksum(packed, keys);
+  const [payloadChecksumA, payloadChecksumB] = calculatePayloadChecksum(encryptedPacked, keys);
   const { W0, W1, W2, W3, dseed } = keys.stream;
   const { sA, sB, sC, sD } = keys.seeds;
   const { strings: canaries, values: puzzleValues } = keys.puzzles;
+  const chachaKeyWords = Array.from({ length: 8 }, (_, index) => {
+    const offset = index * 4;
+    return (keys.payloadCipher.key[offset] |
+      (keys.payloadCipher.key[offset + 1] << 8) |
+      (keys.payloadCipher.key[offset + 2] << 16) |
+      (keys.payloadCipher.key[offset + 3] << 24)) >>> 0;
+  });
+  const chachaNonceWords = Array.from({ length: 3 }, (_, index) => {
+    const offset = index * 4;
+    return (keys.payloadCipher.nonce[offset] |
+      (keys.payloadCipher.nonce[offset + 1] << 8) |
+      (keys.payloadCipher.nonce[offset + 2] << 16) |
+      (keys.payloadCipher.nonce[offset + 3] << 24)) >>> 0;
+  });
+  const chachaLuaNumber = value => encodeNumberExpression(value, runtimeProtection);
+  const payloadChaChaRuntime = [
+    'local __CCK={' + chachaKeyWords.map(chachaLuaNumber).join(',') + '}',
+    'local __CCN={' + chachaNonceWords.map(chachaLuaNumber).join(',') + '}',
+    'local function __CCQ(s,a,b,c,d)s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__x32(s[d],s[a]),16);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__x32(s[b],s[c]),12);s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__x32(s[d],s[a]),8);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__x32(s[b],s[c]),7)end',
+    'local function __CCB(counter)local st={' +
+      [1634760805,857760878,2036477234,1797285236].map(chachaLuaNumber).join(',') +
+      ',__CCK[1],__CCK[2],__CCK[3],__CCK[4],__CCK[5],__CCK[6],__CCK[7],__CCK[8],counter,__CCN[1],__CCN[2],__CCN[3]};local w={};for i=1,16 do w[i]=st[i]end;for r=1,10 do __CCQ(w,1,5,9,13);__CCQ(w,2,6,10,14);__CCQ(w,3,7,11,15);__CCQ(w,4,8,12,16);__CCQ(w,1,6,11,16);__CCQ(w,2,7,12,13);__CCQ(w,3,8,9,14);__CCQ(w,4,5,10,15)end;local out={};for i=1,16 do local v=(w[i]+st[i])%4294967296;local p=(i-1)*4;out[p+1]=__char(v%256);out[p+2]=__char(__floor(v/256)%256);out[p+3]=__char(__floor(v/65536)%256);out[p+4]=__char(__floor(v/16777216)%256)end;return __concat(out)end',
+    'local function __CCX(data)local out={};local block=0;for offset=1,#data,64 do local pad=__CCB(block+1);local count=#data-offset+1;if count>64 then count=64 end;local part={};for j=1,count do part[j]=__char(__x32(__byte(data,offset+j-1),__byte(pad,j)))end;out[#out+1]=__concat(part);block=block+1 end;return __concat(out)end',
+    '__raw=__CCX(__raw);__CCK=nil;__CCN=nil;__CCQ=nil;__CCB=nil;__CCX=nil'
+  ].join(';');
 
   // checksum canary (kiểm tra tính nguyên vẹn của string.byte/char)
   const canaryStr = canaries[0];
@@ -4059,6 +4086,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3];__dec[__pi]=__char(__plain)',
     'end',
     'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__SINV=nil;__SI=nil;__ALOOK=nil;__ALPH=nil;__ksCache=nil;__ksBIdx=nil;__ksb=nil;__W0=nil;__W1=nil;__W2=nil;__W3=nil;__DSEED=nil;__K5=nil',
+    payloadChaChaRuntime,
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
     'local function __rp()',
@@ -4413,6 +4441,11 @@ export async function obfuscateLua(source, options = {}) {
     buckets,
     puzzles
   };
+  const payloadCipherKey = new Uint8Array(32);
+  const payloadCipherNonce = new Uint8Array(12);
+  randomFillSync(payloadCipherKey);
+  randomFillSync(payloadCipherNonce);
+  keys.payloadCipher = { key: payloadCipherKey, nonce: payloadCipherNonce };
   keys.capsule = createKeyCapsule(keys, seeds);
   keys.stream = computeStreamKeys(keys);
   reportProgress(66);
