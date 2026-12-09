@@ -3867,7 +3867,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const payloadChaChaRuntime = [
     'local __CCK={' + chachaKeyWords.map(chachaLuaNumber).join(',') + '}',
     'local __CCN={' + chachaNonceWords.map(chachaLuaNumber).join(',') + '}',
-    'local __CCNIB=nil;local __CCXOR=__x32;if not (__bitlib and __bitlib.bxor) then __CCNIB={};for a=0,15 do local row={};for b=0,15 do local x,y,z,p=a,b,0,1;for q=1,4 do local u=x%2;local v=y%2;if u~=v then z=z+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;row[b]=z end;__CCNIB[a]=row end;__CCXOR=function(a,b)a=__floor(a)%4294967296;b=__floor(b)%4294967296;local z,p=0,1;for q=1,8 do z=z+__CCNIB[a%16][b%16]*p;a=__floor(a/16);b=__floor(b/16);p=p*16 end;return z end end',
+    'local __CCNIB=nil;local __CCXOR=__x32;if not (__bitlib and __bitlib.bxor) then __CCNIB={};for a=0,15 do local row={};for b=0,15 do local x,y,z,p=a,b,0,1;for q=1,4 do local u=x%2;local v=y%2;if u~=v then z=z+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;row[b]=z end;__CCNIB[a]=row end;__CCXOR=function(a,b)a=__floor(a)%4294967296;b=__floor(b)%4294967296;if a<256 and b<256 then return __CCNIB[a%16][b%16]+16*__CCNIB[__floor(a/16)][__floor(b/16)] end;local z,p=0,1;for q=1,8 do z=z+__CCNIB[a%16][b%16]*p;a=__floor(a/16);b=__floor(b/16);p=p*16 end;return z end end',
     'local function __CCQ(s,a,b,c,d)s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__CCXOR(s[d],s[a]),16);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__CCXOR(s[b],s[c]),12);s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__CCXOR(s[d],s[a]),8);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__CCXOR(s[b],s[c]),7)end',
     'local function __CCB(counter)local st={' +
       [1634760805,857760878,2036477234,1797285236].map(chachaLuaNumber).join(',') +
