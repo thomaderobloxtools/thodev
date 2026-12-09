@@ -3867,12 +3867,13 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const payloadChaChaRuntime = [
     'local __CCK={' + chachaKeyWords.map(chachaLuaNumber).join(',') + '}',
     'local __CCN={' + chachaNonceWords.map(chachaLuaNumber).join(',') + '}',
-    'local function __CCQ(s,a,b,c,d)s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__x32(s[d],s[a]),16);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__x32(s[b],s[c]),12);s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__x32(s[d],s[a]),8);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__x32(s[b],s[c]),7)end',
+    'local __CCNIB=nil;local __CCXOR=__x32;if not (__bitlib and __bitlib.bxor) then __CCNIB={};for a=0,15 do local row={};for b=0,15 do local x,y,z,p=a,b,0,1;for q=1,4 do local u=x%2;local v=y%2;if u~=v then z=z+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;row[b]=z end;__CCNIB[a]=row end;__CCXOR=function(a,b)a=__floor(a)%4294967296;b=__floor(b)%4294967296;local z,p=0,1;for q=1,8 do z=z+__CCNIB[a%16][b%16]*p;a=__floor(a/16);b=__floor(b/16);p=p*16 end;return z end end',
+    'local function __CCQ(s,a,b,c,d)s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__CCXOR(s[d],s[a]),16);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__CCXOR(s[b],s[c]),12);s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__CCXOR(s[d],s[a]),8);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__CCXOR(s[b],s[c]),7)end',
     'local function __CCB(counter)local st={' +
       [1634760805,857760878,2036477234,1797285236].map(chachaLuaNumber).join(',') +
       ',__CCK[1],__CCK[2],__CCK[3],__CCK[4],__CCK[5],__CCK[6],__CCK[7],__CCK[8],counter,__CCN[1],__CCN[2],__CCN[3]};local w={};for i=1,16 do w[i]=st[i]end;for r=1,10 do __CCQ(w,1,5,9,13);__CCQ(w,2,6,10,14);__CCQ(w,3,7,11,15);__CCQ(w,4,8,12,16);__CCQ(w,1,6,11,16);__CCQ(w,2,7,12,13);__CCQ(w,3,8,9,14);__CCQ(w,4,5,10,15)end;local out={};for i=1,16 do local v=(w[i]+st[i])%4294967296;local p=(i-1)*4;out[p+1]=__char(v%256);out[p+2]=__char(__floor(v/256)%256);out[p+3]=__char(__floor(v/65536)%256);out[p+4]=__char(__floor(v/16777216)%256)end;return __concat(out)end',
     'local function __CCX(data)local out={};local block=0;for offset=1,#data,64 do local pad=__CCB(block+1);local count=#data-offset+1;if count>64 then count=64 end;local part={};for j=1,count do part[j]=__char(__x32(__byte(data,offset+j-1),__byte(pad,j)))end;out[#out+1]=__concat(part);block=block+1 end;return __concat(out)end',
-    '__raw=__CCX(__raw);__CCK=nil;__CCN=nil;__CCQ=nil;__CCB=nil;__CCX=nil'
+    '__raw=__CCX(__raw);__CCK=nil;__CCN=nil;__CCNIB=nil;__CCXOR=nil;__CCQ=nil;__CCB=nil;__CCX=nil'
   ].join(';');
 
   // checksum canary (kiểm tra tính nguyên vẹn của string.byte/char)
