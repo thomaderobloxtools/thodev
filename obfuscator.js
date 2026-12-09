@@ -3820,7 +3820,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const runtimeProtection = runtimeOptions.runtimeProtection !== false;
   const reportProgress = typeof runtimeOptions.onProgress === 'function' ? runtimeOptions.onProgress : () => {};
   const packed = serializePrototype(prototype, opcodeMaps, keys);
-  const encryptedPacked = chacha20Xor(packed, keys.payloadCipher.key, keys.payloadCipher.nonce, 1);
+  const encryptedPacked = chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1);
   reportProgress(70);
   const inverseSBox = new Array(256);
   for (let i = 0; i < 256; i++) inverseSBox[keys.payloadSBox[i]] = i;
