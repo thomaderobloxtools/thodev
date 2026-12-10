@@ -81,7 +81,7 @@ assert.equal(
   '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
   'ChaCha20 must match the RFC 8439 block-function test vector'
 );
-const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.1.1 authenticated VM payload round trip 🌌');
+const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.1.2 authenticated VM payload round trip 🌌');
 assert.deepEqual(
   chacha20Xor(chacha20Xor(chachaRoundTripInput, chachaVectorKey, chachaVectorNonce), chachaVectorKey, chachaVectorNonce),
   chachaRoundTripInput,
@@ -96,7 +96,7 @@ assert.ok(obfuscatorSource.includes('storedGuard+__layoutMix'), 'opcode key must
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
 assert.ok((obfuscatorSource.match(/flowGuard \+ layoutMix/g) || []).length >= 2, 'serializer and prototype hash must use the same layout-bound opcode mask');
-assert.ok(obfuscatorSource.includes('c.operandLayout = [1, 2, 3, 4]'), 'each prototype must receive a randomized operand lane permutation');
+assert.ok(obfuscatorSource.includes('function assignOperandLayouts(prototype)') && obfuscatorSource.includes('current.operandLayout = lanes'), 'each prototype must receive a randomized operand lane permutation before validation');
 assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
 assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
 assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
