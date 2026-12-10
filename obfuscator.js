@@ -1448,7 +1448,8 @@ export function validatePrototypeTree(prototype) {
     const maxRegister = current.maxRegister;
     const instructionCount = current.soa?.opcodes?.length;
 
-    if (!Number.isSafeInteger(current.parameterCount) || current.parameterCount < 0 ||
+    if (!current.soa || typeof current.soa !== 'object' || Array.isArray(current.soa) ||
+        !Number.isSafeInteger(current.parameterCount) || current.parameterCount < 0 ||
         !Number.isSafeInteger(maxRegister) || maxRegister < 0 ||
         !Number.isSafeInteger(current.registerOffset) || current.registerOffset < 0 ||
         current.registerOffset > maxRegister ||
@@ -2672,8 +2673,8 @@ function encodeRuntimeByteStream(bytes) {
   return { seeds, encoded, length: input.length, alphabet };
 }
 
-let activeBootstrapLiteralPool = null;
 function encodeBootstrapLiteral(value) {
+  const activeBootstrapLiteralPool = BUILD_CONTEXT.getStore()?.bootstrapLiteralPool;
   if (activeBootstrapLiteralPool) {
     const isText = typeof value === 'string';
     const bytes = isText
@@ -3948,9 +3949,10 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const encodedPayload = await encodePayloadAlphabet(encryptedPacked, keys);
   const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
   reportProgress(80);
-  const previousBootstrapLiteralPool = activeBootstrapLiteralPool;
+  const buildContext = BUILD_CONTEXT.getStore();
+  if (!buildContext) throw new Error('VM build context is unavailable.');
   const bootstrapLiteralPool = { values: [], ids: new Map() };
-  activeBootstrapLiteralPool = bootstrapLiteralPool;
+  buildContext.bootstrapLiteralPool = bootstrapLiteralPool;
   try {
   const payloadFragmentCount = Math.min(16, Math.max(8, Math.ceil(encodedPayload.length / 14000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
@@ -4316,11 +4318,11 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.1.1 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.1.2 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
-    activeBootstrapLiteralPool = previousBootstrapLiteralPool;
+    delete buildContext.bootstrapLiteralPool;
   }
 }
 
