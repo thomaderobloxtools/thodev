@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -70,6 +70,30 @@ assert.throws(() => validatePrototypeTree(invalidJumpProbe), /structural validat
 const cyclicIrProbe = makePrototype();
 cyclicIrProbe.functions.push(cyclicIrProbe);
 assert.throws(() => validatePrototypeTree(cyclicIrProbe), /structural validation/, 'cyclic prototype graphs must fail closed');
+const originalPool = [
+  { type: 'Number', value: 7 },
+  { type: 'String', value: 'global-read' },
+  { type: 'String', value: 'global-write' }
+];
+const constantPoolProbe = makePrototype(['LOADK', 'GETGLOBAL', 'SETGLOBAL', 'MUT_LOADK', 'MOVE']);
+constantPoolProbe.constants = originalPool.slice();
+constantPoolProbe.soa.regA = [1, 2, 3, 4, 5];
+constantPoolProbe.soa.regB = [1, 2, 3, 2, 1];
+randomizeConstantPool(constantPoolProbe, () => 0);
+assert.deepEqual(constantPoolProbe.constants, [originalPool[1], originalPool[2], originalPool[0]],
+  'the constant pool must be permuted independently from source insertion order');
+assert.deepEqual(constantPoolProbe.soa.regB, [3, 1, 2, 1, 1],
+  'LOADK/global/MUT_LOADK references must be remapped while register operands stay unchanged');
+assert.equal(validatePrototypeTree(constantPoolProbe), true,
+  'the VM verifier must accept a consistently remapped constant pool');
+
+const invalidConstantProbe = makePrototype(['LOADK']);
+invalidConstantProbe.soa.regA[0] = 1;
+invalidConstantProbe.soa.regB[0] = 1;
+assert.throws(() => validatePrototypeTree(invalidConstantProbe), /structural validation/,
+  'invalid constant indices must fail closed');
+process.stdout.write('PASS constant-pool permutation | literal/global reference remapping\\n');
+
 process.stdout.write('PASS VM IR verifier | opcode | SOA | registers | jumps | layouts | cycles\\n');
 
 const fromHex = value => Uint8Array.from(value.match(/../g), pair => Number.parseInt(pair, 16));
