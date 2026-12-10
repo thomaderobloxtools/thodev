@@ -95,6 +95,21 @@ export function normalizeFetchUrl(input) {
   return url;
 }
 
+function awaitWithinDeadline(promise, deadlineAt) {
+  const remaining = deadlineAt - Date.now();
+  if (remaining <= 0) return Promise.reject(new Error('The source request timed out.'));
+
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('The source request timed out.')), remaining);
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 async function resolvePublicIpv4(hostname) {
   let records;
   try {
@@ -114,7 +129,8 @@ async function resolvePublicIpv4(hostname) {
   return records[0];
 }
 
-function requestOnce(url, addressRecord) {
+function requestOnce(url, addressRecord, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const boundedTimeout = Math.max(1, Math.min(REQUEST_TIMEOUT_MS, timeoutMs));
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (error, value) => {
@@ -191,8 +207,8 @@ function requestOnce(url, addressRecord) {
 
     deadlineTimer = setTimeout(() => {
       request.destroy(new Error('The source request timed out.'));
-    }, REQUEST_TIMEOUT_MS);
-    request.setTimeout(REQUEST_TIMEOUT_MS, () => {
+    }, boundedTimeout);
+    request.setTimeout(boundedTimeout, () => {
       request.destroy(new Error('The source request timed out.'));
     });
     request.on('error', error => finish(error));
@@ -203,6 +219,9 @@ function requestOnce(url, addressRecord) {
 export async function fetchTextSource(input, dependencies = {}) {
   const resolveHost = dependencies.resolveHost || resolvePublicIpv4;
   const sendRequest = dependencies.request || requestOnce;
+  const timeoutMs = Math.max(1, Math.min(REQUEST_TIMEOUT_MS,
+    Number.isFinite(dependencies.timeoutMs) ? Math.trunc(dependencies.timeoutMs) : REQUEST_TIMEOUT_MS));
+  const deadlineAt = Date.now() + timeoutMs;
   let url = normalizeFetchUrl(input);
   const visited = new Set();
   let redirects = 0;
@@ -213,12 +232,23 @@ export async function fetchTextSource(input, dependencies = {}) {
     }
     visited.add(url.href);
 
-    const addressRecord = await resolveHost(url.hostname);
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 0) throw new Error('The source request timed out.');
+
+    const addressRecord = await awaitWithinDeadline(
+      resolveHost(url.hostname, remainingMs),
+      deadlineAt
+    );
     if (!addressRecord || addressRecord.family !== 4 || !isPublicIpv4(addressRecord.address)) {
       throw new Error('The URL resolves to a restricted network address and was blocked.');
     }
 
-    const response = await sendRequest(url, addressRecord);
+    const requestRemainingMs = deadlineAt - Date.now();
+    if (requestRemainingMs <= 0) throw new Error('The source request timed out.');
+    const response = await awaitWithinDeadline(
+      sendRequest(url, addressRecord, requestRemainingMs),
+      deadlineAt
+    );
     if (REDIRECT_STATUSES.has(response.status)) {
       const redirectLocation = response.location || response.headers?.location;
       if (!redirectLocation || redirects >= MAX_REDIRECTS) {
