@@ -1,10 +1,11 @@
 // obfuscator.js
-// Thodev 1.1.1 - Node.js runtime adapted from the stable web core
+// Thodev 1.1.2 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHmac, randomFillSync } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { chacha20Xor } from './payload-cipher.js';
 
 // ============================================================
@@ -1413,6 +1414,131 @@ const OP_FIELD_MAP = {
 };
 
 
+const VM_OPCODE_SET = new Set(VM_OPCODE_NAMES);
+
+function vmInvariantFailure() {
+  throw new LuaToolError('The compiled VM graph failed structural validation.', 1, 1);
+}
+
+export function assignOperandLayouts(prototype) {
+  const visit = current => {
+    if (!current || typeof current !== 'object' || !Array.isArray(current.functions)) vmInvariantFailure();
+    const lanes = [1, 2, 3, 4];
+    for (let i = lanes.length - 1; i > 0; i--) {
+      const j = randomInteger(0, i);
+      [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
+    }
+    current.operandLayout = lanes;
+    for (const child of current.functions) visit(child);
+  };
+  visit(prototype);
+  return prototype;
+}
+
+export function validatePrototypeTree(prototype) {
+  const active = new WeakSet();
+  const visited = new WeakSet();
+  const registerKeys = { a: 'regA', b: 'regB', c: 'regC', d: 'regD' };
+
+  const visit = (current, parent, depth) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current) ||
+        depth > 256 || active.has(current) || visited.has(current)) vmInvariantFailure();
+
+    active.add(current);
+    const maxRegister = current.maxRegister;
+    const instructionCount = current.soa?.opcodes?.length;
+
+    if (!Number.isSafeInteger(current.parameterCount) || current.parameterCount < 0 ||
+        !Number.isSafeInteger(maxRegister) || maxRegister < 0 ||
+        !Number.isSafeInteger(current.registerOffset) || current.registerOffset < 0 ||
+        current.registerOffset > maxRegister ||
+        current.parameterCount > maxRegister ||
+        typeof current.isVararg !== 'boolean' ||
+        ![1, 2].includes(current.vmKind) ||
+        !Array.isArray(current.upvalues) ||
+        !Array.isArray(current.constants) ||
+        !Array.isArray(current.functions) ||
+        !Array.isArray(current.freshRegs) ||
+        !Array.isArray(current.operandLayout) ||
+        current.operandLayout.length !== 4 ||
+        new Set(current.operandLayout).size !== 4 ||
+        current.operandLayout.some(value => !Number.isInteger(value) || value < 1 || value > 4) ||
+        !Number.isSafeInteger(instructionCount)) vmInvariantFailure();
+
+    const soaKeys = ['opcodes', 'regA', 'regB', 'regC', 'regD'];
+    for (const key of soaKeys) {
+      if (!Array.isArray(current.soa[key]) || current.soa[key].length !== instructionCount) {
+        vmInvariantFailure();
+      }
+    }
+
+    for (const register of current.freshRegs) {
+      if (!Number.isSafeInteger(register) || register < 1 || register > maxRegister) vmInvariantFailure();
+    }
+
+    for (const descriptor of current.upvalues) {
+      if (!Array.isArray(descriptor) || descriptor.length !== 2 ||
+          ![0, 1].includes(descriptor[0]) ||
+          !Number.isSafeInteger(descriptor[1]) || descriptor[1] < 1) vmInvariantFailure();
+      if (!parent) vmInvariantFailure();
+      if (descriptor[0] === 0 && descriptor[1] > parent.maxRegister) vmInvariantFailure();
+      if (descriptor[0] === 1 && descriptor[1] > parent.upvalues.length) vmInvariantFailure();
+    }
+
+    for (const constant of current.constants) {
+      if (!constant || typeof constant !== 'object') vmInvariantFailure();
+      if (constant.type === 'String') {
+        if (typeof constant.value !== 'string') vmInvariantFailure();
+        for (let i = 0; i < constant.value.length; i++) {
+          if (constant.value.charCodeAt(i) > 255) vmInvariantFailure();
+        }
+      } else if (constant.type === 'Number') {
+        if (typeof constant.value !== 'number' || !Number.isFinite(constant.value)) vmInvariantFailure();
+      } else if (constant.type === 'Boolean') {
+        if (typeof constant.value !== 'boolean') vmInvariantFailure();
+      } else {
+        vmInvariantFailure();
+      }
+    }
+
+    const jumpFields = {
+      JMP: 'regA',
+      JMPIF: 'regB',
+      JMPIFNOT: 'regB',
+      FORLOOP: 'regD',
+      TFORLOOP: 'regC'
+    };
+
+    for (let index = 0; index < instructionCount; index++) {
+      const opcode = current.soa.opcodes[index];
+      if (typeof opcode !== 'string' || !VM_OPCODE_SET.has(opcode)) vmInvariantFailure();
+
+      for (const key of ['regA', 'regB', 'regC', 'regD']) {
+        const value = current.soa[key][index];
+        if (!Number.isSafeInteger(value) || value < 0) vmInvariantFailure();
+      }
+
+      for (const field of OP_FIELD_MAP[opcode] || []) {
+        const value = current.soa[registerKeys[field]][index];
+        if (value !== 0 && (value < 1 || value > maxRegister)) vmInvariantFailure();
+      }
+
+      const jumpField = jumpFields[opcode];
+      if (jumpField) {
+        const target = current.soa[jumpField][index];
+        if (target < 1 || target > instructionCount + 1) vmInvariantFailure();
+      }
+    }
+
+    for (const child of current.functions) visit(child, current, depth + 1);
+    active.delete(current);
+    visited.add(current);
+  };
+
+  visit(prototype, null, 0);
+  return true;
+}
+
 const VM_POLYMORPHIC_BASE = {
   MUT_ADD:'ADD', MUT_SUB:'SUB', MUT_MUL:'MUL', MUT_DIV:'DIV', MUT_IDIV:'IDIV',
   MUT_MOD:'MOD', MUT_POW:'POW', MUT_CONCAT:'CONCAT', MUT_EQ:'EQ', MUT_NEQ:'NEQ',
@@ -2382,8 +2508,7 @@ const DEFAULT_ARX_CONSTANTS = Object.freeze({
   B1: 3040145981,
   B2: 2722418392
 });
-let activeArxConstants = null;
-let activeBootstrapErrorCodes = null;
+const BUILD_CONTEXT = new AsyncLocalStorage();
 
 function createBuildBootstrapErrorCodes() {
   const alphabet = 'ABCDFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz2356789';
@@ -2396,7 +2521,7 @@ function createBuildBootstrapErrorCodes() {
 }
 
 function getBootstrapErrorCodes() {
-  return activeBootstrapErrorCodes || { E1: 'E41', E2: 'E42', E3: 'E43' };
+  return BUILD_CONTEXT.getStore()?.bootstrapErrorCodes || { E1: 'E41', E2: 'E42', E3: 'E43' };
 }
 
 function createBuildArxConstants() {
@@ -2407,7 +2532,7 @@ function createBuildArxConstants() {
 }
 
 function getArxConstants() {
-  return activeArxConstants || DEFAULT_ARX_CONSTANTS;
+  return BUILD_CONTEXT.getStore()?.arxConstants || DEFAULT_ARX_CONSTANTS;
 }
 
 function u32(x) { return x >>> 0; }
@@ -3238,11 +3363,7 @@ function serializePrototype(p, opcodeMaps, keys) {
     appendVarint(out, c.soa.opcodes.length);
     if (!Array.isArray(c.operandLayout) || c.operandLayout.length !== 4 ||
         new Set(c.operandLayout).size !== 4 || c.operandLayout.some(value => !Number.isInteger(value) || value < 1 || value > 4)) {
-      c.operandLayout = [1, 2, 3, 4];
-      for (let i = c.operandLayout.length - 1; i > 0; i--) {
-        const j = randomInteger(0, i);
-        [c.operandLayout[i], c.operandLayout[j]] = [c.operandLayout[j], c.operandLayout[i]];
-      }
+      vmInvariantFailure();
     }
     const operandLayout = c.operandLayout;
     for (const lane of operandLayout) appendVarint(out, lane);
@@ -4378,11 +4499,11 @@ function computeStreamKeys(keys) {
 }
 
 export async function obfuscateLua(source, options = {}) {
-  const previousArxConstants = activeArxConstants;
-  const previousBootstrapErrorCodes = activeBootstrapErrorCodes;
-  activeArxConstants = createBuildArxConstants();
-  activeBootstrapErrorCodes = createBuildBootstrapErrorCodes();
-  try {
+  const buildContext = {
+    arxConstants: createBuildArxConstants(),
+    bootstrapErrorCodes: createBuildBootstrapErrorCodes()
+  };
+  return BUILD_CONTEXT.run(buildContext, async () => {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   let tokens;
   try {
@@ -4416,6 +4537,8 @@ export async function obfuscateLua(source, options = {}) {
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
+  assignOperandLayouts(prototype);
+  validatePrototypeTree(prototype);
   reportProgress(58);
   const opcodeMaps = createDualOpcodeMaps();
   const buckets = {
@@ -4454,8 +4577,5 @@ export async function obfuscateLua(source, options = {}) {
     runtimeProtection: !(options && options.runtimeProtection === false),
     onProgress: reportProgress
   });
-  } finally {
-    activeArxConstants = previousArxConstants;
-    activeBootstrapErrorCodes = previousBootstrapErrorCodes;
-  }
+  });
 }
