@@ -152,8 +152,8 @@ function requestOnce(url, addressRecord) {
 
       if (REDIRECT_STATUSES.has(status)) {
         const location = headers.location;
-        response.resume();
         finish(null, { status, headers, body: Buffer.alloc(0), location });
+        response.destroy();
         return;
       }
 
