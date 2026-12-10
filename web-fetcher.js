@@ -120,10 +120,12 @@ function requestOnce(url, addressRecord) {
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
+      if (deadlineTimer) clearTimeout(deadlineTimer);
       if (error) reject(error);
       else resolve(value);
     };
 
+    let deadlineTimer = null;
     const request = https.request({
       protocol: 'https:',
       hostname: url.hostname,
@@ -187,6 +189,9 @@ function requestOnce(url, addressRecord) {
       response.on('error', error => finish(error));
     });
 
+    deadlineTimer = setTimeout(() => {
+      request.destroy(new Error('The source request timed out.'));
+    }, REQUEST_TIMEOUT_MS);
     request.setTimeout(REQUEST_TIMEOUT_MS, () => {
       request.destroy(new Error('The source request timed out.'));
     });
