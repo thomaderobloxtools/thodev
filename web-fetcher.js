@@ -245,7 +245,12 @@ export async function fetchTextSource(input, dependencies = {}) {
     if (body.length === 0) throw new Error('The website returned an empty response.');
     if (body.length > MAX_FETCH_BYTES) throw new Error('The source exceeds the 1 MB fetch limit.');
 
-    const text = new TextDecoder('utf-8').decode(body);
+    let text;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    } catch {
+      throw new Error('The response is not valid UTF-8 text.');
+    }
     if (text.includes('\u0000')) {
       throw new Error('The response appears to be binary data, not source text.');
     }
