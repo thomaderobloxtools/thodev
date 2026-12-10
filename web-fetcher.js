@@ -234,6 +234,11 @@ export async function fetchTextSource(input, dependencies = {}) {
       throw new Error('The website returned HTTP ' + response.status + '.');
     }
 
+    const encoding = String(response.headers?.['content-encoding'] || 'identity').toLowerCase();
+    if (encoding !== 'identity') {
+      throw new Error('Compressed responses are not accepted.');
+    }
+
     const contentType = String(response.headers?.['content-type'] || '')
       .split(';', 1)[0]
       .trim()
