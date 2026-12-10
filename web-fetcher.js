@@ -242,6 +242,11 @@ export async function fetchTextSource(input, dependencies = {}) {
       throw new Error('The link did not return a supported text or source-code content type.');
     }
 
+    const declaredLength = Number(response.headers?.['content-length'] || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_FETCH_BYTES) {
+      throw new Error('The source exceeds the 1 MB fetch limit.');
+    }
+
     const body = Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body || '');
     if (body.length === 0) throw new Error('The website returned an empty response.');
     if (body.length > MAX_FETCH_BYTES) throw new Error('The source exceeds the 1 MB fetch limit.');
