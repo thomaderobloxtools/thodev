@@ -1524,6 +1524,25 @@ export function validatePrototypeTree(prototype) {
         if (value !== 0 && (value < 1 || value > maxRegister)) vmInvariantFailure();
       }
 
+      const canonicalOpcode = VM_POLYMORPHIC_BASE[opcode] || opcode;
+      if (canonicalOpcode === 'LOADK' || canonicalOpcode === 'GETGLOBAL' || canonicalOpcode === 'SETGLOBAL') {
+        const constantIndex = current.soa.regB[index];
+        if (constantIndex < 1 || constantIndex > current.constants.length) vmInvariantFailure();
+        if (canonicalOpcode !== 'LOADK' && current.constants[constantIndex - 1]?.type !== 'String') {
+          vmInvariantFailure();
+        }
+      }
+
+      if (opcode === 'CLOSURE') {
+        const childIndex = current.soa.regB[index];
+        if (childIndex < 1 || childIndex > current.functions.length) vmInvariantFailure();
+      }
+
+      if (opcode === 'GETUPVAL' || opcode === 'SETUPVAL') {
+        const upvalueIndex = current.soa.regB[index];
+        if (upvalueIndex < 1 || upvalueIndex > current.upvalues.length) vmInvariantFailure();
+      }
+
       const jumpField = jumpFields[opcode];
       if (jumpField) {
         const target = current.soa[jumpField][index];
@@ -1557,6 +1576,57 @@ const VM_STACK_BASE = {
   STACK_GETTABLE:'GETTABLE', STACK_SETTABLE:'SETTABLE'
 };
 const VM_POLYMORPHIC_BY_BASE = Object.fromEntries(Object.entries(VM_POLYMORPHIC_BASE).map(([variant, base]) => [base, variant]));
+
+export function randomizeConstantPool(prototype, chooseIndex = randomInteger) {
+  const visited = new WeakSet();
+
+  const visit = (current, depth) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current) ||
+        depth > 256 || visited.has(current) ||
+        !Array.isArray(current.constants) ||
+        !Array.isArray(current.functions) ||
+        !current.soa || !Array.isArray(current.soa.opcodes) ||
+        !Array.isArray(current.soa.regB) ||
+        current.soa.regB.length !== current.soa.opcodes.length) {
+      vmInvariantFailure();
+    }
+    visited.add(current);
+
+    const count = current.constants.length;
+    const order = Array.from({ length: count }, (_, index) => index + 1);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = chooseIndex(0, i);
+      if (!Number.isSafeInteger(j) || j < 0 || j > i) vmInvariantFailure();
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+
+    const remap = new Array(count + 1).fill(0);
+    const shuffledConstants = new Array(count);
+    for (let newIndex = 1; newIndex <= count; newIndex++) {
+      const oldIndex = order[newIndex - 1];
+      remap[oldIndex] = newIndex;
+      shuffledConstants[newIndex - 1] = current.constants[oldIndex - 1];
+    }
+
+    for (let index = 0; index < current.soa.opcodes.length; index++) {
+      const opcode = current.soa.opcodes[index];
+      const canonicalOpcode = VM_POLYMORPHIC_BASE[opcode] || opcode;
+      if (canonicalOpcode !== 'LOADK' && canonicalOpcode !== 'GETGLOBAL' && canonicalOpcode !== 'SETGLOBAL') {
+        continue;
+      }
+
+      const oldIndex = current.soa.regB[index];
+      if (!Number.isSafeInteger(oldIndex) || oldIndex < 1 || oldIndex > count) vmInvariantFailure();
+      current.soa.regB[index] = remap[oldIndex];
+    }
+
+    current.constants = shuffledConstants;
+    for (const child of current.functions) visit(child, depth + 1);
+  };
+
+  visit(prototype, 0);
+  return prototype;
+}
 const VM_STACK_BY_BASE = Object.fromEntries(Object.entries(VM_STACK_BASE).map(([variant, base]) => [base, variant]));
 
 
@@ -4539,6 +4609,7 @@ export async function obfuscateLua(source, options = {}) {
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
+  randomizeConstantPool(prototype);
   assignOperandLayouts(prototype);
   validatePrototypeTree(prototype);
   reportProgress(58);
