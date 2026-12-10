@@ -19,6 +19,8 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 - `native/payload_encoder.cpp`: bộ mã hóa payload Base94 bằng C++20, dùng cùng giao thức TDV2 với encoder JavaScript
 - `scripts/build-native-encoder.mjs`: tự biên dịch native encoder khi compiler C++ có sẵn; thiếu compiler thì bot dùng WebAssembly/JavaScript fallback
 - `tests/native-encoder-smoke.mjs`: so sánh byte-for-byte native encoder với bản tham chiếu JavaScript
+- `web-fetcher.js`: bộ fetch HTTPS có DNS pinning, chặn SSRF, giới hạn thời gian và kích thước phản hồi
+- `validatePrototypeTree()` và `randomizeConstantPool()`: xác thực prototype/IR và xáo trộn constant pool riêng cho từng prototype trước khi serialize
 - `web-fetcher.js`: bộ fetch HTTPS giới hạn dung lượng, timeout, redirect và chặn SSRF/IP nội bộ
 - `tests/fetcher-smoke.mjs`: kiểm thử URL validation, DNS pinning, redirect, MIME, UTF-8 và giới hạn dung lượng
 - `validatePrototypeTree()`: xác thực cấu trúc IR/prototype, opcode, thanh ghi, upvalue, jump target và operand layout trước khi serialize
@@ -136,7 +138,7 @@ CI chạy output VM đầy đủ trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT
 
 Khi bot khởi động, Console in `Build: Thodev Bot 1.6 | Obfuscator 1.1.2 | Adaptive queue + ToS gate` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
 
-Bootstrap vẫn nhận các primitive cần thiết qua closure ngoài cùng và không dùng `loadstring` để nạp lại source gốc. Bản 1.1.2 giữ nguyên compiler, VM dispatcher, opcode map, FlowGuard, worker limits và semantics; điểm thay đổi mã hóa là thêm ChaCha20 trước parser sau khi lớp payload hiện tại được xác thực/giải mã. Các nguồn dumper được dùng để thiết kế regression cho dynamic-loader hook và đối chiếu hành vi environment/bytecode, không được xem là bằng chứng rằng mọi executor hoặc decompiler đều đã bị vô hiệu hóa.
+Bootstrap vẫn nhận các primitive cần thiết qua closure ngoài cùng và không dùng `loadstring` để nạp lại source gốc. Bản 1.1.2 giữ nguyên giao thức mã hóa ChaCha20/HMAC và semantics của VM, đồng thời bổ sung verifier fail-closed cho prototype tree, kiểm tra chỉ số constant/global/upvalue/jump/child-function, xáo trộn constant pool độc lập theo từng prototype và remap các tham chiếu bytecode tương ứng. Các biến trạng thái build và bootstrap literal pool được cô lập theo từng tác vụ bằng AsyncLocalStorage để tránh ghi đè dữ liệu khi nhiều worker build đồng thời. Đây là các lớp tăng tính toàn vẹn và chi phí phân tích; vì output phải tự chứa khóa để chạy offline, chúng không thể bảo đảm chống dịch ngược tuyệt đối. Các nguồn dumper được dùng để thiết kế regression cho dynamic-loader hook và đối chiếu hành vi environment/bytecode, không được xem là bằng chứng rằng mọi executor hoặc decompiler đều đã bị vô hiệu hóa.
 
 Bot status: `+obfvf | /help | /obfuscate | /fetch | .ftc <URL>`. Bản ghi chấp thuận ToS gồm Discord user ID, phiên bản điều khoản và thời điểm chấp thuận, được lưu trong `TDEV_DATA_DIR` (mặc định `./data`). Không commit hoặc xoá thư mục này khi triển khai; nếu thư mục dữ liệu bị mất, người dùng cần xác nhận ToS lại.
 
