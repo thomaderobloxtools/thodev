@@ -52,7 +52,7 @@ const mockResponses = [
   },
   {
     status: 200,
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'content-length': '17' },
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'content-length': String(Buffer.byteLength('print("secure")\n', 'utf8')) },
     body: Buffer.from('print("secure")\n', 'utf8')
   }
 ];
@@ -109,4 +109,54 @@ await assert.rejects(
   /supported text/
 );
 
-process.stdout.write('PASS fetcher | HTTPS-only | SSRF blocks | redirects | text MIME | 1 MB cap\n');
+
+await assert.rejects(
+  fetchTextSource('https://example.com/', {
+    resolveHost: async () => ({ address: '93.184.216.34', family: 4 }),
+    request: async () => ({
+      status: 200,
+      headers: { 'content-type': 'text/plain', 'content-encoding': 'gzip' },
+      body: Buffer.from('compressed')
+    })
+  }),
+  /Compressed responses/
+);
+
+await assert.rejects(
+  fetchTextSource('https://example.com/', {
+    resolveHost: async () => ({ address: '93.184.216.34', family: 4 }),
+    request: async () => ({
+      status: 200,
+      headers: { 'content-type': 'text/plain' },
+      body: Buffer.from([0xff, 0xfe, 0xfd])
+    })
+  }),
+  /valid UTF-8/
+);
+
+let redirectRequests = 0;
+let redirectResolutions = 0;
+await assert.rejects(
+  fetchTextSource('https://example.com/start', {
+    resolveHost: async hostname => {
+      redirectResolutions++;
+      return {
+        address: hostname === 'example.com' ? '93.184.216.34' : '10.0.0.8',
+        family: 4
+      };
+    },
+    request: async () => {
+      redirectRequests++;
+      return {
+        status: 302,
+        headers: { location: 'https://private.example.com/source.lua' },
+        body: Buffer.alloc(0)
+      };
+    }
+  }),
+  /restricted network address/
+);
+assert.equal(redirectRequests, 1, 'redirect destinations must be DNS-checked before a second request');
+assert.equal(redirectResolutions, 2, 'each redirect host must be independently resolved and checked');
+
+process.stdout.write('PASS fetcher | HTTPS-only | SSRF blocks | redirects | text MIME | UTF-8 | 1 MB cap\n');
