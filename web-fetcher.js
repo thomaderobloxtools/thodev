@@ -215,12 +215,13 @@ export async function fetchTextSource(input, dependencies = {}) {
 
     const response = await sendRequest(url, addressRecord);
     if (REDIRECT_STATUSES.has(response.status)) {
-      if (!response.location || redirects >= MAX_REDIRECTS) {
+      const redirectLocation = response.location || response.headers?.location;
+      if (!redirectLocation || redirects >= MAX_REDIRECTS) {
         throw new Error('The website redirected too many times or returned an invalid redirect.');
       }
       let nextUrl;
       try {
-        nextUrl = new URL(response.location, url);
+        nextUrl = new URL(redirectLocation, url);
       } catch {
         throw new Error('The website returned an invalid redirect URL.');
       }
