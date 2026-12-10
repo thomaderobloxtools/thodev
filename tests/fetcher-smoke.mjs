@@ -134,6 +134,20 @@ await assert.rejects(
   /valid UTF-8/
 );
 
+await assert.rejects(
+  fetchTextSource('https://example.com/', {
+    timeoutMs: 15,
+    resolveHost: async () => {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      return { address: '93.184.216.34', family: 4 };
+    },
+    request: async () => {
+      throw new Error('The HTTP request must not start after the shared deadline expires.');
+    }
+  }),
+  /timed out/
+);
+
 let redirectRequests = 0;
 let redirectResolutions = 0;
 await assert.rejects(
