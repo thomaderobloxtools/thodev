@@ -68,12 +68,14 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check index.js
+          node --check web-fetcher.js
           node --check download-signal.js
           node --check obfuscator.js
           node --check payload-cipher.js
           node --check obfuscate-worker.js
           node --check bot-runtime-policy.js
           node --check tos-store.js
+          node --check tests/fetcher-smoke.mjs
           node --check tests/obfuscator-smoke.mjs
       - name: Run runtime regression tests
         env:
@@ -104,12 +106,14 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check index.js
+          node --check web-fetcher.js
           node --check download-signal.js
           node --check obfuscator.js
           node --check payload-cipher.js
           node --check obfuscate-worker.js
           node --check bot-runtime-policy.js
           node --check tos-store.js
+          node --check tests/fetcher-smoke.mjs
           node --check tests/obfuscator-smoke.mjs
       - name: Run Luau regression tests
         env:

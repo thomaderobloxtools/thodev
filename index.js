@@ -23,11 +23,12 @@ import { createRandomOutputFilename, classifyJobSize, canStartJob, workerResourc
 import { hasAcceptedTerms, recordTermsAcceptance, revokeTermsAcceptance } from './tos-store.js';
 import { formatOutputSize } from './output-format.js';
 import { createDownloadRequestSignal } from './download-signal.js';
+import { fetchTextSource, normalizeFetchUrl } from './web-fetcher.js';
 import { extname, join, resolve } from 'node:path';
 
-const TEST_GUILD_ID = '1549009391829782548';
+const DEFAULT_TEST_GUILD_ID = '1549009391829782548';
+const TEST_GUILD_ID = process.env.GUILD_ID?.trim() || DEFAULT_TEST_GUILD_ID;
 const PUBLIC_GUILD_ID = '1368926078424453322';
-const LEGACY_GUILD_ID = process.env.GUILD_ID?.trim() || '';
 const CREDIT_ADMIN_ID = '1141686701413126174';
 const DATA_DIRECTORY = resolve(process.env.TDEV_DATA_DIR?.trim() || 'data');
 const CREDIT_STORE_PATH = join(DATA_DIRECTORY, 'credits.json');
@@ -44,7 +45,7 @@ const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.5';
+const BOT_BUILD = '1.6';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
 const TOS_COMMAND = '+obfvf';
@@ -64,24 +65,14 @@ const PROGRESS_EDIT_INTERVAL_MS = 1200;
 const LARGE_FILE_EMBED_THRESHOLD = 1024 * 1024;
 
 const HELP_TEXT = [
-  '**Scripting Language Support:**',
-  '• Roblox (Luau syntax)',
-  '• Luau',
-  '• LuaJIT',
-  '• Lua 5.5 (Not yet stable)',
-  '• Lua 5.4',
-  '• Lua 5.3',
-  '• Lua 5.2',
-  '• Lua 5.1',
+  '**Supported Languages:**',
+  '• Roblox Luau, Luau, LuaJIT, Lua 5.1, 5.2, 5.3, 5.4 and 5.5.',
   '',
-  '**Obfuscator Usage:**',
-  '• `/obfuscate`: choose `Upload File (Recommend)` or `Input Code` for the full VM obfuscator (maximum upload 10 MB).',
-  '• `/obfuscate` accepts `.lua`, `.luau` or `.txt` uploads and also supports `Input Code`.',
-  '• `Input Code`: opens a Discord form limited to 4,000 characters; use `Upload File` for longer scripts.',
-  '• Send `+obfvf` and accept the Terms of Service to receive 5 free credits.',
-  '• Verified users automatically receive 5 additional credits every 24 hours.',
-  '• `/obfuscate` costs 2 credits per successful output.',
-  '• Your credit balance is saved between bot restarts.'
+  '**Commands:**',
+  '• `/obfuscate` — Obfuscate a Lua/Luau script.',
+  '• `/fetch` — Fetch source text from a public HTTPS URL.',
+  '• `.ftc <URL>` — Fetch source text using a message command.',
+  '• `/help` — Show this command guide.'
 ].join('\n');
 
 const guildCommandSettings = command => command;
@@ -107,6 +98,18 @@ const commands = [
           .setDescription('Attach a .lua, .luau or .txt file when Upload File is selected.')
           .setRequired(false)
           .setFileTypes('.lua', '.luau', '.txt')
+      )
+  ),
+  guildCommandSettings(
+    new SlashCommandBuilder()
+      .setName('fetch')
+      .setDescription('Fetch source text from a public HTTPS URL.')
+      .addStringOption(option =>
+        option
+          .setName('url')
+          .setDescription('Public HTTPS URL to fetch (maximum 2,048 characters).')
+          .setRequired(true)
+          .setMaxLength(2048)
       )
   ),
   guildCommandSettings(
@@ -408,7 +411,7 @@ async function readRegisteredGuildIds() {
 }
 
 function getConfiguredGuildIds() {
-  const configured = [TEST_GUILD_ID || LEGACY_GUILD_ID, PUBLIC_GUILD_ID]
+  const configured = [TEST_GUILD_ID, PUBLIC_GUILD_ID]
     .map(id => String(id || '').trim())
     .filter(Boolean);
 
@@ -533,6 +536,9 @@ const client = new Client({
 
 const jobQueue = [];
 const activeProcesses = new Map();
+const activeFetchUsers = new Set();
+let activeFetchCount = 0;
+const MAX_ACTIVE_FETCHES = 3;
 let activeJobs = 0;
 let activeLightJobs = 0;
 let activeExclusiveJobs = 0;
@@ -544,7 +550,7 @@ async function registerCommands() {
 
   await rest.put(Routes.applicationCommands(CLIENT_ID), { body: [] });
 
-  const guildsToClear = [...new Set([...previouslyRegistered, LEGACY_GUILD_ID].filter(
+  const guildsToClear = [...new Set(previouslyRegistered.filter(
     id => typeof id === 'string' && /^\d{17,20}$/.test(id) && !guildIds.includes(id)
   ))];
 
@@ -655,6 +661,170 @@ function makeProgressMessage(percent) {
 }
 function formatBytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function formatElapsedTime(milliseconds) {
+  return milliseconds >= 1000
+    ? (milliseconds / 1000).toFixed(2) + 's'
+    : Math.max(1, Math.round(milliseconds)) + 'ms';
+}
+
+function createFetchEmbed(status, url, metadata = {}) {
+  const source = String(url || '');
+  const sourceText = source.length <= 190 ? '<' + source + '>' : source.slice(0, 187) + '...';
+  const lines = [
+    '**Status:** ' + status,
+    '**Source:** ' + sourceText
+  ];
+  if (metadata.contentType) lines.push('**Content-Type:** ' + metadata.contentType);
+  if (Number.isFinite(metadata.bytes)) lines.push('**File size:** ' + formatOutputSize(metadata.bytes));
+  if (Number.isFinite(metadata.elapsedMs)) lines.push('**Fetch time:** ' + formatElapsedTime(metadata.elapsedMs));
+  if (Number.isFinite(metadata.redirects)) lines.push('**Redirects:** ' + metadata.redirects);
+  return createBulletEmbed(status === 'Complete' ? 'Fetch complete' : status === 'Fetching' ? 'Fetch in progress' : 'Fetch failed', lines.join('\n'), ERROR_COLOR);
+}
+
+async function fetchForUser(userId, url) {
+  const id = String(userId);
+  if (activeFetchUsers.has(id)) {
+    throw new Error('You already have a fetch request running. Please wait for it to finish.');
+  }
+  if (activeFetchCount >= MAX_ACTIVE_FETCHES) {
+    throw new Error('The fetch service is busy. Please try again shortly.');
+  }
+
+  activeFetchUsers.add(id);
+  activeFetchCount++;
+  try {
+    return await fetchTextSource(url);
+  } finally {
+    activeFetchUsers.delete(id);
+    activeFetchCount = Math.max(0, activeFetchCount - 1);
+  }
+}
+
+async function handleFetchInteraction(interaction, rawUrl) {
+  let safeUrl;
+  try {
+    safeUrl = normalizeFetchUrl(rawUrl);
+  } catch (error) {
+    await interaction.reply({
+      embeds: [createBulletEmbed('Fetch failed', error?.message || 'The URL is invalid.', ERROR_COLOR)],
+      allowedMentions: { parse: [] }
+    });
+    return;
+  }
+
+  let replied = false;
+  try {
+    await interaction.reply({
+      embeds: [createFetchEmbed('Fetching', safeUrl.href)],
+      allowedMentions: { parse: [] }
+    });
+    replied = true;
+
+    const startedAt = process.hrtime.bigint();
+    const result = await fetchForUser(interaction.user.id, safeUrl.href);
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1000000;
+
+    await interaction.editReply({
+      content: null,
+      embeds: [createFetchEmbed('Complete', result.finalUrl, {
+        contentType: result.contentType,
+        bytes: result.bytes,
+        elapsedMs,
+        redirects: result.redirects
+      })],
+      components: [],
+      files: [{
+        attachment: result.body,
+        name: createRandomOutputFilename()
+      }],
+      allowedMentions: { parse: [] }
+    });
+  } catch (error) {
+    console.error('Fetch command failed:', error?.stack || error);
+    const response = {
+      content: null,
+      embeds: [createBulletEmbed('Fetch failed', error?.message || 'The source could not be fetched.', ERROR_COLOR)],
+      components: [],
+      files: [],
+      allowedMentions: { parse: [] }
+    };
+    if (replied || interaction.replied || interaction.deferred) {
+      await interaction.editReply(response).catch(() => {});
+    } else {
+      await interaction.reply(response).catch(() => {});
+    }
+  }
+}
+
+async function handleFetchPrefix(message) {
+  const match = message.content.trim().match(/^\.ftc(?:\s+([\s\S]*))?$/i);
+  if (!match) return false;
+
+  let rawUrl = String(match[1] || '').trim();
+  if (rawUrl.startsWith('<') && rawUrl.endsWith('>')) rawUrl = rawUrl.slice(1, -1).trim();
+  if (!rawUrl) {
+    await message.reply({
+      content: 'Usage: `.ftc https://example.com/source.lua`',
+      allowedMentions: { parse: [], repliedUser: true }
+    });
+    return true;
+  }
+
+  let safeUrl;
+  try {
+    safeUrl = normalizeFetchUrl(rawUrl);
+  } catch (error) {
+    await message.reply({
+      embeds: [createBulletEmbed('Fetch failed', error?.message || 'The URL is invalid.', ERROR_COLOR)],
+      allowedMentions: { parse: [], repliedUser: true }
+    });
+    return true;
+  }
+
+  const startedAt = process.hrtime.bigint();
+  let statusMessage;
+  try {
+    statusMessage = await message.reply({
+      embeds: [createFetchEmbed('Fetching', safeUrl.href)],
+      allowedMentions: { parse: [], repliedUser: true }
+    });
+    const result = await fetchForUser(message.author.id, safeUrl.href);
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1000000;
+
+    await statusMessage.edit({
+      content: null,
+      embeds: [createFetchEmbed('Complete', result.finalUrl, {
+        contentType: result.contentType,
+        bytes: result.bytes,
+        elapsedMs,
+        redirects: result.redirects
+      })],
+      files: [{
+        attachment: result.body,
+        name: createRandomOutputFilename()
+      }],
+      allowedMentions: { parse: [] }
+    });
+  } catch (error) {
+    console.error('Prefix fetch failed:', error?.stack || error);
+    const embed = createBulletEmbed('Fetch failed', error?.message || 'The source could not be fetched.', ERROR_COLOR);
+    if (statusMessage) {
+      await statusMessage.edit({
+        content: null,
+        embeds: [embed],
+        files: [],
+        allowedMentions: { parse: [] }
+      }).catch(() => {});
+    } else {
+      await message.reply({
+        embeds: [embed],
+        allowedMentions: { parse: [], repliedUser: true }
+      }).catch(() => {});
+    }
+  }
+  return true;
 }
 
 function createUserInputError(message) {
@@ -1287,7 +1457,7 @@ client.once(Events.ClientReady, readyClient => {
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.1.1 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
+  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.1.2 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
   console.log('Bot status: Obfuscator Lua');
 });
 
@@ -1297,6 +1467,11 @@ client.on(Events.Error, error => {
 
 client.on(Events.MessageCreate, async message => {
   if (message.author.bot || !message.inGuild()) return;
+
+  if (/^\.ftc(?:\s|$)/i.test(message.content.trim())) {
+    await handleFetchPrefix(message);
+    return;
+  }
 
   if (/^\+(?:add|reset)\b/i.test(message.content.trim())) {
     await handleCreditAdminCommand(message);
@@ -1493,6 +1668,12 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.inGuild()) return;
+
+    if (interaction.commandName === 'fetch') {
+      await handleFetchInteraction(interaction, interaction.options.getString('url', true));
+      return;
+    }
+
     if (!await requireAcceptedTerms(interaction)) return;
 
     if (interaction.commandName === 'help') {

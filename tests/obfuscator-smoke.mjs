@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -23,6 +23,79 @@ import {
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
+function makePrototype(opcodes = ['HALT']) {
+  const length = opcodes.length;
+  return {
+    parameterCount: 0,
+    maxRegister: 32,
+    registerOffset: 0,
+    isVararg: false,
+    upvalues: [],
+    freshRegs: [],
+    vmKind: 1,
+    operandLayout: [1, 2, 3, 4],
+    constants: [],
+    functions: [],
+    soa: {
+      opcodes: opcodes.slice(),
+      regA: Array(length).fill(0),
+      regB: Array(length).fill(0),
+      regC: Array(length).fill(0),
+      regD: Array(length).fill(0)
+    }
+  };
+}
+
+const validIrProbe = makePrototype();
+validIrProbe.functions.push(makePrototype());
+assignOperandLayouts(validIrProbe);
+assert.equal(validatePrototypeTree(validIrProbe), true, 'valid nested VM prototype graph should pass verification');
+assert.deepEqual([...validIrProbe.operandLayout].sort(), [1, 2, 3, 4], 'operand layout must be a complete lane permutation');
+assert.deepEqual([...validIrProbe.functions[0].operandLayout].sort(), [1, 2, 3, 4], 'child prototypes must receive independent lane permutations');
+
+const invalidOpcodeProbe = makePrototype(['NOT_A_VM_OPCODE']);
+assert.throws(() => validatePrototypeTree(invalidOpcodeProbe), /structural validation/, 'unknown opcodes must fail closed');
+const invalidArrayProbe = makePrototype();
+invalidArrayProbe.soa.regC = [];
+assert.throws(() => validatePrototypeTree(invalidArrayProbe), /structural validation/, 'inconsistent SOA lengths must fail closed');
+const invalidLayoutProbe = makePrototype();
+invalidLayoutProbe.operandLayout = [1, 1, 2, 3];
+assert.throws(() => validatePrototypeTree(invalidLayoutProbe), /structural validation/, 'duplicate operand lanes must fail closed');
+const invalidRegisterProbe = makePrototype(['MOVE']);
+invalidRegisterProbe.soa.regA[0] = 33;
+assert.throws(() => validatePrototypeTree(invalidRegisterProbe), /structural validation/, 'out-of-range register references must fail closed');
+const invalidJumpProbe = makePrototype(['JMP']);
+invalidJumpProbe.soa.regA[0] = 3;
+assert.throws(() => validatePrototypeTree(invalidJumpProbe), /structural validation/, 'out-of-range jump targets must fail closed');
+const cyclicIrProbe = makePrototype();
+cyclicIrProbe.functions.push(cyclicIrProbe);
+assert.throws(() => validatePrototypeTree(cyclicIrProbe), /structural validation/, 'cyclic prototype graphs must fail closed');
+const originalPool = [
+  { type: 'Number', value: 7 },
+  { type: 'String', value: 'global-read' },
+  { type: 'String', value: 'global-write' }
+];
+const constantPoolProbe = makePrototype(['LOADK', 'GETGLOBAL', 'SETGLOBAL', 'MUT_LOADK', 'MOVE']);
+constantPoolProbe.constants = originalPool.slice();
+constantPoolProbe.soa.regA = [1, 2, 3, 4, 5];
+constantPoolProbe.soa.regB = [1, 2, 3, 2, 1];
+randomizeConstantPool(constantPoolProbe, () => 0);
+assert.deepEqual(constantPoolProbe.constants, [originalPool[1], originalPool[2], originalPool[0]],
+  'the constant pool must be permuted independently from source insertion order');
+assert.deepEqual(constantPoolProbe.soa.regB, [3, 1, 2, 1, 1],
+  'LOADK/global/MUT_LOADK references must be remapped while register operands stay unchanged');
+assert.equal(validatePrototypeTree(constantPoolProbe), true,
+  'the VM verifier must accept a consistently remapped constant pool');
+
+const invalidConstantProbe = makePrototype(['LOADK']);
+invalidConstantProbe.soa.regA[0] = 1;
+invalidConstantProbe.soa.regB[0] = 1;
+assert.throws(() => validatePrototypeTree(invalidConstantProbe), /structural validation/,
+  'invalid constant indices must fail closed');
+process.stdout.write('PASS constant-pool permutation | literal/global reference remapping\\n');
+
+process.stdout.write('PASS VM IR verifier | opcode | SOA | registers | jumps | layouts | cycles\\n');
+
 const fromHex = value => Uint8Array.from(value.match(/../g), pair => Number.parseInt(pair, 16));
 const chachaVectorKey = fromHex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f');
 const chachaVectorNonce = fromHex('000000090000004a00000000');
@@ -32,7 +105,7 @@ assert.equal(
   '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
   'ChaCha20 must match the RFC 8439 block-function test vector'
 );
-const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.1.1 authenticated VM payload round trip 🌌');
+const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.1.2 authenticated VM payload round trip 🌌');
 assert.deepEqual(
   chacha20Xor(chacha20Xor(chachaRoundTripInput, chachaVectorKey, chachaVectorNonce), chachaVectorKey, chachaVectorNonce),
   chachaRoundTripInput,
@@ -47,7 +120,7 @@ assert.ok(obfuscatorSource.includes('storedGuard+__layoutMix'), 'opcode key must
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
 assert.ok((obfuscatorSource.match(/flowGuard \+ layoutMix/g) || []).length >= 2, 'serializer and prototype hash must use the same layout-bound opcode mask');
-assert.ok(obfuscatorSource.includes('c.operandLayout = [1, 2, 3, 4]'), 'each prototype must receive a randomized operand lane permutation');
+assert.ok(obfuscatorSource.includes('function assignOperandLayouts(prototype)') && obfuscatorSource.includes('current.operandLayout = lanes'), 'each prototype must receive a randomized operand lane permutation before validation');
 assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
 assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
 assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
@@ -83,6 +156,8 @@ assert.equal(parseMemoryGuardMb('-5'), 0, 'negative memory guard values must cla
 assert.equal(parseMemoryGuardMb('invalid'), 440, 'invalid memory guard values must use the default');
 assert.ok(!obfuscatorSource.includes('__regionHasNativeBits'), 'region authentication must not downgrade when native bit operations are missing');
 assert.ok(!obfuscatorSource.includes('__verifyFastPayloadRegions'), 'legacy runtimes must use the HMAC-SHA256 region verifier');
+assert.ok(obfuscatorSource.includes('AsyncLocalStorage'), 'concurrent builds must isolate their per-build cipher constants');
+assert.ok(obfuscatorSource.includes('validatePrototypeTree(prototype)'), 'the compiler must validate its final VM graph before serialization');
 assert.ok(botSource.includes('GatewayIntentBits.MessageContent'), 'the +obfvf text command must be enabled with Message Content intent');
 assert.ok(botSource.includes("message.content.trim().toLowerCase() !== TOS_COMMAND"), 'the +obfvf command must be handled from guild messages');
 assert.ok(botSource.includes('hasAcceptedTerms(message.author.id)'), 'already verified +obfvf users must be recognized');
@@ -715,7 +790,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.1.1'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.1.2'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -863,7 +938,7 @@ try {
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.1.1 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.1.2 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\s+\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
@@ -1153,6 +1228,26 @@ try {
       'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
   }
   process.stdout.write('PASS control-flow-stress x3 | branches=48 | avg-output=' + (cffOutputBytes / 3).toFixed(0) + 'B | median-generation=' + medianMs(cffGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(cffExecutionSamples).toFixed(1) + 'ms\n');
+  const concurrentBuildSources = [
+    { source: 'local value = 11; print(value * 2)', expected: '22' },
+    { source: 'local value = 37; print(value + 5)', expected: '42' }
+  ];
+  const concurrentBuildOutputs = await Promise.all(concurrentBuildSources.map(item =>
+    obfuscateLua(item.source, { language: 'auto', runtimeProtection: true })
+  ));
+  for (let index = 0; index < concurrentBuildOutputs.length; index++) {
+    const outputPath = join(temporaryDirectory, 'concurrent-build-' + index + '.lua');
+    await writeFile(outputPath, concurrentBuildOutputs[index], 'utf8');
+    const execution = execFileSync(luaBin, [outputPath], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024
+    });
+    assert.equal(execution.trim(), concurrentBuildSources[index].expected,
+      'concurrent obfuscation build ' + index + ' must keep its own per-build cipher constants');
+  }
+  process.stdout.write('PASS concurrent-build-context x2\\n');
+
   if (luaBin === 'lua5.1') {
     const tamperCase = makeTamperRegressionSource();
     const tamperOutput = await obfuscateLua(tamperCase.source, {

@@ -1,10 +1,11 @@
 // obfuscator.js
-// Thodev 1.1.1 - Node.js runtime adapted from the stable web core
+// Thodev 1.1.2 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHmac, randomFillSync } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { chacha20Xor } from './payload-cipher.js';
 
 // ============================================================
@@ -1413,6 +1414,151 @@ const OP_FIELD_MAP = {
 };
 
 
+const VM_OPCODE_SET = new Set(VM_OPCODE_NAMES);
+
+function vmInvariantFailure() {
+  throw new LuaToolError('The compiled VM graph failed structural validation.', 1, 1);
+}
+
+export function assignOperandLayouts(prototype) {
+  const visit = current => {
+    if (!current || typeof current !== 'object' || !Array.isArray(current.functions)) vmInvariantFailure();
+    const lanes = [1, 2, 3, 4];
+    for (let i = lanes.length - 1; i > 0; i--) {
+      const j = randomInteger(0, i);
+      [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
+    }
+    current.operandLayout = lanes;
+    for (const child of current.functions) visit(child);
+  };
+  visit(prototype);
+  return prototype;
+}
+
+export function validatePrototypeTree(prototype) {
+  const active = new WeakSet();
+  const visited = new WeakSet();
+  const registerKeys = { a: 'regA', b: 'regB', c: 'regC', d: 'regD' };
+
+  const visit = (current, parent, depth) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current) ||
+        depth > 256 || active.has(current) || visited.has(current)) vmInvariantFailure();
+
+    active.add(current);
+    const maxRegister = current.maxRegister;
+    const instructionCount = current.soa?.opcodes?.length;
+
+    if (!current.soa || typeof current.soa !== 'object' || Array.isArray(current.soa) ||
+        !Number.isSafeInteger(current.parameterCount) || current.parameterCount < 0 ||
+        !Number.isSafeInteger(maxRegister) || maxRegister < 0 ||
+        !Number.isSafeInteger(current.registerOffset) || current.registerOffset < 0 ||
+        current.registerOffset > maxRegister ||
+        current.parameterCount > maxRegister ||
+        typeof current.isVararg !== 'boolean' ||
+        ![1, 2].includes(current.vmKind) ||
+        !Array.isArray(current.upvalues) ||
+        !Array.isArray(current.constants) ||
+        !Array.isArray(current.functions) ||
+        !Array.isArray(current.freshRegs) ||
+        !Array.isArray(current.operandLayout) ||
+        current.operandLayout.length !== 4 ||
+        new Set(current.operandLayout).size !== 4 ||
+        current.operandLayout.some(value => !Number.isInteger(value) || value < 1 || value > 4) ||
+        !Number.isSafeInteger(instructionCount)) vmInvariantFailure();
+
+    const soaKeys = ['opcodes', 'regA', 'regB', 'regC', 'regD'];
+    for (const key of soaKeys) {
+      if (!Array.isArray(current.soa[key]) || current.soa[key].length !== instructionCount) {
+        vmInvariantFailure();
+      }
+    }
+
+    for (const register of current.freshRegs) {
+      if (!Number.isSafeInteger(register) || register < 1 || register > maxRegister) vmInvariantFailure();
+    }
+
+    for (const descriptor of current.upvalues) {
+      if (!Array.isArray(descriptor) || descriptor.length !== 2 ||
+          ![0, 1].includes(descriptor[0]) ||
+          !Number.isSafeInteger(descriptor[1]) || descriptor[1] < 1) vmInvariantFailure();
+      if (!parent) vmInvariantFailure();
+      if (descriptor[0] === 0 && descriptor[1] > parent.maxRegister) vmInvariantFailure();
+      if (descriptor[0] === 1 && descriptor[1] > parent.upvalues.length) vmInvariantFailure();
+    }
+
+    for (const constant of current.constants) {
+      if (!constant || typeof constant !== 'object') vmInvariantFailure();
+      if (constant.type === 'String') {
+        if (typeof constant.value !== 'string') vmInvariantFailure();
+        for (let i = 0; i < constant.value.length; i++) {
+          if (constant.value.charCodeAt(i) > 255) vmInvariantFailure();
+        }
+      } else if (constant.type === 'Number') {
+        if (typeof constant.value !== 'number' || !Number.isFinite(constant.value)) vmInvariantFailure();
+      } else if (constant.type === 'Boolean') {
+        if (typeof constant.value !== 'boolean') vmInvariantFailure();
+      } else {
+        vmInvariantFailure();
+      }
+    }
+
+    const jumpFields = {
+      JMP: 'regA',
+      JMPIF: 'regB',
+      JMPIFNOT: 'regB',
+      FORLOOP: 'regD',
+      TFORLOOP: 'regC'
+    };
+
+    for (let index = 0; index < instructionCount; index++) {
+      const opcode = current.soa.opcodes[index];
+      if (typeof opcode !== 'string' || !VM_OPCODE_SET.has(opcode)) vmInvariantFailure();
+
+      for (const key of ['regA', 'regB', 'regC', 'regD']) {
+        const value = current.soa[key][index];
+        if (!Number.isSafeInteger(value) || value < 0) vmInvariantFailure();
+      }
+
+      for (const field of OP_FIELD_MAP[opcode] || []) {
+        const value = current.soa[registerKeys[field]][index];
+        if (value !== 0 && (value < 1 || value > maxRegister)) vmInvariantFailure();
+      }
+
+      const canonicalOpcode = VM_POLYMORPHIC_BASE[opcode] || opcode;
+      if (canonicalOpcode === 'LOADK' || canonicalOpcode === 'GETGLOBAL' || canonicalOpcode === 'SETGLOBAL') {
+        const constantIndex = current.soa.regB[index];
+        if (constantIndex < 1 || constantIndex > current.constants.length) vmInvariantFailure();
+        if (canonicalOpcode !== 'LOADK' && current.constants[constantIndex - 1]?.type !== 'String') {
+          vmInvariantFailure();
+        }
+      }
+
+      if (opcode === 'CLOSURE') {
+        const childIndex = current.soa.regB[index];
+        if (childIndex < 1 || childIndex > current.functions.length) vmInvariantFailure();
+      }
+
+      if (opcode === 'GETUPVAL' || opcode === 'SETUPVAL') {
+        const upvalueIndex = current.soa.regB[index];
+        if (upvalueIndex < 1 || upvalueIndex > current.upvalues.length) vmInvariantFailure();
+      }
+
+      const jumpField = jumpFields[opcode];
+      if (jumpField) {
+        const target = current.soa[jumpField][index];
+        if (target < 1 || target > instructionCount + 1) vmInvariantFailure();
+      }
+    }
+
+    for (const child of current.functions) visit(child, current, depth + 1);
+    active.delete(current);
+    visited.add(current);
+  };
+
+  visit(prototype, null, 0);
+  return true;
+}
+
 const VM_POLYMORPHIC_BASE = {
   MUT_ADD:'ADD', MUT_SUB:'SUB', MUT_MUL:'MUL', MUT_DIV:'DIV', MUT_IDIV:'IDIV',
   MUT_MOD:'MOD', MUT_POW:'POW', MUT_CONCAT:'CONCAT', MUT_EQ:'EQ', MUT_NEQ:'NEQ',
@@ -1430,6 +1576,57 @@ const VM_STACK_BASE = {
   STACK_GETTABLE:'GETTABLE', STACK_SETTABLE:'SETTABLE'
 };
 const VM_POLYMORPHIC_BY_BASE = Object.fromEntries(Object.entries(VM_POLYMORPHIC_BASE).map(([variant, base]) => [base, variant]));
+
+export function randomizeConstantPool(prototype, chooseIndex = randomInteger) {
+  const visited = new WeakSet();
+
+  const visit = (current, depth) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current) ||
+        depth > 256 || visited.has(current) ||
+        !Array.isArray(current.constants) ||
+        !Array.isArray(current.functions) ||
+        !current.soa || !Array.isArray(current.soa.opcodes) ||
+        !Array.isArray(current.soa.regB) ||
+        current.soa.regB.length !== current.soa.opcodes.length) {
+      vmInvariantFailure();
+    }
+    visited.add(current);
+
+    const count = current.constants.length;
+    const order = Array.from({ length: count }, (_, index) => index + 1);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = chooseIndex(0, i);
+      if (!Number.isSafeInteger(j) || j < 0 || j > i) vmInvariantFailure();
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+
+    const remap = new Array(count + 1).fill(0);
+    const shuffledConstants = new Array(count);
+    for (let newIndex = 1; newIndex <= count; newIndex++) {
+      const oldIndex = order[newIndex - 1];
+      remap[oldIndex] = newIndex;
+      shuffledConstants[newIndex - 1] = current.constants[oldIndex - 1];
+    }
+
+    for (let index = 0; index < current.soa.opcodes.length; index++) {
+      const opcode = current.soa.opcodes[index];
+      const canonicalOpcode = VM_POLYMORPHIC_BASE[opcode] || opcode;
+      if (canonicalOpcode !== 'LOADK' && canonicalOpcode !== 'GETGLOBAL' && canonicalOpcode !== 'SETGLOBAL') {
+        continue;
+      }
+
+      const oldIndex = current.soa.regB[index];
+      if (!Number.isSafeInteger(oldIndex) || oldIndex < 1 || oldIndex > count) vmInvariantFailure();
+      current.soa.regB[index] = remap[oldIndex];
+    }
+
+    current.constants = shuffledConstants;
+    for (const child of current.functions) visit(child, depth + 1);
+  };
+
+  visit(prototype, 0);
+  return prototype;
+}
 const VM_STACK_BY_BASE = Object.fromEntries(Object.entries(VM_STACK_BASE).map(([variant, base]) => [base, variant]));
 
 
@@ -2382,8 +2579,7 @@ const DEFAULT_ARX_CONSTANTS = Object.freeze({
   B1: 3040145981,
   B2: 2722418392
 });
-let activeArxConstants = null;
-let activeBootstrapErrorCodes = null;
+const BUILD_CONTEXT = new AsyncLocalStorage();
 
 function createBuildBootstrapErrorCodes() {
   const alphabet = 'ABCDFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz2356789';
@@ -2396,7 +2592,7 @@ function createBuildBootstrapErrorCodes() {
 }
 
 function getBootstrapErrorCodes() {
-  return activeBootstrapErrorCodes || { E1: 'E41', E2: 'E42', E3: 'E43' };
+  return BUILD_CONTEXT.getStore()?.bootstrapErrorCodes || { E1: 'E41', E2: 'E42', E3: 'E43' };
 }
 
 function createBuildArxConstants() {
@@ -2407,7 +2603,7 @@ function createBuildArxConstants() {
 }
 
 function getArxConstants() {
-  return activeArxConstants || DEFAULT_ARX_CONSTANTS;
+  return BUILD_CONTEXT.getStore()?.arxConstants || DEFAULT_ARX_CONSTANTS;
 }
 
 function u32(x) { return x >>> 0; }
@@ -2547,8 +2743,8 @@ function encodeRuntimeByteStream(bytes) {
   return { seeds, encoded, length: input.length, alphabet };
 }
 
-let activeBootstrapLiteralPool = null;
 function encodeBootstrapLiteral(value) {
+  const activeBootstrapLiteralPool = BUILD_CONTEXT.getStore()?.bootstrapLiteralPool;
   if (activeBootstrapLiteralPool) {
     const isText = typeof value === 'string';
     const bytes = isText
@@ -3238,11 +3434,7 @@ function serializePrototype(p, opcodeMaps, keys) {
     appendVarint(out, c.soa.opcodes.length);
     if (!Array.isArray(c.operandLayout) || c.operandLayout.length !== 4 ||
         new Set(c.operandLayout).size !== 4 || c.operandLayout.some(value => !Number.isInteger(value) || value < 1 || value > 4)) {
-      c.operandLayout = [1, 2, 3, 4];
-      for (let i = c.operandLayout.length - 1; i > 0; i--) {
-        const j = randomInteger(0, i);
-        [c.operandLayout[i], c.operandLayout[j]] = [c.operandLayout[j], c.operandLayout[i]];
-      }
+      vmInvariantFailure();
     }
     const operandLayout = c.operandLayout;
     for (const lane of operandLayout) appendVarint(out, lane);
@@ -3827,9 +4019,10 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const encodedPayload = await encodePayloadAlphabet(encryptedPacked, keys);
   const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
   reportProgress(80);
-  const previousBootstrapLiteralPool = activeBootstrapLiteralPool;
+  const buildContext = BUILD_CONTEXT.getStore();
+  if (!buildContext) throw new Error('VM build context is unavailable.');
   const bootstrapLiteralPool = { values: [], ids: new Map() };
-  activeBootstrapLiteralPool = bootstrapLiteralPool;
+  buildContext.bootstrapLiteralPool = bootstrapLiteralPool;
   try {
   const payloadFragmentCount = Math.min(16, Math.max(8, Math.ceil(encodedPayload.length / 14000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
@@ -4195,11 +4388,11 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.1.1 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.1.2 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
-    activeBootstrapLiteralPool = previousBootstrapLiteralPool;
+    delete buildContext.bootstrapLiteralPool;
   }
 }
 
@@ -4378,11 +4571,11 @@ function computeStreamKeys(keys) {
 }
 
 export async function obfuscateLua(source, options = {}) {
-  const previousArxConstants = activeArxConstants;
-  const previousBootstrapErrorCodes = activeBootstrapErrorCodes;
-  activeArxConstants = createBuildArxConstants();
-  activeBootstrapErrorCodes = createBuildBootstrapErrorCodes();
-  try {
+  const buildContext = {
+    arxConstants: createBuildArxConstants(),
+    bootstrapErrorCodes: createBuildBootstrapErrorCodes()
+  };
+  return BUILD_CONTEXT.run(buildContext, async () => {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   let tokens;
   try {
@@ -4416,6 +4609,9 @@ export async function obfuscateLua(source, options = {}) {
   fuseSuperoperators(prototype);
   applyVmInstructionMutation(prototype);
   injectJunkCode(prototype);
+  randomizeConstantPool(prototype);
+  assignOperandLayouts(prototype);
+  validatePrototypeTree(prototype);
   reportProgress(58);
   const opcodeMaps = createDualOpcodeMaps();
   const buckets = {
@@ -4454,8 +4650,5 @@ export async function obfuscateLua(source, options = {}) {
     runtimeProtection: !(options && options.runtimeProtection === false),
     onProgress: reportProgress
   });
-  } finally {
-    activeArxConstants = previousArxConstants;
-    activeBootstrapErrorCodes = previousBootstrapErrorCodes;
-  }
+  });
 }
