@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodeNumericPayload } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -22,6 +22,26 @@ import {
 } from '../bot-runtime-policy.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
+
+const numericProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255]);
+const numericProbe = encodeNumericPayload(numericProbeBytes, { salt: 71, step: 37, mix: 119 });
+assert.equal(numericProbe.text.length, numericProbeBytes.length * 3,
+  'numeric payload must use exactly three decimal digits per byte');
+assert.match(numericProbe.text, /^\d+$/,
+  'numeric payload must not contain a Base64/Base94-style alphabet');
+const numericProbeDecoded = Uint8Array.from(numericProbeBytes, (_, index) => {
+  const position = (index % 65535) + 1;
+  const square = ((position % 251) * (position % 251)) % 256;
+  const mask = (numericProbe.salt + (position * numericProbe.step) % 256 +
+    (square * numericProbe.mix) % 256) % 256;
+  const token = Number(numericProbe.text.slice(index * 3, index * 3 + 3));
+  assert.ok(Number.isInteger(token) && token >= 0 && token <= 255,
+    'numeric payload tokens must be valid byte values');
+  return (token - mask + 256) % 256;
+});
+assert.deepEqual(numericProbeDecoded, numericProbeBytes,
+  'numeric payload masking must round-trip every byte exactly');
+process.stdout.write('PASS decimal-payload-format | bytes=' + numericProbeBytes.length + '\\n');
 
 function makePrototype(opcodes = ['HALT']) {
   const length = opcodes.length;
@@ -105,7 +125,7 @@ assert.equal(
   '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
   'ChaCha20 must match the RFC 8439 block-function test vector'
 );
-const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.1.2 authenticated VM payload round trip 🌌');
+const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.2.0 authenticated numeric VM payload round trip 🌌');
 assert.deepEqual(
   chacha20Xor(chacha20Xor(chachaRoundTripInput, chachaVectorKey, chachaVectorNonce), chachaVectorKey, chachaVectorNonce),
   chachaRoundTripInput,
@@ -116,7 +136,8 @@ const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8'
 const workerSource = await readFile(new URL('../obfuscate-worker.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
-assert.ok(obfuscatorSource.includes('storedGuard+__layoutMix'), 'opcode key must bind instruction guard to the per-prototype layout mix');
+assert.ok(obfuscatorSource.includes('local storedGuard=p[13][i]') && obfuscatorSource.includes('p[6][i]=op'), 'startup prototype verification must validate and cache decoded opcodes');
+assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
 assert.ok((obfuscatorSource.match(/flowGuard \+ layoutMix/g) || []).length >= 2, 'serializer and prototype hash must use the same layout-bound opcode mask');
@@ -127,8 +148,11 @@ assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime 
 assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
-assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 50000 ? 2 : 3;'), 'full VM must apply three CFF passes to normal scripts and two to very large scripts');
-assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);'), 'all full VM builds must receive junk-instruction injection');
+assert.ok(obfuscatorSource.includes('encodeNumericPayload(encryptedPacked)'), 'runtime payload must use the decimal-token envelope rather than the legacy Base94 encoder');
+assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
+assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
+assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
+assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('obfuscate-simple'), 'the retired /obfuscate-simple command must not be registered or routed');
 assert.ok(!workerSource.includes('simple-obfuscator') && !workerSource.includes('workerData.mode'), 'worker must expose only the full VM path');
@@ -790,7 +814,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.1.2'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.2.0'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -937,11 +961,12 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
+    assert.ok(output.startsWith('--// Obfuscator by thodev 1.2.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.1.2 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.2.0 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
-    assert.ok(/^return\s+\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
+    assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
     assert.ok(/end\)\(\.\.\.\)$/.test(outputLines[2]), testCase.name + ': outer return wrapper is not closed correctly');
     const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[2]);
     assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
@@ -955,7 +980,7 @@ try {
       testCase.name + ': large multiply-add constant expression remains visible');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
-    assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
+    assert.ok(!/['"](?=[0-9a-f]{48,}['"])(?=[0-9a-f]*[a-f])[0-9a-f]+['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
 
     const outputPath = join(temporaryDirectory, testCase.name + '.lua');
     await writeFile(outputPath, output, 'utf8');
@@ -1228,6 +1253,42 @@ try {
       'CFF stress output ' + iteration + ' changed multi-branch control-flow behavior');
   }
   process.stdout.write('PASS control-flow-stress x3 | branches=48 | avg-output=' + (cffOutputBytes / 3).toFixed(0) + 'B | median-generation=' + medianMs(cffGenerationSamples).toFixed(1) + 'ms | median-execution=' + medianMs(cffExecutionSamples).toFixed(1) + 'ms\n');
+  const heartbeatSource = [
+    'local total = 0',
+    'local function heartbeat(dt)',
+    '  for i = 1, 240 do',
+    '    if i % 3 == 0 then total = total + i * dt else total = total + i end',
+    '  end',
+    'end',
+    'for frame = 1, 30 do heartbeat(1 / 60) end',
+    'print(string.format("%.4f", total))'
+  ].join('\n');
+  const heartbeatSourcePath = join(temporaryDirectory, 'heartbeat-source.lua');
+  await writeFile(heartbeatSourcePath, heartbeatSource, 'utf8');
+  const heartbeatExpected = execFileSync(luaBin, [heartbeatSourcePath], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 1024 * 1024
+  }).trim();
+  const heartbeatOutput = await obfuscateLua(heartbeatSource, {
+    language: 'auto',
+    runtimeProtection: true
+  });
+  const heartbeatOutputPath = join(temporaryDirectory, 'heartbeat-obfuscated.lua');
+  await writeFile(heartbeatOutputPath, heartbeatOutput, 'utf8');
+  const heartbeatStartedAt = process.hrtime.bigint();
+  const heartbeatExecution = execFileSync(luaBin, [heartbeatOutputPath], {
+    encoding: 'utf8',
+    timeout: 12000,
+    maxBuffer: 4 * 1024 * 1024
+  }).trim();
+  const heartbeatElapsedMs = Number(process.hrtime.bigint() - heartbeatStartedAt) / 1000000;
+  assert.equal(heartbeatExecution, heartbeatExpected,
+    'repeated callback/tight-loop execution must preserve original results');
+  assert.ok(heartbeatElapsedMs < 10000,
+    'obfuscated callback/tight-loop test exceeded the 10-second runtime ceiling');
+  process.stdout.write('PASS heartbeat-runtime-budget | elapsed=' + heartbeatElapsedMs.toFixed(1) + 'ms\n');
+
   const concurrentBuildSources = [
     { source: 'local value = 11; print(value * 2)', expected: '22' },
     { source: 'local value = 37; print(value + 5)', expected: '42' }
