@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodeNumericPayload } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, createPayloadAscii85Alphabet, encodePayloadAscii85, decodePayloadAscii85 } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -23,25 +23,32 @@ import {
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
-const numericProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255]);
-const numericProbe = encodeNumericPayload(numericProbeBytes, { salt: 71, step: 37, mix: 119 });
-assert.equal(numericProbe.text.length, numericProbeBytes.length * 3,
-  'numeric payload must use exactly three decimal digits per byte');
-assert.match(numericProbe.text, /^\d+$/,
-  'numeric payload must not contain a Base64/Base94-style alphabet');
-const numericProbeDecoded = Uint8Array.from(numericProbeBytes, (_, index) => {
-  const position = (index % 65535) + 1;
-  const square = ((position % 251) * (position % 251)) % 256;
-  const mask = (numericProbe.salt + (position * numericProbe.step) % 256 +
-    (square * numericProbe.mix) % 256) % 256;
-  const token = Number(numericProbe.text.slice(index * 3, index * 3 + 3));
-  assert.ok(Number.isInteger(token) && token >= 0 && token <= 255,
-    'numeric payload tokens must be valid byte values');
-  return (token - mask + 256) % 256;
-});
-assert.deepEqual(numericProbeDecoded, numericProbeBytes,
-  'numeric payload masking must round-trip every byte exactly');
-process.stdout.write('PASS decimal-payload-format | bytes=' + numericProbeBytes.length + '\\n');
+const ascii85Alphabet = createPayloadAscii85Alphabet();
+assert.equal(ascii85Alphabet.length, 85, 'each build must create an 85-character payload alphabet');
+assert.equal(new Set(ascii85Alphabet).size, 85, 'payload alphabet characters must be unique');
+assert.ok([...ascii85Alphabet].some(character => !/[A-Za-z0-9]/.test(character)),
+  'payload alphabet must mix punctuation with letters and digits');
+
+for (let length = 0; length <= 260; length++) {
+  const probeBytes = Uint8Array.from({ length }, (_, index) => (index * 73 + length * 19) % 256);
+  const encoded = encodePayloadAscii85(probeBytes, ascii85Alphabet);
+  const expectedLength = Math.floor(length / 4) * 5 + (length % 4 ? length % 4 + 1 : 0);
+  assert.equal(encoded.text.length, expectedLength,
+    'ASCII85 payload must use five printable symbols for every complete four-byte block');
+  assert.deepEqual(decodePayloadAscii85(encoded.text, ascii85Alphabet, length), probeBytes,
+    'ASCII85 payload must round-trip partial and complete four-byte blocks');
+}
+const ascii85AllBytes = Uint8Array.from({ length: 256 }, (_, index) => index);
+const ascii85AllEncoded = encodePayloadAscii85(ascii85AllBytes, ascii85Alphabet);
+assert.equal(ascii85AllEncoded.text.length, 320,
+  '256 bytes should encode into 320 printable payload characters');
+assert.ok(ascii85AllEncoded.text.length <= ascii85AllBytes.length * 1.25,
+  'ASCII85 expansion must stay at or below 1.25x for full blocks');
+assert.throws(() => decodePayloadAscii85(ascii85AllEncoded.text.slice(1), ascii85Alphabet, 256),
+  /length/, 'truncated ASCII85 payload must be rejected');
+assert.throws(() => decodePayloadAscii85('\\\\\\\\\\\\', ascii85Alphabet, 4),
+  /character|word/, 'invalid ASCII85 characters must be rejected');
+process.stdout.write('PASS ascii85-payload-format | alphabet=85 | block=4B/5chars | roundtrip=0..260B\\n');
 
 function makePrototype(opcodes = ['HALT']) {
   const length = opcodes.length;
@@ -125,7 +132,7 @@ assert.equal(
   '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
   'ChaCha20 must match the RFC 8439 block-function test vector'
 );
-const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.2.0 authenticated numeric VM payload round trip 🌌');
+const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.3.0 authenticated ASCII85 VM payload round trip 🌌');
 assert.deepEqual(
   chacha20Xor(chacha20Xor(chachaRoundTripInput, chachaVectorKey, chachaVectorNonce), chachaVectorKey, chachaVectorNonce),
   chachaRoundTripInput,
@@ -135,6 +142,10 @@ assert.deepEqual(
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const workerSource = await readFile(new URL('../obfuscate-worker.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
+assert.ok(obfuscatorSource.includes('encodePayloadAscii85(encryptedPacked)'), 'runtime payload must use randomized ASCII85 block encoding');
+assert.ok(!obfuscatorSource.includes('encodeNumericPayload') && !obfuscatorSource.includes('numericPayload'), 'three-digit decimal payload path must be removed');
+assert.ok(obfuscatorSource.includes('local __groups=__floor((__payloadByteLength+3)/4)') && obfuscatorSource.includes('local __block=__char(__b1,__b2,__b3,__b4)'), 'runtime decoder must unpack four bytes per block');
+assert.ok(!obfuscatorSource.includes('local __dec={};local __pi=0;local __ph1='), 'runtime must not allocate one tiny string per payload byte');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
 assert.ok(obfuscatorSource.includes('local storedGuard=p[13][i]') && obfuscatorSource.includes('p[6][i]=op'), 'startup prototype verification must validate and cache decoded opcodes');
 assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
@@ -814,7 +825,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.2.0'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.3.0'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -961,9 +972,9 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
-    assert.ok(output.startsWith('--// Obfuscator by thodev 1.2.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
+    assert.ok(output.startsWith('--// Obfuscator by thodev 1.3.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.2.0 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.3.0 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
