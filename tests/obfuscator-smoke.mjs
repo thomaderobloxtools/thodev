@@ -136,7 +136,8 @@ const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8'
 const workerSource = await readFile(new URL('../obfuscate-worker.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
-assert.ok(obfuscatorSource.includes('storedGuard+__layoutMix'), 'opcode key must bind instruction guard to the per-prototype layout mix');
+assert.ok(obfuscatorSource.includes('local storedGuard=p[13][i]') && obfuscatorSource.includes('p[6][i]=op'), 'startup prototype verification must validate and cache decoded opcodes');
+assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
 assert.ok((obfuscatorSource.match(/flowGuard \+ layoutMix/g) || []).length >= 2, 'serializer and prototype hash must use the same layout-bound opcode mask');
@@ -147,8 +148,10 @@ assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime 
 assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
-assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 50000 ? 2 : 3;'), 'full VM must apply three CFF passes to normal scripts and two to very large scripts');
-assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);'), 'all full VM builds must receive junk-instruction injection');
+assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
+assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
+assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
+assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('obfuscate-simple'), 'the retired /obfuscate-simple command must not be registered or routed');
 assert.ok(!workerSource.includes('simple-obfuscator') && !workerSource.includes('workerData.mode'), 'worker must expose only the full VM path');
