@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, createPayloadAscii85Alphabet, encodePayloadAscii85, decodePayloadAscii85 } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodeNumericPayload } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -23,31 +23,25 @@ import {
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
-const ascii85Alphabet = createPayloadAscii85Alphabet();
-assert.equal(ascii85Alphabet.length, 85, 'each build must create an 85-character payload alphabet');
-assert.equal(new Set(ascii85Alphabet).size, 85, 'payload alphabet characters must be unique');
-assert.ok([...ascii85Alphabet].some(character => !/[A-Za-z0-9]/.test(character)),
-  'payload alphabet must mix punctuation with letters and digits');
-
-for (let length = 0; length <= 260; length++) {
-  const probeBytes = Uint8Array.from({ length }, (_, index) => (index * 73 + length * 19) % 256);
-  const encoded = encodePayloadAscii85(probeBytes, ascii85Alphabet);
-  const expectedLength = Math.floor(length / 4) * 5 + (length % 4 ? length % 4 + 1 : 0);
-  assert.equal(encoded.text.length, expectedLength,
-    'ASCII85 payload must use five printable symbols for every complete four-byte block');
-  assert.deepEqual(decodePayloadAscii85(encoded.text, ascii85Alphabet, length), probeBytes,
-    'ASCII85 payload must round-trip partial and complete four-byte blocks');
-}
-const ascii85AllBytes = Uint8Array.from({ length: 256 }, (_, index) => index);
-const ascii85AllEncoded = encodePayloadAscii85(ascii85AllBytes, ascii85Alphabet);
-assert.equal(ascii85AllEncoded.text.length, 320,
-  '256 bytes should encode into 320 printable payload characters');
-assert.ok(ascii85AllEncoded.text.length <= ascii85AllBytes.length * 1.25,
-  'ASCII85 expansion must stay at or below 1.25x for full blocks');
-assert.throws(() => decodePayloadAscii85(ascii85AllEncoded.text.slice(1), ascii85Alphabet, 256),
-  /length/, 'truncated ASCII85 payload must be rejected');
-assert.throws(() => decodePayloadAscii85('\\AAAA', ascii85Alphabet, 4), /character|word/, 'invalid ASCII85 characters must be rejected');
-process.stdout.write('PASS ascii85-payload-format | alphabet=85 | block=4B/5chars | roundtrip=0..260B\\n');
+const numericProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255]);
+const numericProbe = encodeNumericPayload(numericProbeBytes, { salt: 71, step: 37, mix: 119 });
+assert.equal(numericProbe.text.length, numericProbeBytes.length * 3,
+  'numeric payload must use exactly three decimal digits per byte');
+assert.match(numericProbe.text, /^\d+$/,
+  'numeric payload must not contain a Base64/Base94-style alphabet');
+const numericProbeDecoded = Uint8Array.from(numericProbeBytes, (_, index) => {
+  const position = (index % 65535) + 1;
+  const square = ((position % 251) * (position % 251)) % 256;
+  const mask = (numericProbe.salt + (position * numericProbe.step) % 256 +
+    (square * numericProbe.mix) % 256) % 256;
+  const token = Number(numericProbe.text.slice(index * 3, index * 3 + 3));
+  assert.ok(Number.isInteger(token) && token >= 0 && token <= 255,
+    'numeric payload tokens must be valid byte values');
+  return (token - mask + 256) % 256;
+});
+assert.deepEqual(numericProbeDecoded, numericProbeBytes,
+  'numeric payload masking must round-trip every byte exactly');
+process.stdout.write('PASS decimal-payload-format | bytes=' + numericProbeBytes.length + '\\n');
 
 function makePrototype(opcodes = ['HALT']) {
   const length = opcodes.length;
@@ -131,7 +125,7 @@ assert.equal(
   '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
   'ChaCha20 must match the RFC 8439 block-function test vector'
 );
-const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.4.0 authenticated ASCII85 VM payload round trip 🌌');
+const chachaRoundTripInput = new TextEncoder().encode('Thodev 1.2.0 authenticated numeric VM payload round trip 🌌');
 assert.deepEqual(
   chacha20Xor(chacha20Xor(chachaRoundTripInput, chachaVectorKey, chachaVectorNonce), chachaVectorKey, chachaVectorNonce),
   chachaRoundTripInput,
@@ -141,12 +135,11 @@ assert.deepEqual(
 const botSource = await readFile(new URL('../index.js', import.meta.url), 'utf8');
 const workerSource = await readFile(new URL('../obfuscate-worker.js', import.meta.url), 'utf8');
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
-assert.ok(obfuscatorSource.includes('encodePayloadAscii85(encryptedPacked)'), 'runtime payload must use randomized ASCII85 block encoding');
-assert.ok(!obfuscatorSource.includes('encodeNumericPayload') && !obfuscatorSource.includes('numericPayload'), 'three-digit decimal payload path must be removed');
-assert.ok(obfuscatorSource.includes('local __groups=__floor((__payloadByteLength+3)/4)') && obfuscatorSource.includes('local __block=__char(__b1,__b2,__b3,__b4)'), 'runtime decoder must unpack four bytes per block');
-assert.ok(!obfuscatorSource.includes('local __dec={};local __pi=0;local __ph1='), 'runtime must not allocate one tiny string per payload byte');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
 assert.ok(obfuscatorSource.includes('local storedGuard=p[13][i]') && obfuscatorSource.includes('p[6][i]=op'), 'startup prototype verification must validate and cache decoded opcodes');
+assert.ok(obfuscatorSource.includes('local __cache=__p[17]') && obfuscatorSource.includes('__p[17]={__boxed,__get,__set}'), 'VM callback helpers must be cached per prototype instead of rebuilt on every invocation');
+assert.ok(obfuscatorSource.includes("line.startsWith('local __cache=__p[17];')"), 'runtime primitive checks must still attach to the cached VM prologue');
+assert.ok(obfuscatorSource.includes('if __p[4] then local __argCount=__select('), 'non-vararg VM functions must skip vararg table allocation');
 assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
@@ -158,14 +151,14 @@ assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime 
 assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
-assert.ok(obfuscatorSource.includes('encodePayloadAscii85(encryptedPacked)'), 'runtime payload must use the randomized ASCII85 block envelope');
+assert.ok(obfuscatorSource.includes('encodeNumericPayload(encryptedPacked)'), 'runtime payload must use the decimal-token envelope rather than the legacy Base94 encoder');
 assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
 assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('obfuscate-simple'), 'the retired /obfuscate-simple command must not be registered or routed');
-assert.ok(!workerSource.includes('simple-obfuscator') && workerSource.includes("mode: workerData.mode === 'fast' ? 'fast' : 'vm'"), 'worker must route only the explicit Fast Native mode away from Full VM');
+assert.ok(!workerSource.includes('simple-obfuscator') && !workerSource.includes('workerData.mode'), 'worker must expose only the full VM path');
 assert.equal(existsSync(new URL('../simple-obfuscator.js', import.meta.url)), false, 'the retired simple obfuscator module must be deleted');
 assert.ok(!obfuscatorSource.includes('options.profile'), 'the compiler must not expose a lightweight profile');
 assert.ok(botSource.includes('const OBFUSCATE_CREDIT_COST = 2'), 'the only obfuscation command must retain its two-credit cost');
@@ -176,11 +169,11 @@ assert.ok(botSource.includes("'• You stopped obfuscate in ' + stoppedAt + '%'"
 assert.ok(botSource.includes('worker.terminate()'), 'the stop action must terminate the worker');
 assert.ok(botSource.includes('createStopButtonRow(interaction.id)'), 'the stop button must remain on progress updates');
 assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
-assert.ok(botSource.includes(".setName('mode')") && botSource.includes("{ name: 'Fast Native (recommended for Roblox games)', value: 'fast' }") && botSource.includes("{ name: 'Full VM (higher overhead)', value: 'vm' }"), 'the /obfuscate command must offer explicit Fast Native and Full VM modes');
+assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must not expose a mode field');
 assert.ok(botSource.includes(".setName('option')"), 'the command must expose one choice field');
 assert.equal((botSource.match(/\{ name: 'Upload File \(Recommend\)', value: 'file' \}/g) || []).length, 1, 'the full VM command must recommend file uploads');
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
-assert.ok(botSource.includes('interaction.showModal(createInputModal(mode))') && botSource.includes("interaction.customId.endsWith(':vm') ? 'vm' : 'fast'"), 'Input Code must retain the selected runtime mode through its modal');
+assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open the single full-VM modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
 assert.equal(parseMemoryGuardMb(undefined), 440, 'memory guard must default to 440 MB');
 assert.equal(parseMemoryGuardMb('0'), 0, 'zero must disable the RSS memory guard');
@@ -824,7 +817,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.4.0'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.2.0'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -875,60 +868,6 @@ timedDownload.cleanup();
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
-  const fastNativeSource = [
-    'local state = { total = 0, factor = 3 }',
-    'local function makeCounter(seed)',
-    '  local value = seed',
-    '  return function(step)',
-    '    value = value + step',
-    '    return value',
-    '  end',
-    'end',
-    'local nextCount = makeCounter(10)',
-    'local total = 0',
-    'for index = 1, 24 do',
-    '  local value = nextCount(index)',
-    '  if index % 4 == 0 then',
-    '    do local value = value + 3; total = total + value end',
-    '  else',
-    '    total = total + value',
-    '  end',
-    'end',
-    'local object = { public = 5, value = 2 }',
-    'function object:sum(delta) return self.value + delta end',
-    'local genericTotal = 0',
-    'for key, item in pairs({ first = 2, second = 3 }) do genericTotal = genericTotal + item end',
-    'local repeatValue = 0',
-    'repeat local temporary = repeatValue + 1; repeatValue = temporary until temporary >= 3',
-    'print(total, nextCount(1), object:sum(7), object.public, genericTotal, repeatValue)'
-  ].join('\n');
-  const fastNativeOutput = await obfuscateLua(fastNativeSource, {
-    language: 'auto',
-    mode: 'fast'
-  });
-  assert.ok(fastNativeOutput.includes('print('), 'Fast Native must preserve global Roblox/Lua APIs');
-  assert.ok(fastNativeOutput.includes('.public') && fastNativeOutput.includes('public = 5'),
-    'Fast Native must preserve property names and named table keys');
-  assert.ok(!fastNativeOutput.includes('local makeCounter') && !fastNativeOutput.includes('local nextCount') &&
-    !fastNativeOutput.includes('local genericTotal'), 'Fast Native must rename local declarations');
-  assert.ok(fastNativeOutput.includes('Obfuscator by thodev 1.4.0 Fast Native'),
-    'Fast Native output must use the explicit non-VM marker');
-  assert.ok(!fastNativeOutput.includes('return(function(...)'),
-    'Fast Native must not use the VM entry wrapper');
-  const fastNativeOriginalPath = join(temporaryDirectory, 'fast-native-original.lua');
-  const fastNativeOutputPath = join(temporaryDirectory, 'fast-native-output.lua');
-  await writeFile(fastNativeOriginalPath, fastNativeSource, 'utf8');
-  await writeFile(fastNativeOutputPath, fastNativeOutput, 'utf8');
-  const fastNativeExpected = execFileSync(luaBin, [fastNativeOriginalPath], {
-    encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024
-  }).trim();
-  const fastNativeActual = execFileSync(luaBin, [fastNativeOutputPath], {
-    encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024
-  }).trim();
-  assert.equal(fastNativeActual, fastNativeExpected,
-    'Fast Native must preserve shadowing, closure captures, method self, table keys, generic-for and repeat scope');
-  process.stdout.write('PASS fast-native-scope-renaming | source semantics preserved\\n');
-
   const previousDataDirectory = process.env.TDEV_DATA_DIR;
   process.env.TDEV_DATA_DIR = join(temporaryDirectory, 'tos-data');
   const {
@@ -1025,9 +964,9 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
-    assert.ok(output.startsWith('--// Obfuscator by thodev 1.4.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
+    assert.ok(output.startsWith('--// Obfuscator by thodev 1.2.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.4.0 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.2.0 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
@@ -1324,7 +1263,7 @@ try {
     '    if i % 3 == 0 then total = total + i * dt else total = total + i end',
     '  end',
     'end',
-    'for frame = 1, 30 do heartbeat(1 / 60) end',
+    'for frame = 1, 60 do heartbeat(1 / 60) end',
     'print(string.format("%.4f", total))'
   ].join('\n');
   const heartbeatSourcePath = join(temporaryDirectory, 'heartbeat-source.lua');
