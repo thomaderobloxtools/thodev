@@ -3990,24 +3990,82 @@ function buildPayloadRegionAuthRuntime(metadata) {
   ].join(' ');
 }
 
-export function encodeNumericPayload(bytes, fixedParameters = null) {
+const PAYLOAD_ASCII85_SOURCE = Array.from({ length: 94 }, (_, index) =>
+  String.fromCharCode(33 + index)
+).filter(character => character !== '"' && character !== '\\');
+
+export function createPayloadAscii85Alphabet() {
+  const alphabet = PAYLOAD_ASCII85_SOURCE.slice();
+  for (let index = alphabet.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [alphabet[index], alphabet[other]] = [alphabet[other], alphabet[index]];
+  }
+  return alphabet.slice(0, 85).join('');
+}
+
+function validatePayloadAscii85Alphabet(alphabet) {
+  if (typeof alphabet !== 'string' || alphabet.length !== 85 || new Set(alphabet).size !== 85 ||
+      [...alphabet].some(character => !PAYLOAD_ASCII85_SOURCE.includes(character))) {
+    throw new TypeError('Payload alphabet must contain 85 unique safe printable characters.');
+  }
+}
+
+export function encodePayloadAscii85(bytes, alphabet = createPayloadAscii85Alphabet()) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes || []);
-  const salt = fixedParameters?.salt ?? randomInteger(0, 255);
-  const step = fixedParameters?.step ?? randomInteger(1, 255);
-  const mix = fixedParameters?.mix ?? randomInteger(1, 255);
-  if (![salt, step, mix].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 255)) {
-    throw new TypeError('Numeric payload parameters must be bytes.');
+  validatePayloadAscii85Alphabet(alphabet);
+  const output = [];
+  for (let offset = 0; offset < input.length; offset += 4) {
+    const count = Math.min(4, input.length - offset);
+    let value = input[offset] * 16777216 +
+      (input[offset + 1] || 0) * 65536 +
+      (input[offset + 2] || 0) * 256 +
+      (input[offset + 3] || 0);
+    const digits = new Array(5);
+    for (let index = 4; index >= 0; index--) {
+      const digit = value % 85;
+      digits[index] = alphabet[digit];
+      value = Math.floor(value / 85);
+    }
+    output.push(digits.slice(0, count === 4 ? 5 : count + 1).join(''));
   }
+  return { text: output.join(''), alphabet, byteLength: input.length };
+}
 
-  const output = new Array(input.length);
-  for (let index = 0; index < input.length; index++) {
-    const position = (index % 65535) + 1;
-    const square = ((position % 251) * (position % 251)) % 256;
-    const mask = (salt + (position * step) % 256 + (square * mix) % 256) % 256;
-    output[index] = String((input[index] + mask) % 256).padStart(3, '0');
+export function decodePayloadAscii85(encoded, alphabet, byteLength) {
+  validatePayloadAscii85Alphabet(alphabet);
+  if (typeof encoded !== 'string' || !Number.isSafeInteger(byteLength) || byteLength < 0) {
+    throw new TypeError('Invalid payload decode arguments.');
   }
+  const remainder = byteLength % 4;
+  const expectedLength = Math.floor(byteLength / 4) * 5 + (remainder ? remainder + 1 : 0);
+  if (encoded.length !== expectedLength) throw new Error('Invalid ASCII85 payload length.');
 
-  return { text: output.join(''), salt, step, mix, byteLength: input.length };
+  const indexByCharacter = new Map([...alphabet].map((character, index) => [character, index]));
+  const output = new Uint8Array(byteLength);
+  let inputOffset = 0;
+  let outputOffset = 0;
+  while (outputOffset < byteLength) {
+    const count = Math.min(4, byteLength - outputOffset);
+    const encodedCount = count === 4 ? 5 : count + 1;
+    let value = 0;
+    for (let index = 0; index < 5; index++) {
+      let digit = 84;
+      if (index < encodedCount) {
+        digit = indexByCharacter.get(encoded[inputOffset++]);
+        if (digit === undefined) throw new Error('Invalid ASCII85 payload character.');
+      }
+      value = value * 85 + digit;
+    }
+    if (value > 4294967295) throw new Error('Invalid ASCII85 payload word.');
+    const decoded = [
+      Math.floor(value / 16777216) % 256,
+      Math.floor(value / 65536) % 256,
+      Math.floor(value / 256) % 256,
+      value % 256
+    ];
+    for (let index = 0; index < count; index++) output[outputOffset++] = decoded[index];
+  }
+  return output;
 }
 
 async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
@@ -4016,8 +4074,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const packed = serializePrototype(prototype, opcodeMaps, keys);
   const encryptedPacked = chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1);
   reportProgress(70);
-  const numericPayload = encodeNumericPayload(encryptedPacked);
-  const encodedPayload = numericPayload.text;
+  const ascii85Payload = encodePayloadAscii85(encryptedPacked);
+  const encodedPayload = ascii85Payload.text;
   const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
   reportProgress(80);
   const buildContext = BUILD_CONTEXT.getStore();
@@ -4245,12 +4303,13 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
     ...payloadAssignments.filter((_, index) => index % 3 === 2),
     'local __PAYL=__concat(__BLOB);__BLOB=nil',
-    `local __payloadSalt=${encodeNumberExpression(numericPayload.salt, runtimeProtection)};local __payloadStep=${encodeNumberExpression(numericPayload.step, runtimeProtection)};local __payloadMix=${encodeNumberExpression(numericPayload.mix, runtimeProtection)};local __payloadByteLength=${numericPayload.byteLength}`,
-    'local __dec={};local __pi=0;local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
-    `if #__PAYL%3~=0 then ${luaErrBytes('Invalid numeric payload length')} end`,
-    `for __i=1,#__PAYL,3 do local __d1=__byte(__PAYL,__i)-48;local __d2=__byte(__PAYL,__i+1)-48;local __d3=__byte(__PAYL,__i+2)-48;if __d1<0 or __d1>9 or __d2<0 or __d2>9 or __d3<0 or __d3>9 then ${luaErrBytes('Invalid numeric payload digit')} end;local __token=__d1*100+__d2*10+__d3;if __token>255 then ${luaErrBytes('Invalid numeric payload byte')} end;__pi=__pi+1;local __pos=((__pi-1)%65535)+1;local __sq=(__pos%251)*(__pos%251)%256;local __mask=(__payloadSalt+(__pos*__payloadStep)%256+(__sq*__payloadMix)%256)%256;local __plain=(__token-__mask)%256;__dec[__pi]=__char(__plain);__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3] end`,
-    `if __pi~=${numericPayload.byteLength} then ${luaErrBytes('Numeric payload size mismatch')} end`,
-    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__payloadSalt=nil;__payloadStep=nil;__payloadMix=nil;__payloadByteLength=nil',
+    `local __payloadAlphabet=${luaQuotedStringLiteral(ascii85Payload.alphabet)};local __payloadByteLength=${ascii85Payload.byteLength}`,
+    'local __payloadIndex={};for __i=1,#__payloadAlphabet do __payloadIndex[__byte(__payloadAlphabet,__i)]=__i-1 end',
+    'local __groups=__floor((__payloadByteLength+3)/4);local __tail=__payloadByteLength%4;local __expectedPayloadLength=__floor(__payloadByteLength/4)*5;if __tail>0 then __expectedPayloadLength=__expectedPayloadLength+__tail+1 end;if #__PAYL~=__expectedPayloadLength then ' + luaErrBytes('Invalid ASCII85 payload length') + ' end',
+    'local __dec={};local __pi=0;local __pos=1;local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
+    'for __group=1,__groups do local __count=4;if __group==__groups and __tail>0 then __count=__tail end;local __take=__count==4 and 5 or __count+1;local __value=0;for __j=1,5 do local __digit=84;if __j<=__take then local __code=__byte(__PAYL,__pos);local __mapped=__payloadIndex[__code];if __mapped==nil then ' + luaErrBytes('Invalid ASCII85 payload character') + ' end;__digit=__mapped;__pos=__pos+1 end;__value=__value*85+__digit end;if __value>4294967295 then ' + luaErrBytes('Invalid ASCII85 payload word') + ' end;local __b1=__floor(__value/16777216)%256;local __b2=__floor(__value/65536)%256;local __b3=__floor(__value/256)%256;local __b4=__value%256;local __block=__char(__b1,__b2,__b3,__b4);if __count<4 then __block=__sub(__block,1,__count) end;__dec[__group]=__block;for __j=1,__count do __pi=__pi+1;local __plain=__byte(__block,__j);__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3] end end',
+    `if __pi~=${ascii85Payload.byteLength} then ${luaErrBytes('ASCII85 payload size mismatch')} end`,
+    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__payloadAlphabet=nil;__payloadIndex=nil;__groups=nil;__tail=nil;__expectedPayloadLength=nil;__payloadByteLength=nil',
     payloadChaChaRuntime,
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
