@@ -1448,7 +1448,7 @@ function obfuscateLuaFast(source, options = {}) {
     output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
   }
   const header = '--// Obfuscator by thodev 1.4.0 Fast Native [thodev.site]';
-  return output + (output.endsWith('\\n') ? '' : '\\n') + header + '\\n';
+  return output + (output.endsWith('\n') ? '' : '\n') + header + '\n';
 }
 
 // ============================================================
