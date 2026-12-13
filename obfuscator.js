@@ -525,6 +525,15 @@ function tokenizeLua(source, options = {}) {
     throw new LuaToolError('Ký tự không hợp lệ: ' + JSON.stringify(ch), sl, sc);
   }
   tokens.push({ type: 'EOF', value: '<eof>', raw: '', line, col: pos });
+  const lineStarts = [0];
+  for (let index = 0; index < source.length; index++) {
+    if (source[index] === '\n') lineStarts.push(index + 1);
+  }
+  for (const token of tokens) {
+    const lineStart = lineStarts[Math.max(0, Math.min(lineStarts.length - 1, token.line - 1))];
+    token.start = Math.min(source.length, lineStart + token.col - 1);
+    token.end = token.start + token.raw.length;
+  }
   const requestedLanguage = normalizeLuaLanguage(options && options.language);
   const inferredDialect = detectLuaDialect(tokens);
   if (requestedLanguage === 'lua51' && inferredDialect !== 'lua51') {
@@ -786,26 +795,27 @@ class LuaParser {
         const name = this.expectIdentifier();
         this.skipGenericsIfAny();
         const functionNode = this.parseFunctionBody(false);
-        return { type: 'LocalFunction', name: name.value, functionNode, isConst: true, token };
+        return { type: 'LocalFunction', name: name.value, nameToken: name, functionNode, isConst: true, token };
       }
-      const names = [];
+      const names = [], nameTokens = [];
       const readName = () => {
         const name = this.expectIdentifier();
         names.push(name.value);
+        nameTokens.push(name);
         if (this.match(':')) this.skipType();
       };
       readName();
       while (this.match(',')) readName();
       if (!this.match('=')) raiseTokenError(this.current(), 'Luau const declarations require an initializer.');
       const values = this.parseExpressionList();
-      return { type: 'Local', names, attributes: names.map(() => 'const'), values, token };
+      return { type: 'Local', names, nameTokens, attributes: names.map(() => 'const'), values, token };
     }
     if (this.match('local')) {
       if (this.match('function')) {
         const n = this.expectIdentifier();
         this.skipGenericsIfAny();
         const f = this.parseFunctionBody(false);
-        return { type: 'LocalFunction', name: n.value, functionNode: f, token };
+        return { type: 'LocalFunction', name: n.value, nameToken: n, functionNode: f, token };
       }
       const readAttribute = () => {
         if (!this.match('<')) return null;
@@ -816,17 +826,18 @@ class LuaParser {
         if (!['lua54','lua55'].includes(this.dialect)) raiseTokenError(attribute, '<const> yêu cầu Lua 5.4 hoặc Lua 5.5.');
         return 'const';
       };
-      const names = [], attributes = [];
+      const names = [], nameTokens = [], attributes = [];
       const readName = () => {
         const name = this.expectIdentifier();
         names.push(name.value);
+        nameTokens.push(name);
         attributes.push(readAttribute());
         if (this.match(':')) this.skipType();
       };
       readName();
       while (this.match(',')) readName();
       const values = this.match('=') ? this.parseExpressionList() : [];
-      return { type: 'Local', names, attributes, values, token };
+      return { type: 'Local', names, nameTokens, attributes, values, token };
     }
     if (this.match('function')) {
       let t = { type: 'Identifier', name: this.expectIdentifier().value, token };
@@ -869,7 +880,8 @@ class LuaParser {
       return { type: 'Repeat', body: b, condition: c, token };
     }
     if (this.match('for')) {
-      const fn = this.expectIdentifier().value;
+      const fnToken = this.expectIdentifier();
+      const fn = fnToken.value;
       if (this.match(':')) this.skipType();
       if (this.match('=')) {
         const init = this.parseExpression();
@@ -879,11 +891,13 @@ class LuaParser {
         this.expect('do');
         const b = this.parseBlock(new Set(['end']));
         this.expect('end');
-        return { type: 'NumericFor', name: fn, initial: init, limit: lim, step: st, body: b, token };
+        return { type: 'NumericFor', name: fn, nameToken: fnToken, initial: init, limit: lim, step: st, body: b, token };
       }
-      const names = [fn];
+      const names = [fn], nameTokens = [fnToken];
       while (this.match(',')) {
-        names.push(this.expectIdentifier().value);
+        const nameToken = this.expectIdentifier();
+        names.push(nameToken.value);
+        nameTokens.push(nameToken);
         if (this.match(':')) this.skipType();
       }
       if (!this.match('in')) raiseTokenError(this.current(), 'Cần "in".');
@@ -891,7 +905,7 @@ class LuaParser {
       this.expect('do');
       const b = this.parseBlock(new Set(['end']));
       this.expect('end');
-      return { type: 'GenericFor', names, iterators: iters, body: b, token };
+      return { type: 'GenericFor', names, nameTokens, iterators: iters, body: b, token };
     }
     if (this.match('do')) {
       const b = this.parseBlock(new Set(['end']));
@@ -992,8 +1006,10 @@ class LuaParser {
   parseFunctionBody(addSelf) {
     this.expect('(');
     const params = addSelf ? ['self'] : [];
+    const parameterTokens = addSelf ? [null] : [];
     let isVararg = false;
     let namedVararg = null;
+    let namedVarargToken = null;
     if (!this.check(')')) {
       while (true) {
         if (this.check('...')) {
@@ -1003,12 +1019,15 @@ class LuaParser {
             if (this.dialect !== 'lua55') {
               raiseTokenError(this.current(), 'Named variadic arguments (...) require Lua 5.5.');
             }
-            namedVararg = this.advance().value;
+            namedVarargToken = this.advance();
+            namedVararg = namedVarargToken.value;
           }
           if (this.match(':')) this.skipType();
           break;
         }
-        params.push(this.expectIdentifier().value);
+        const parameterToken = this.expectIdentifier();
+        params.push(parameterToken.value);
+        parameterTokens.push(parameterToken);
         if (this.match(':')) this.skipType();
         if (!this.match(',')) break;
       }
@@ -1017,7 +1036,7 @@ class LuaParser {
     if (this.match(':')) this.skipType();
     const body = this.parseBlock(new Set(['end']));
     this.expect('end');
-    return { type: 'Function', parameters: params, isVararg, namedVararg, body };
+    return { type: 'Function', parameters: params, parameterTokens, isVararg, namedVararg, namedVarargToken, body };
   }
   parseExpression(minPrec = 1) {
     let left = this.parseUnaryExpression();
