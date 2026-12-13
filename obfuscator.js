@@ -1436,9 +1436,11 @@ function obfuscateLuaFast(source, options = {}) {
   const chunkScope = createScope(null);
   visitBlock(ast.body, chunkScope);
 
-  if (tokens.some(token => token.type === 'IDENTIFIER' && token.value === 'debug')) {
-    return source;
-  }
+  const preserveNames = tokens.some(token =>
+    token.type === 'INTERPOLATED' ||
+    (token.type === 'IDENTIFIER' && token.value === 'debug')
+  );
+  if (preserveNames) edits.clear();
 
   let output = source;
   const orderedEdits = [...edits.values()].sort((left, right) => right.start - left.start);
