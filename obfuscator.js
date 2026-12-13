@@ -1242,6 +1242,218 @@ class LuaParser {
   }
 }
 
+function obfuscateLuaFast(source, options = {}) {
+  const tokens = tokenizeLua(source, { language: options.language || 'auto' });
+  const parser = new LuaParser(tokens);
+  const ast = parser.parse();
+  const reserved = new Set(tokens.filter(token => token.type === 'IDENTIFIER').map(token => token.value));
+  const edits = new Map();
+  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let nextScopeId = 0;
+
+  const makeIdentifier = () => {
+    let candidate;
+    do {
+      candidate = '_';
+      for (let index = 0; index < 10; index++) {
+        candidate += alphabet[randomInteger(0, alphabet.length - 1)];
+      }
+    } while (reserved.has(candidate));
+    reserved.add(candidate);
+    return candidate;
+  };
+
+  const createScope = parent => ({ parent, id: ++nextScopeId, bindings: new Map() });
+  const resolve = (scope, name) => {
+    for (let current = scope; current; current = current.parent) {
+      if (current.bindings.has(name)) return current.bindings.get(name);
+    }
+    return null;
+  };
+  const addEdit = (token, replacement) => {
+    if (!token || !Number.isInteger(token.start) || !Number.isInteger(token.end) || token.end <= token.start) return;
+    edits.set(token.start, { start: token.start, end: token.end, replacement });
+  };
+  const declare = (scope, name, token, rename = true) => {
+    const replacement = rename ? makeIdentifier() : name;
+    scope.bindings.set(name, replacement);
+    if (rename) addEdit(token, replacement);
+    return replacement;
+  };
+
+  const visitExpressions = (items, scope) => {
+    for (const item of items || []) visitExpression(item, scope);
+  };
+
+  const visitFunction = (node, parentScope) => {
+    const scope = createScope(parentScope);
+    for (let index = 0; index < (node.parameters || []).length; index++) {
+      const name = node.parameters[index];
+      const token = node.parameterTokens?.[index] || null;
+      declare(scope, name, token, token !== null);
+    }
+    if (node.namedVararg) declare(scope, node.namedVararg, node.namedVarargToken || null, !!node.namedVarargToken);
+    visitBlock(node.body || [], scope);
+  };
+
+  const visitExpression = (node, scope) => {
+    if (!node || typeof node !== 'object') return;
+    switch (node.type) {
+      case 'Identifier': {
+        const replacement = resolve(scope, node.name);
+        if (replacement && replacement !== node.name) addEdit(node.token, replacement);
+        return;
+      }
+      case 'Paren':
+      case 'Unary':
+        visitExpression(node.value, scope);
+        return;
+      case 'Binary':
+        visitExpression(node.left, scope);
+        visitExpression(node.right, scope);
+        return;
+      case 'Member':
+        visitExpression(node.object, scope);
+        return;
+      case 'Index':
+        visitExpression(node.object, scope);
+        visitExpression(node.key, scope);
+        return;
+      case 'MethodCall':
+        visitExpression(node.object, scope);
+        visitExpressions(node.argumentsList, scope);
+        return;
+      case 'Call':
+        visitExpression(node.callee, scope);
+        visitExpressions(node.argumentsList, scope);
+        return;
+      case 'Table':
+        for (const field of node.fields || []) {
+          if (field.key && field.key.type !== 'String') visitExpression(field.key, scope);
+          visitExpression(field.value, scope);
+        }
+        return;
+      case 'Function':
+        visitFunction(node, scope);
+        return;
+      case 'InterpolatedString':
+        visitExpressions(node.parts, scope);
+        return;
+      case 'IfExpression':
+        for (const branch of node.branches || []) {
+          visitExpression(branch.condition, scope);
+          visitExpression(branch.value, scope);
+        }
+        visitExpression(node.otherwise, scope);
+        return;
+      default:
+        return;
+    }
+  };
+
+  const visitBlock = (body, scope) => {
+    for (const statement of body || []) visitStatement(statement, scope);
+  };
+
+  const visitStatement = (statement, scope) => {
+    if (!statement || typeof statement !== 'object') return;
+    switch (statement.type) {
+      case 'Local':
+        visitExpressions(statement.values, scope);
+        for (let index = 0; index < (statement.names || []).length; index++) {
+          declare(scope, statement.names[index], statement.nameTokens?.[index] || null, !!statement.nameTokens?.[index]);
+        }
+        return;
+      case 'LocalFunction':
+        declare(scope, statement.name, statement.nameToken || null, !!statement.nameToken);
+        visitFunction(statement.functionNode, scope);
+        return;
+      case 'FunctionDeclaration':
+        visitExpression(statement.target, scope);
+        visitFunction(statement.functionNode, scope);
+        return;
+      case 'If':
+        for (const branch of statement.branches || []) {
+          visitExpression(branch.condition, scope);
+          visitBlock(branch.body, createScope(scope));
+        }
+        if (statement.otherwise) visitBlock(statement.otherwise, createScope(scope));
+        return;
+      case 'While':
+        visitExpression(statement.condition, scope);
+        visitBlock(statement.body, createScope(scope));
+        return;
+      case 'Repeat': {
+        const repeatScope = createScope(scope);
+        visitBlock(statement.body, repeatScope);
+        visitExpression(statement.condition, repeatScope);
+        return;
+      }
+      case 'NumericFor': {
+        visitExpression(statement.initial, scope);
+        visitExpression(statement.limit, scope);
+        visitExpression(statement.step, scope);
+        const loopScope = createScope(scope);
+        declare(loopScope, statement.name, statement.nameToken || null, !!statement.nameToken);
+        visitBlock(statement.body, loopScope);
+        return;
+      }
+      case 'GenericFor': {
+        visitExpressions(statement.iterators, scope);
+        const loopScope = createScope(scope);
+        for (let index = 0; index < (statement.names || []).length; index++) {
+          declare(loopScope, statement.names[index], statement.nameTokens?.[index] || null, !!statement.nameTokens?.[index]);
+        }
+        visitBlock(statement.body, loopScope);
+        return;
+      }
+      case 'Do':
+        visitBlock(statement.body, createScope(scope));
+        return;
+      case 'Assignment':
+        visitExpressions(statement.targets, scope);
+        visitExpressions(statement.values, scope);
+        return;
+      case 'CompoundAssignment':
+        visitExpression(statement.target, scope);
+        visitExpression(statement.value, scope);
+        return;
+      case 'CallStatement':
+        visitExpression(statement.expression, scope);
+        return;
+      case 'Return':
+        visitExpressions(statement.values, scope);
+        return;
+      case 'Break':
+      case 'Continue':
+      case 'Nop':
+        return;
+      default:
+        return;
+    }
+  };
+
+  const chunkScope = createScope(null);
+  visitBlock(ast.body, chunkScope);
+
+  if (tokens.some(token => token.type === 'IDENTIFIER' && token.value === 'debug')) {
+    return source;
+  }
+
+  let output = source;
+  const orderedEdits = [...edits.values()].sort((left, right) => right.start - left.start);
+  for (const edit of orderedEdits) {
+    output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
+  }
+  return output;
+}
+
+export async function obfuscateLua(source, options = {}) {
+  if (options && (options.mode === 'fast' || options.mode === 'native')) {
+    const output = obfuscateLuaFast(source, options);
+    if (typeof options.onProgress === 'function') options.onProgress(100);
+    return output;
+  }
 // ============================================================
 // CONSTANT FOLDER
 // ============================================================
