@@ -45,7 +45,7 @@ const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.8';
+const BOT_BUILD = '1.9';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
 const TOS_COMMAND = '+obfvf';
@@ -1470,7 +1470,7 @@ client.once(Events.ClientReady, readyClient => {
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.3.0 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
+  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.4.0 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
   console.log('Bot status: Obfuscator Lua');
 });
 
