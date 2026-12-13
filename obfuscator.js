@@ -4243,6 +4243,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
     'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
     'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
+    ...payloadAssignments.filter((_, index) => index % 3 === 2),
+    'local __PAYL=__concat(__BLOB);__BLOB=nil',
     `local __payloadSalt=${encodeNumberExpression(numericPayload.salt, runtimeProtection)};local __payloadStep=${encodeNumberExpression(numericPayload.step, runtimeProtection)};local __payloadMix=${encodeNumberExpression(numericPayload.mix, runtimeProtection)};local __payloadByteLength=${numericPayload.byteLength}`,
     'local __dec={};local __pi=0;local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
     `if #__PAYL%3~=0 then ${luaErrBytes('Invalid numeric payload length')} end`,
