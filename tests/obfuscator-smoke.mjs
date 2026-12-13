@@ -158,7 +158,7 @@ assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime 
 assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
-assert.ok(obfuscatorSource.includes('encodeNumericPayload(encryptedPacked)'), 'runtime payload must use the decimal-token envelope rather than the legacy Base94 encoder');
+assert.ok(obfuscatorSource.includes('encodePayloadAscii85(encryptedPacked)'), 'runtime payload must use the randomized ASCII85 block envelope');
 assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
