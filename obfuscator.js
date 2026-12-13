@@ -3325,9 +3325,13 @@ function injectJunkCode(p) {
 
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
-  const junkRatio = n > 50000 ? 0.08 : n > 12000 ? 0.11 : n > 2000 ? 0.15 : 0.20;
-  const maxJunk = Math.min(Math.floor(n * junkRatio) + 8, 6000);
-  const junkChance = Math.max(5, Math.min(18, Math.round(junkRatio * 85)));
+  const junkRatio = n > 50000 ? 0.0002 : n > 12000 ? 0.0005 : n > 2000 ? 0.001 : 0.002;
+  const maxJunk = Math.min(Math.floor(n * junkRatio), 64);
+  if (maxJunk === 0) {
+    for (const child of p.functions || []) injectJunkPrototype(child);
+    return;
+  }
+  const junkChance = Math.max(1, Math.min(2, Math.ceil(maxJunk / n * 100)));
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
@@ -3356,8 +3360,8 @@ function injectJunkPrototype(p) {
   };
   const opcodes = [], regA = [], regB = [], regC = [], regD = [];
   const junkBefore = new Array(n + 1).fill(0);
-  const leadingJunk = randomInteger(2, 4);
-  const trailingJunk = randomInteger(2, 4);
+  const leadingJunk = 0;
+  const trailingJunk = 0;
   let inserted = leadingJunk;
   for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
   for (let i = 0; i < n; i++) {
@@ -3817,7 +3821,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
     V['MUT_'+name] = V[name].concat([
       t => { const x=t(),y=t(),z=t(); return 'local '+x+'=__get(__r,__b);local '+y+'=__get(__r,__c);local '+z+'='+expr(x,y)+';__set(__r,__a,'+z+');'; }
     ]);
-    V['STACK_'+name] = [stackBinary(expr)];
+    V['STACK_'+name] = V[name];
   }
   const unaryExpressions = {
     UNM:x=>'(-'+x+')', LEN:x=>'(#'+x+')',
@@ -3827,25 +3831,16 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
     V['MUT_'+name] = V[name].concat([
       t => { const x=t(),y=t(); return 'local '+x+'=__get(__r,__b);local '+y+'='+expr(x)+';__set(__r,__a,'+y+');'; }
     ]);
-    V['STACK_'+name] = [stackUnary(expr)];
+    V['STACK_'+name] = V[name];
   }
   V.MUT_GETTABLE = V.GETTABLE.concat([
     t => { const x=t(),y=t(),z=t(); return 'local '+x+'=__get(__r,__b);local '+y+'=__get(__r,__c);local '+z+'='+x+'['+y+'];__set(__r,__a,'+z+');'; }
   ]);
-  V.STACK_GETTABLE = [stackBinary((x,y)=>x+'['+y+']')];
+  V.STACK_GETTABLE = V.GETTABLE;
   V.MUT_SETTABLE = V.SETTABLE.concat([
     t => { const x=t(),y=t(),z=t(); return 'local '+x+'=__get(__r,__a);local '+y+'=__get(__r,__b);local '+z+'=__get(__r,__c);'+x+'['+y+']='+z+';'; }
   ]);
-  V.STACK_SETTABLE = [
-    '__sp=__sp+1;__stack[__sp]=__get(__r,__a);' +
-    '__sp=__sp+1;__stack[__sp]=__get(__r,__b);' +
-    '__sp=__sp+1;__stack[__sp]=__get(__r,__c);' +
-    'if __sp<3 then '+luaErrBytes('Operand stack underflow')+' end;' +
-    'local __sv=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-    'local __sk=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-    'local __st=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-    '__st[__sk]=__sv;if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;'
-  ];
+  V.STACK_SETTABLE = V.SETTABLE;
   V.MUT_MOVE = V.MOVE.concat([
     t => { const x=t(),y=t(); return 'local '+x+'=__get(__r,__b);local '+y+'='+x+';__set(__r,__a,'+y+');'; }
   ]);
@@ -3854,19 +3849,24 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
   ]);
 
 
+  const buildSuperoperatorTree = entries => {
+    if (!entries.length) return luaErrBytes('Invalid superoperator');
+    const middle = Math.floor(entries.length / 2);
+    const entry = entries[middle];
+    const left = buildSuperoperatorTree(entries.slice(0, middle));
+    const right = buildSuperoperatorTree(entries.slice(middle + 1));
+    return 'if __sop==' + entry.index + ' then __sv=' + entry.expression('__sl','__sr') +
+      ' else if __sop<' + entry.index + ' then ' + left + ' else ' + right + ' end end';
+  };
+  const superoperatorEntries = SUPER_BINARY_NAMES.map((name,index) => ({
+    index,
+    expression: binaryExpressions[name]
+  }));
+  const superoperatorTree = buildSuperoperatorTree(superoperatorEntries);
   V.SUPER_MOVE = [
-    (function(){
-      const branches=SUPER_BINARY_NAMES.map((name,index)=>{
-        const e=binaryExpressions[name];
-        return (index?'else':'')+'if __sop=='+index+' then __sv='+e('__sl','__sr')+' ';
-      }).join('');
-      return '__sp=__sp+1;__stack[__sp]=__get(__r,__b);__sp=__sp+1;__stack[__sp]=__get(__r,__c);' +
-        'if __sp<2 then '+luaErrBytes('Operand stack underflow')+' end;' +
-        'local __sr=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;local __sl=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-        'local __sop=__d%32;local __dst=__floor(__d/32);local __sv=nil;' +
-        branches+'else '+luaErrBytes('Invalid superoperator')+' end;' +
-        '__set(__r,__a,__sv);__set(__r,__dst,__sv);if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;';
-    })()
+    'local __sl=__get(__r,__b);local __sr=__get(__r,__c);local __sop=__d%32;local __dst=__floor(__d/32);local __sv=nil;' +
+    superoperatorTree +
+    '__set(__r,__a,__sv);__set(__r,__dst,__sv);'
   ];
 
   // Chọn biến thể + rác cho từng opcode
@@ -4373,7 +4373,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.1.2 [thodev.site]\n\nreturn (function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.2.0 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -4588,7 +4588,7 @@ export async function obfuscateLua(source, options = {}) {
   const prototype = compiler.compileFunction();
   reportProgress(38);
   assignDualVmKinds(prototype, randomInteger(1, 2));
-  const cffPassCount = prototype.soa.opcodes.length > 50000 ? 2 : 3;
+  const cffPassCount = prototype.soa.opcodes.length > 12000 ? 0 : 1;
   flattenControlFlow(prototype, cffPassCount);
   randomizeRegisterLayout(prototype);
   fuseSuperoperators(prototype);
