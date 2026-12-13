@@ -3847,7 +3847,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
   const superoperatorTree = buildSuperoperatorTree(superoperatorEntries);
   V.SUPER_MOVE = [
     'local __sl=__get(__r,__b);local __sr=__get(__r,__c);local __sop=__d%32;local __dst=__floor(__d/32);local __sv=nil;' +
-    superoperatorTree +
+    superoperatorTree + ';' +
     '__set(__r,__a,__sv);__set(__r,__dst,__sv);'
   ];
 
