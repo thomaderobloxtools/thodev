@@ -137,8 +137,8 @@ const workerSource = await readFile(new URL('../obfuscate-worker.js', import.met
 const obfuscatorSource = await readFile(new URL('../obfuscator.js', import.meta.url), 'utf8');
 assert.ok(!obfuscatorSource.includes('local __opcodes={};'), 'VM must not predecode all opcodes into a plaintext array');
 assert.ok(obfuscatorSource.includes('local storedGuard=p[13][i]') && obfuscatorSource.includes('p[6][i]=op'), 'startup prototype verification must validate and cache decoded opcodes');
-assert.ok(obfuscatorSource.includes('local __boxed=__p[17]') && obfuscatorSource.includes('__p[17]=__boxed'), 'VM boxed-register metadata must be cached per prototype instead of rebuilt on every invocation');
-assert.ok(obfuscatorSource.includes("line.startsWith('local __boxed=__p[17];')"), 'runtime primitive checks must still attach to the cached VM prologue');
+assert.ok(obfuscatorSource.includes('local __cache=__p[17]') && obfuscatorSource.includes('local __registerScan=__cache and 0 or __p[2]') && obfuscatorSource.includes('__p[17]=__boxed'), 'VM boxed-register metadata must be cached per prototype without adding a Lua control-flow level');
+assert.ok(obfuscatorSource.includes("line.startsWith('local __cache=__p[17];')"), 'runtime primitive checks must still attach to the cached VM prologue');
 assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
 assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
 assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
