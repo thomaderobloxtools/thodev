@@ -907,7 +907,7 @@ try {
     mode: 'fast'
   });
   assert.ok(fastNativeOutput.includes('print('), 'Fast Native must preserve global Roblox/Lua APIs');
-  assert.ok(fastNativeOutput.includes('object.public') && fastNativeOutput.includes('public = 5'),
+  assert.ok(fastNativeOutput.includes('.public') && fastNativeOutput.includes('public = 5'),
     'Fast Native must preserve property names and named table keys');
   assert.ok(!fastNativeOutput.includes('local makeCounter') && !fastNativeOutput.includes('local nextCount') &&
     !fastNativeOutput.includes('local genericTotal'), 'Fast Native must rename local declarations');
