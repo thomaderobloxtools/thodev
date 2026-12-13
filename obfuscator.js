@@ -525,15 +525,6 @@ function tokenizeLua(source, options = {}) {
     throw new LuaToolError('Ký tự không hợp lệ: ' + JSON.stringify(ch), sl, sc);
   }
   tokens.push({ type: 'EOF', value: '<eof>', raw: '', line, col: pos });
-  const lineStarts = [0];
-  for (let index = 0; index < source.length; index++) {
-    if (source[index] === '\n') lineStarts.push(index + 1);
-  }
-  for (const token of tokens) {
-    const lineStart = lineStarts[Math.max(0, Math.min(lineStarts.length - 1, token.line - 1))];
-    token.start = Math.min(source.length, lineStart + token.col - 1);
-    token.end = token.start + token.raw.length;
-  }
   const requestedLanguage = normalizeLuaLanguage(options && options.language);
   const inferredDialect = detectLuaDialect(tokens);
   if (requestedLanguage === 'lua51' && inferredDialect !== 'lua51') {
@@ -795,27 +786,26 @@ class LuaParser {
         const name = this.expectIdentifier();
         this.skipGenericsIfAny();
         const functionNode = this.parseFunctionBody(false);
-        return { type: 'LocalFunction', name: name.value, nameToken: name, functionNode, isConst: true, token };
+        return { type: 'LocalFunction', name: name.value, functionNode, isConst: true, token };
       }
-      const names = [], nameTokens = [];
+      const names = [];
       const readName = () => {
         const name = this.expectIdentifier();
         names.push(name.value);
-        nameTokens.push(name);
         if (this.match(':')) this.skipType();
       };
       readName();
       while (this.match(',')) readName();
       if (!this.match('=')) raiseTokenError(this.current(), 'Luau const declarations require an initializer.');
       const values = this.parseExpressionList();
-      return { type: 'Local', names, nameTokens, attributes: names.map(() => 'const'), values, token };
+      return { type: 'Local', names, attributes: names.map(() => 'const'), values, token };
     }
     if (this.match('local')) {
       if (this.match('function')) {
         const n = this.expectIdentifier();
         this.skipGenericsIfAny();
         const f = this.parseFunctionBody(false);
-        return { type: 'LocalFunction', name: n.value, nameToken: n, functionNode: f, token };
+        return { type: 'LocalFunction', name: n.value, functionNode: f, token };
       }
       const readAttribute = () => {
         if (!this.match('<')) return null;
@@ -826,22 +816,20 @@ class LuaParser {
         if (!['lua54','lua55'].includes(this.dialect)) raiseTokenError(attribute, '<const> yêu cầu Lua 5.4 hoặc Lua 5.5.');
         return 'const';
       };
-      const names = [], nameTokens = [], attributes = [];
+      const names = [], attributes = [];
       const readName = () => {
         const name = this.expectIdentifier();
         names.push(name.value);
-        nameTokens.push(name);
         attributes.push(readAttribute());
         if (this.match(':')) this.skipType();
       };
       readName();
       while (this.match(',')) readName();
       const values = this.match('=') ? this.parseExpressionList() : [];
-      return { type: 'Local', names, nameTokens, attributes, values, token };
+      return { type: 'Local', names, attributes, values, token };
     }
     if (this.match('function')) {
-      const functionTargetToken = this.expectIdentifier();
-      let t = { type: 'Identifier', name: functionTargetToken.value, token: functionTargetToken };
+      let t = { type: 'Identifier', name: this.expectIdentifier().value, token };
       let hasM = false;
       while (this.check('.') || this.check(':')) {
         const sep = this.advance().value;
@@ -881,8 +869,7 @@ class LuaParser {
       return { type: 'Repeat', body: b, condition: c, token };
     }
     if (this.match('for')) {
-      const fnToken = this.expectIdentifier();
-      const fn = fnToken.value;
+      const fn = this.expectIdentifier().value;
       if (this.match(':')) this.skipType();
       if (this.match('=')) {
         const init = this.parseExpression();
@@ -892,13 +879,11 @@ class LuaParser {
         this.expect('do');
         const b = this.parseBlock(new Set(['end']));
         this.expect('end');
-        return { type: 'NumericFor', name: fn, nameToken: fnToken, initial: init, limit: lim, step: st, body: b, token };
+        return { type: 'NumericFor', name: fn, initial: init, limit: lim, step: st, body: b, token };
       }
-      const names = [fn], nameTokens = [fnToken];
+      const names = [fn];
       while (this.match(',')) {
-        const nameToken = this.expectIdentifier();
-        names.push(nameToken.value);
-        nameTokens.push(nameToken);
+        names.push(this.expectIdentifier().value);
         if (this.match(':')) this.skipType();
       }
       if (!this.match('in')) raiseTokenError(this.current(), 'Cần "in".');
@@ -906,7 +891,7 @@ class LuaParser {
       this.expect('do');
       const b = this.parseBlock(new Set(['end']));
       this.expect('end');
-      return { type: 'GenericFor', names, nameTokens, iterators: iters, body: b, token };
+      return { type: 'GenericFor', names, iterators: iters, body: b, token };
     }
     if (this.match('do')) {
       const b = this.parseBlock(new Set(['end']));
@@ -1007,10 +992,8 @@ class LuaParser {
   parseFunctionBody(addSelf) {
     this.expect('(');
     const params = addSelf ? ['self'] : [];
-    const parameterTokens = addSelf ? [null] : [];
     let isVararg = false;
     let namedVararg = null;
-    let namedVarargToken = null;
     if (!this.check(')')) {
       while (true) {
         if (this.check('...')) {
@@ -1020,15 +1003,12 @@ class LuaParser {
             if (this.dialect !== 'lua55') {
               raiseTokenError(this.current(), 'Named variadic arguments (...) require Lua 5.5.');
             }
-            namedVarargToken = this.advance();
-            namedVararg = namedVarargToken.value;
+            namedVararg = this.advance().value;
           }
           if (this.match(':')) this.skipType();
           break;
         }
-        const parameterToken = this.expectIdentifier();
-        params.push(parameterToken.value);
-        parameterTokens.push(parameterToken);
+        params.push(this.expectIdentifier().value);
         if (this.match(':')) this.skipType();
         if (!this.match(',')) break;
       }
@@ -1037,7 +1017,7 @@ class LuaParser {
     if (this.match(':')) this.skipType();
     const body = this.parseBlock(new Set(['end']));
     this.expect('end');
-    return { type: 'Function', parameters: params, parameterTokens, isVararg, namedVararg, namedVarargToken, body };
+    return { type: 'Function', parameters: params, isVararg, namedVararg, body };
   }
   parseExpression(minPrec = 1) {
     let left = this.parseUnaryExpression();
@@ -1241,215 +1221,6 @@ class LuaParser {
     this.expect('}');
     return { type: 'Table', fields, token };
   }
-}
-
-function obfuscateLuaFast(source, options = {}) {
-  const tokens = tokenizeLua(source, { language: options.language || 'auto' });
-  const parser = new LuaParser(tokens);
-  const ast = parser.parse();
-  const reserved = new Set(tokens.filter(token => token.type === 'IDENTIFIER').map(token => token.value));
-  const edits = new Map();
-  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  let nextScopeId = 0;
-
-  const makeIdentifier = () => {
-    let candidate;
-    do {
-      candidate = '_';
-      for (let index = 0; index < 10; index++) {
-        candidate += alphabet[randomInteger(0, alphabet.length - 1)];
-      }
-    } while (reserved.has(candidate));
-    reserved.add(candidate);
-    return candidate;
-  };
-
-  const createScope = parent => ({ parent, id: ++nextScopeId, bindings: new Map() });
-  const resolve = (scope, name) => {
-    for (let current = scope; current; current = current.parent) {
-      if (current.bindings.has(name)) return current.bindings.get(name);
-    }
-    return null;
-  };
-  const addEdit = (token, replacement) => {
-    if (!token || !Number.isInteger(token.start) || !Number.isInteger(token.end) || token.end <= token.start) return;
-    edits.set(token.start, { start: token.start, end: token.end, replacement });
-  };
-  const declare = (scope, name, token, rename = true) => {
-    const replacement = rename ? makeIdentifier() : name;
-    scope.bindings.set(name, replacement);
-    if (rename) addEdit(token, replacement);
-    return replacement;
-  };
-
-  const visitExpressions = (items, scope) => {
-    for (const item of items || []) visitExpression(item, scope);
-  };
-
-  const visitFunction = (node, parentScope) => {
-    const scope = createScope(parentScope);
-    for (let index = 0; index < (node.parameters || []).length; index++) {
-      const name = node.parameters[index];
-      const token = node.parameterTokens?.[index] || null;
-      declare(scope, name, token, token !== null);
-    }
-    if (node.namedVararg) declare(scope, node.namedVararg, node.namedVarargToken || null, !!node.namedVarargToken);
-    visitBlock(node.body || [], scope);
-  };
-
-  const visitExpression = (node, scope) => {
-    if (!node || typeof node !== 'object') return;
-    switch (node.type) {
-      case 'Identifier': {
-        const replacement = resolve(scope, node.name);
-        if (replacement && replacement !== node.name) addEdit(node.token, replacement);
-        return;
-      }
-      case 'Paren':
-      case 'Unary':
-        visitExpression(node.value, scope);
-        return;
-      case 'Binary':
-        visitExpression(node.left, scope);
-        visitExpression(node.right, scope);
-        return;
-      case 'Member':
-        visitExpression(node.object, scope);
-        return;
-      case 'Index':
-        visitExpression(node.object, scope);
-        visitExpression(node.key, scope);
-        return;
-      case 'MethodCall':
-        visitExpression(node.object, scope);
-        visitExpressions(node.argumentsList, scope);
-        return;
-      case 'Call':
-        visitExpression(node.callee, scope);
-        visitExpressions(node.argumentsList, scope);
-        return;
-      case 'Table':
-        for (const field of node.fields || []) {
-          if (field.key && field.key.type !== 'String') visitExpression(field.key, scope);
-          visitExpression(field.value, scope);
-        }
-        return;
-      case 'Function':
-        visitFunction(node, scope);
-        return;
-      case 'InterpolatedString':
-        visitExpressions(node.parts, scope);
-        return;
-      case 'IfExpression':
-        for (const branch of node.branches || []) {
-          visitExpression(branch.condition, scope);
-          visitExpression(branch.value, scope);
-        }
-        visitExpression(node.otherwise, scope);
-        return;
-      default:
-        return;
-    }
-  };
-
-  const visitBlock = (body, scope) => {
-    for (const statement of body || []) visitStatement(statement, scope);
-  };
-
-  const visitStatement = (statement, scope) => {
-    if (!statement || typeof statement !== 'object') return;
-    switch (statement.type) {
-      case 'Local':
-        visitExpressions(statement.values, scope);
-        for (let index = 0; index < (statement.names || []).length; index++) {
-          declare(scope, statement.names[index], statement.nameTokens?.[index] || null, !!statement.nameTokens?.[index]);
-        }
-        return;
-      case 'LocalFunction':
-        declare(scope, statement.name, statement.nameToken || null, !!statement.nameToken);
-        visitFunction(statement.functionNode, scope);
-        return;
-      case 'FunctionDeclaration':
-        visitExpression(statement.target, scope);
-        visitFunction(statement.functionNode, scope);
-        return;
-      case 'If':
-        for (const branch of statement.branches || []) {
-          visitExpression(branch.condition, scope);
-          visitBlock(branch.body, createScope(scope));
-        }
-        if (statement.otherwise) visitBlock(statement.otherwise, createScope(scope));
-        return;
-      case 'While':
-        visitExpression(statement.condition, scope);
-        visitBlock(statement.body, createScope(scope));
-        return;
-      case 'Repeat': {
-        const repeatScope = createScope(scope);
-        visitBlock(statement.body, repeatScope);
-        visitExpression(statement.condition, repeatScope);
-        return;
-      }
-      case 'NumericFor': {
-        visitExpression(statement.initial, scope);
-        visitExpression(statement.limit, scope);
-        visitExpression(statement.step, scope);
-        const loopScope = createScope(scope);
-        declare(loopScope, statement.name, statement.nameToken || null, !!statement.nameToken);
-        visitBlock(statement.body, loopScope);
-        return;
-      }
-      case 'GenericFor': {
-        visitExpressions(statement.iterators, scope);
-        const loopScope = createScope(scope);
-        for (let index = 0; index < (statement.names || []).length; index++) {
-          declare(loopScope, statement.names[index], statement.nameTokens?.[index] || null, !!statement.nameTokens?.[index]);
-        }
-        visitBlock(statement.body, loopScope);
-        return;
-      }
-      case 'Do':
-        visitBlock(statement.body, createScope(scope));
-        return;
-      case 'Assignment':
-        visitExpressions(statement.targets, scope);
-        visitExpressions(statement.values, scope);
-        return;
-      case 'CompoundAssignment':
-        visitExpression(statement.target, scope);
-        visitExpression(statement.value, scope);
-        return;
-      case 'CallStatement':
-        visitExpression(statement.expression, scope);
-        return;
-      case 'Return':
-        visitExpressions(statement.values, scope);
-        return;
-      case 'Break':
-      case 'Continue':
-      case 'Nop':
-        return;
-      default:
-        return;
-    }
-  };
-
-  const chunkScope = createScope(null);
-  visitBlock(ast.body, chunkScope);
-
-  const preserveNames = tokens.some(token =>
-    token.type === 'INTERPOLATED' ||
-    (token.type === 'IDENTIFIER' && token.value === 'debug')
-  );
-  if (preserveNames) edits.clear();
-
-  let output = source;
-  const orderedEdits = [...edits.values()].sort((left, right) => right.start - left.start);
-  for (const edit of orderedEdits) {
-    output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
-  }
-  const header = '--// Obfuscator by thodev 1.4.0 Fast Native [thodev.site]';
-  return output + (output.endsWith('\n') ? '' : '\n') + header + '\n';
 }
 
 // ============================================================
@@ -4219,82 +3990,24 @@ function buildPayloadRegionAuthRuntime(metadata) {
   ].join(' ');
 }
 
-const PAYLOAD_ASCII85_SOURCE = Array.from({ length: 94 }, (_, index) =>
-  String.fromCharCode(33 + index)
-).filter(character => character !== '"' && character !== '\\');
-
-export function createPayloadAscii85Alphabet() {
-  const alphabet = PAYLOAD_ASCII85_SOURCE.slice();
-  for (let index = alphabet.length - 1; index > 0; index--) {
-    const other = randomInteger(0, index);
-    [alphabet[index], alphabet[other]] = [alphabet[other], alphabet[index]];
-  }
-  return alphabet.slice(0, 85).join('');
-}
-
-function validatePayloadAscii85Alphabet(alphabet) {
-  if (typeof alphabet !== 'string' || alphabet.length !== 85 || new Set(alphabet).size !== 85 ||
-      [...alphabet].some(character => !PAYLOAD_ASCII85_SOURCE.includes(character))) {
-    throw new TypeError('Payload alphabet must contain 85 unique safe printable characters.');
-  }
-}
-
-export function encodePayloadAscii85(bytes, alphabet = createPayloadAscii85Alphabet()) {
+export function encodeNumericPayload(bytes, fixedParameters = null) {
   const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes || []);
-  validatePayloadAscii85Alphabet(alphabet);
-  const output = [];
-  for (let offset = 0; offset < input.length; offset += 4) {
-    const count = Math.min(4, input.length - offset);
-    let value = input[offset] * 16777216 +
-      (input[offset + 1] || 0) * 65536 +
-      (input[offset + 2] || 0) * 256 +
-      (input[offset + 3] || 0);
-    const digits = new Array(5);
-    for (let index = 4; index >= 0; index--) {
-      const digit = value % 85;
-      digits[index] = alphabet[digit];
-      value = Math.floor(value / 85);
-    }
-    output.push(digits.slice(0, count === 4 ? 5 : count + 1).join(''));
+  const salt = fixedParameters?.salt ?? randomInteger(0, 255);
+  const step = fixedParameters?.step ?? randomInteger(1, 255);
+  const mix = fixedParameters?.mix ?? randomInteger(1, 255);
+  if (![salt, step, mix].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 255)) {
+    throw new TypeError('Numeric payload parameters must be bytes.');
   }
-  return { text: output.join(''), alphabet, byteLength: input.length };
-}
 
-export function decodePayloadAscii85(encoded, alphabet, byteLength) {
-  validatePayloadAscii85Alphabet(alphabet);
-  if (typeof encoded !== 'string' || !Number.isSafeInteger(byteLength) || byteLength < 0) {
-    throw new TypeError('Invalid payload decode arguments.');
+  const output = new Array(input.length);
+  for (let index = 0; index < input.length; index++) {
+    const position = (index % 65535) + 1;
+    const square = ((position % 251) * (position % 251)) % 256;
+    const mask = (salt + (position * step) % 256 + (square * mix) % 256) % 256;
+    output[index] = String((input[index] + mask) % 256).padStart(3, '0');
   }
-  const remainder = byteLength % 4;
-  const expectedLength = Math.floor(byteLength / 4) * 5 + (remainder ? remainder + 1 : 0);
-  if (encoded.length !== expectedLength) throw new Error('Invalid ASCII85 payload length.');
 
-  const indexByCharacter = new Map([...alphabet].map((character, index) => [character, index]));
-  const output = new Uint8Array(byteLength);
-  let inputOffset = 0;
-  let outputOffset = 0;
-  while (outputOffset < byteLength) {
-    const count = Math.min(4, byteLength - outputOffset);
-    const encodedCount = count === 4 ? 5 : count + 1;
-    let value = 0;
-    for (let index = 0; index < 5; index++) {
-      let digit = 84;
-      if (index < encodedCount) {
-        digit = indexByCharacter.get(encoded[inputOffset++]);
-        if (digit === undefined) throw new Error('Invalid ASCII85 payload character.');
-      }
-      value = value * 85 + digit;
-    }
-    if (value > 4294967295) throw new Error('Invalid ASCII85 payload word.');
-    const decoded = [
-      Math.floor(value / 16777216) % 256,
-      Math.floor(value / 65536) % 256,
-      Math.floor(value / 256) % 256,
-      value % 256
-    ];
-    for (let index = 0; index < count; index++) output[outputOffset++] = decoded[index];
-  }
-  return output;
+  return { text: output.join(''), salt, step, mix, byteLength: input.length };
 }
 
 async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
@@ -4303,8 +4016,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const packed = serializePrototype(prototype, opcodeMaps, keys);
   const encryptedPacked = chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1);
   reportProgress(70);
-  const ascii85Payload = encodePayloadAscii85(encryptedPacked);
-  const encodedPayload = ascii85Payload.text;
+  const numericPayload = encodeNumericPayload(encryptedPacked);
+  const encodedPayload = numericPayload.text;
   const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
   reportProgress(80);
   const buildContext = BUILD_CONTEXT.getStore();
@@ -4315,6 +4028,10 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const payloadFragmentCount = Math.min(16, Math.max(8, Math.ceil(encodedPayload.length / 14000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
   const payloadAssignments = payloadFragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
+  const cacheBoxedRegisterMetadata = encryptedPacked.length <= 256 * 1024;
+  const vmRegisterSetup = cacheBoxedRegisterMetadata
+    ? 'local __cache=__p[17];local __boxed=__cache or {};local __scanEnabled=1-(__p[18] or 0);for __i=1,__scanEnabled*__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,__scanEnabled*#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;__p[17]=__boxed;__p[18]=1;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __pc=1'
+    : 'local __boxed={};for __i=1,__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __pc=1';
 
   const integrityHash = calculateHash(prototype, opcodeMaps, keys);
   const [payloadChecksumA, payloadChecksumB] = calculatePayloadChecksum(encryptedPacked, keys);
@@ -4532,13 +4249,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
     ...payloadAssignments.filter((_, index) => index % 3 === 2),
     'local __PAYL=__concat(__BLOB);__BLOB=nil',
-    `local __payloadAlphabet=${luaQuotedStringLiteral(ascii85Payload.alphabet)};local __payloadByteLength=${ascii85Payload.byteLength}`,
-    'local __payloadIndex={};for __i=1,#__payloadAlphabet do __payloadIndex[__byte(__payloadAlphabet,__i)]=__i-1 end',
-    'local __groups=__floor((__payloadByteLength+3)/4);local __tail=__payloadByteLength%4;local __expectedPayloadLength=__floor(__payloadByteLength/4)*5;if __tail>0 then __expectedPayloadLength=__expectedPayloadLength+__tail+1 end;if #__PAYL~=__expectedPayloadLength then ' + luaErrBytes('Invalid ASCII85 payload length') + ' end',
-    'local __dec={};local __pi=0;local __pos=1;local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
-    'for __group=1,__groups do local __count=4;if __group==__groups and __tail>0 then __count=__tail end;local __take=__count==4 and 5 or __count+1;local __value=0;for __j=1,5 do local __digit=84;if __j<=__take then local __code=__byte(__PAYL,__pos);local __mapped=__payloadIndex[__code];if __mapped==nil then ' + luaErrBytes('Invalid ASCII85 payload character') + ' end;__digit=__mapped;__pos=__pos+1 end;__value=__value*85+__digit end;if __value>4294967295 then ' + luaErrBytes('Invalid ASCII85 payload word') + ' end;local __b1=__floor(__value/16777216)%256;local __b2=__floor(__value/65536)%256;local __b3=__floor(__value/256)%256;local __b4=__value%256;local __block=__char(__b1,__b2,__b3,__b4);if __count<4 then __block=__sub(__block,1,__count) end;__dec[__group]=__block;for __j=1,__count do __pi=__pi+1;local __plain=__byte(__block,__j);__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3] end end',
-    `if __pi~=${ascii85Payload.byteLength} then ${luaErrBytes('ASCII85 payload size mismatch')} end`,
-    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__payloadAlphabet=nil;__payloadIndex=nil;__groups=nil;__tail=nil;__expectedPayloadLength=nil;__payloadByteLength=nil',
+    `local __payloadSalt=${encodeNumberExpression(numericPayload.salt, runtimeProtection)};local __payloadStep=${encodeNumberExpression(numericPayload.step, runtimeProtection)};local __payloadMix=${encodeNumberExpression(numericPayload.mix, runtimeProtection)};local __payloadByteLength=${numericPayload.byteLength}`,
+    'local __dec={};local __pi=0;local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
+    `if #__PAYL%3~=0 then ${luaErrBytes('Invalid numeric payload length')} end`,
+    `for __i=1,#__PAYL,3 do local __d1=__byte(__PAYL,__i)-48;local __d2=__byte(__PAYL,__i+1)-48;local __d3=__byte(__PAYL,__i+2)-48;if __d1<0 or __d1>9 or __d2<0 or __d2>9 or __d3<0 or __d3>9 then ${luaErrBytes('Invalid numeric payload digit')} end;local __token=__d1*100+__d2*10+__d3;if __token>255 then ${luaErrBytes('Invalid numeric payload byte')} end;__pi=__pi+1;local __pos=((__pi-1)%65535)+1;local __sq=(__pos%251)*(__pos%251)%256;local __mask=(__payloadSalt+(__pos*__payloadStep)%256+(__sq*__payloadMix)%256)%256;local __plain=(__token-__mask)%256;__dec[__pi]=__char(__plain);__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3] end`,
+    `if __pi~=${numericPayload.byteLength} then ${luaErrBytes('Numeric payload size mismatch')} end`,
+    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__payloadSalt=nil;__payloadStep=nil;__payloadMix=nil;__payloadByteLength=nil',
     payloadChaChaRuntime,
     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
@@ -4594,7 +4310,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__routeReady=true',
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
     'local function __VM(__p,__arguments,__up,...)',
-    'local __boxed={};for __i=1,__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __pc=1',
+        vmRegisterSetup,
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
     'while true do',
@@ -4615,7 +4331,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   if (runtimeProtection) {
     const vmPrologueIndex = layer2.findIndex(line =>
       typeof line === 'string' &&
-      line.startsWith('local __boxed={};')
+      (line.startsWith('local __cache=__p[17];') || line.startsWith('local __boxed={};'))
     );
     if (vmPrologueIndex < 0) {
       throw new Error('Unable to install the runtime primitive snapshot check.');
@@ -4645,7 +4361,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.4.0 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.2.0 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -4828,12 +4544,6 @@ function computeStreamKeys(keys) {
 }
 
 export async function obfuscateLua(source, options = {}) {
-  if (options && (options.mode === 'fast' || options.mode === 'native')) {
-    if (typeof options.onProgress === 'function') options.onProgress(15);
-    const output = obfuscateLuaFast(source, options);
-    if (typeof options.onProgress === 'function') options.onProgress(100);
-    return output;
-  }
   const buildContext = {
     arxConstants: createBuildArxConstants(),
     bootstrapErrorCodes: createBuildBootstrapErrorCodes()
