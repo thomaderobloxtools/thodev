@@ -1448,12 +1448,6 @@ function obfuscateLuaFast(source, options = {}) {
   return output;
 }
 
-export async function obfuscateLua(source, options = {}) {
-  if (options && (options.mode === 'fast' || options.mode === 'native')) {
-    const output = obfuscateLuaFast(source, options);
-    if (typeof options.onProgress === 'function') options.onProgress(100);
-    return output;
-  }
 // ============================================================
 // CONSTANT FOLDER
 // ============================================================
