@@ -901,7 +901,7 @@ try {
     'local repeatValue = 0',
     'repeat local temporary = repeatValue + 1; repeatValue = temporary until temporary >= 3',
     'print(total, nextCount(1), object:sum(7), object.public, genericTotal, repeatValue)'
-  ].join('\\n');
+  ].join('\n');
   const fastNativeOutput = await obfuscateLua(fastNativeSource, {
     language: 'auto',
     mode: 'fast'
