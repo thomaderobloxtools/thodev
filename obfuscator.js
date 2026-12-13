@@ -4028,6 +4028,10 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const payloadFragmentCount = Math.min(16, Math.max(8, Math.ceil(encodedPayload.length / 14000)));
   const payloadFragments = splitPayloadString(encodedPayload, payloadFragmentCount);
   const payloadAssignments = payloadFragments.map((fragment, index) => `__BLOB[${index + 1}]=${luaQuotedStringLiteral(fragment)}`);
+  const cacheBoxedRegisterMetadata = encryptedPacked.length <= 256 * 1024;
+  const vmRegisterSetup = cacheBoxedRegisterMetadata
+    ? 'local __cache=__p[17];local __boxed=__cache or {};local __scanEnabled=1-(__p[18] or 0);for __i=1,__scanEnabled*__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,__scanEnabled*#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;__p[17]=__boxed;__p[18]=1;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __pc=1'
+    : 'local __boxed={};for __i=1,__p[2] do if __p[15][__i] then __boxed[__i]=true end end;for __ci=1,#__p[12] do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __pc=1';
 
   const integrityHash = calculateHash(prototype, opcodeMaps, keys);
   const [payloadChecksumA, payloadChecksumB] = calculatePayloadChecksum(encryptedPacked, keys);
@@ -4306,7 +4310,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__routeReady=true',
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
     'local function __VM(__p,__arguments,__up,...)',
-    'local __cache=__p[17];local __boxed=__cache or {};local __registerScan=__cache and 0 or __p[2];for __i=1,__registerScan do if __p[15][__i] then __boxed[__i]=true end end;local __childScan=__cache and 0 or #__p[12];for __ci=1,__childScan do local __child=__p[12][__ci];for __ui=1,#__child[5] do local __descriptor=__child[5][__ui];if __descriptor[1]==0 then __boxed[__descriptor[2]]=true end end end;__p[17]=__boxed;local __get=function(r,idx)local c=r[idx];if __boxed[idx] then return c and c[1] end;return c end;local __set=function(r,idx,v)if __boxed[idx] then local c=r[idx];if c then c[1]=v else r[idx]={v} end else r[idx]=v end end;local __r={};local __pc=1',
+        vmRegisterSetup,
     'local __argCount=__select(\'#\',...);local __varargCount=__max(0,__argCount-__p[1]);local __varargs={["n"]=__varargCount};for __i=1,__varargCount do __varargs[__i]=__select(__i+__p[1],...) end;__up=__up or {}',
     'for __i=1,__p[1] do __set(__r,__i+__p[3],__arguments[__i]) end',
     'while true do',
@@ -4327,7 +4331,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   if (runtimeProtection) {
     const vmPrologueIndex = layer2.findIndex(line =>
       typeof line === 'string' &&
-      line.startsWith('local __cache=__p[17];')
+      (line.startsWith('local __cache=__p[17];') || line.startsWith('local __boxed={};'))
     );
     if (vmPrologueIndex < 0) {
       throw new Error('Unable to install the runtime primitive snapshot check.');
