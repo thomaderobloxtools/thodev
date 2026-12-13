@@ -4824,6 +4824,12 @@ function computeStreamKeys(keys) {
 }
 
 export async function obfuscateLua(source, options = {}) {
+  if (options && (options.mode === 'fast' || options.mode === 'native')) {
+    if (typeof options.onProgress === 'function') options.onProgress(5);
+    const output = obfuscateLuaFast(source, options);
+    if (typeof options.onProgress === 'function') options.onProgress(100);
+    return output;
+  }
   const buildContext = {
     arxConstants: createBuildArxConstants(),
     bootstrapErrorCodes: createBuildBootstrapErrorCodes()
