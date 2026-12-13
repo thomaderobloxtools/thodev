@@ -21,6 +21,7 @@ try {
   const output = await obfuscateLua(source, {
     runtimeProtection: true,
     language: workerData.language || 'auto',
+    mode: workerData.mode === 'fast' ? 'fast' : 'vm',
     onProgress(progress) {
       parentPort.postMessage({
         type: 'progress',

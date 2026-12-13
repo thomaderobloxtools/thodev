@@ -45,7 +45,7 @@ const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const INPUT_CODE_MAX_LENGTH = 4000;
 const MAX_PROCESSING_MS = 180000;
 const MEMORY_GUARD_MB = parseMemoryGuardMb(process.env.TDEV_MEMORY_GUARD_MB);
-const BOT_BUILD = '1.7';
+const BOT_BUILD = '1.9';
 const MODAL_CUSTOM_ID = 'thodev_obfuscate_input_modal';
 const STOP_BUTTON_PREFIX = 'thodev_stop_obfuscate:';
 const TOS_COMMAND = '+obfvf';
@@ -69,7 +69,8 @@ const HELP_TEXT = [
   '• Roblox Luau, Luau, LuaJIT, Lua 5.1, 5.2, 5.3, 5.4 and 5.5.',
   '',
   '**Commands:**',
-  '• `/obfuscate` — Obfuscate a Lua/Luau script.',
+  '• `/obfuscate` — Fast Native (default) preserves native Luau execution; Full VM adds virtualization with higher overhead.',
+  '• Use Fast Native for frame callbacks and long-running gameplay scripts; Full VM is slower and is not recommended for frame-sensitive code.',
   '• `/fetch` — Fetch source text from a public HTTPS URL.',
   '• `.ftc <URL>` — Fetch source text using a message command.',
   '• `/help` — Show this command guide.'
@@ -98,6 +99,16 @@ const commands = [
           .setDescription('Attach a .lua, .luau or .txt file when Upload File is selected.')
           .setRequired(false)
           .setFileTypes('.lua', '.luau', '.txt')
+      )
+      .addStringOption(option =>
+        option
+          .setName('mode')
+          .setDescription('Fast Native preserves native execution; Full VM has higher runtime overhead.')
+          .setRequired(false)
+          .addChoices(
+            { name: 'Fast Native (recommended for Roblox games)', value: 'fast' },
+            { name: 'Full VM (higher overhead)', value: 'vm' }
+          )
       )
   ),
   guildCommandSettings(
@@ -1071,7 +1082,7 @@ async function downloadSource(attachment, allowedBytes, signal = null) {
   }
 }
 
-function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, control = null) {
+function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourceBytes?.byteLength || 0, control = null, mode = 'fast') {
   return new Promise((resolve, reject) => {
     if (control?.cancelled) {
       reject(createAbortError(control.progress));
@@ -1087,7 +1098,8 @@ function runObfuscator(sourceBytes, language, onProgress, estimatedBytes = sourc
     const worker = new Worker(new URL('./obfuscate-worker.js', import.meta.url), {
       workerData: {
         sourceBytes: transferableBytes,
-        language
+        language,
+        mode
       },
       transferList: [transferableBytes.buffer],
       resourceLimits: workerResourceLimitsFor(estimatedBytes)
@@ -1222,7 +1234,7 @@ async function requireAvailableCredits(interaction) {
   }
 }
 
-async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0) {
+async function processObfuscation(interaction, loadSource, language = 'auto', estimatedSourceBytes = 0, mode = 'fast') {
   const creditCost = OBFUSCATE_CREDIT_COST;
   let creditReserved = false;
 
@@ -1315,7 +1327,8 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
         language,
         queueProgress,
         estimatedSourceBytes,
-        control
+        control,
+        mode
       );
       const elapsedMs = Number(process.hrtime.bigint() - obfuscationStartedAt) / 1000000;
       return { ...result, elapsedMs };
@@ -1429,7 +1442,7 @@ async function processObfuscation(interaction, loadSource, language = 'auto', es
     control.cancelWorker = null;
   }
 }
-function createInputModal() {
+function createInputModal(mode = 'fast') {
   const sourceInput = new TextInputBuilder()
     .setCustomId('source')
     .setLabel('Lua/Luau code (max 4,000 chars)')
@@ -1440,7 +1453,7 @@ function createInputModal() {
     .setRequired(true);
 
   return new ModalBuilder()
-    .setCustomId(MODAL_CUSTOM_ID)
+    .setCustomId(MODAL_CUSTOM_ID + ':' + (mode === 'vm' ? 'vm' : 'fast'))
     .setTitle('Input Code')
     .addComponents(
       new ActionRowBuilder().addComponents(sourceInput)
@@ -1457,7 +1470,7 @@ client.once(Events.ClientReady, readyClient => {
   });
 
   console.log('Thodev Bot đã đăng nhập: ' + readyClient.user.tag);
-  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.2.0 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
+  console.log('Build: Thodev Bot ' + BOT_BUILD + ' | Obfuscator 1.4.0 | Adaptive queue + ToS gate | light-concurrency=' + MAX_CONCURRENT_LIGHT_JOBS);
   console.log('Bot status: Obfuscator Lua');
 });
 
@@ -1641,7 +1654,7 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
 
-    if (interaction.isModalSubmit() && interaction.customId === MODAL_CUSTOM_ID) {
+    if (interaction.isModalSubmit() && (interaction.customId === MODAL_CUSTOM_ID || interaction.customId.startsWith(MODAL_CUSTOM_ID + ':'))) {
       if (!interaction.inGuild()) return;
       if (!await requireAcceptedTerms(interaction)) return;
 
@@ -1657,11 +1670,13 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
 
+      const mode = interaction.customId.endsWith(':vm') ? 'vm' : 'fast';
       await processObfuscation(
         interaction,
         async () => Uint8Array.from(Buffer.from(source, 'utf8')),
         'auto',
-        Buffer.byteLength(source, 'utf8')
+        Buffer.byteLength(source, 'utf8'),
+        mode
       );
       return;
     }
@@ -1684,6 +1699,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (interaction.commandName !== 'obfuscate') return;
 
     const choice = interaction.options.getString('option', true);
+    const mode = interaction.options.getString('mode') || 'fast';
     const attachment = interaction.options.getAttachment('file');
 
     if (choice === 'input') {
@@ -1693,7 +1709,7 @@ client.on(Events.InteractionCreate, async interaction => {
       }
 
       if (!await requireAvailableCredits(interaction)) return;
-      await interaction.showModal(createInputModal());
+      await interaction.showModal(createInputModal(mode));
       return;
     }
 
@@ -1723,7 +1739,8 @@ client.on(Events.InteractionCreate, async interaction => {
         interaction,
         signal => downloadSource(attachment, allowedBytes, signal),
         extension === '.luau' ? 'luau' : 'auto',
-        attachment.size
+        attachment.size,
+        mode
       );
     }
   } catch (error) {
