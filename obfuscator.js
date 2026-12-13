@@ -1445,7 +1445,8 @@ function obfuscateLuaFast(source, options = {}) {
   for (const edit of orderedEdits) {
     output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
   }
-  return output;
+  const header = '--// Obfuscator by thodev 1.4.0 Fast Native [thodev.site]';
+  return output + (output.endsWith('\\n') ? '' : '\\n') + header + '\\n';
 }
 
 // ============================================================
@@ -4641,7 +4642,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 1.3.0 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 1.4.0 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -4825,7 +4826,7 @@ function computeStreamKeys(keys) {
 
 export async function obfuscateLua(source, options = {}) {
   if (options && (options.mode === 'fast' || options.mode === 'native')) {
-    if (typeof options.onProgress === 'function') options.onProgress(5);
+    if (typeof options.onProgress === 'function') options.onProgress(15);
     const output = obfuscateLuaFast(source, options);
     if (typeof options.onProgress === 'function') options.onProgress(100);
     return output;
