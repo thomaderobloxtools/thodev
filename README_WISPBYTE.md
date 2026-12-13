@@ -1,4 +1,4 @@
-# Thodev Bot 1.9 — Obfuscator 1.4.0 / Wispbyte
+# Thodev Bot 1.7 — Obfuscator 1.2.0 / Wispbyte
 
 Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn được giữ nguyên trong repo và không được dùng làm trang web hay entry point trên Wispbyte.
 
@@ -14,14 +14,14 @@ Bot Discord chạy độc lập bằng Node.js. Tệp `index.html` vẫn đượ
 - `obfuscate-worker.js`: chạy tác vụ obfuscate trong worker thread
 - `bot-runtime-policy.js`: chia nhóm tác vụ theo dung lượng, cấp giới hạn heap và tạo tên output
 - `tos-store.js`: lưu và thu hồi trạng thái chấp thuận điều khoản
-- `obfuscator.js`: Fast Native scope-aware rename và Full VM interpreter cho `/obfuscate`
+- `obfuscator.js`: lõi VM đầy đủ cho `/obfuscate`
 - `payload-cipher.js`: lớp stream cipher ChaCha20 20-round cho bytecode đã serialize, dùng key/nonce ngẫu nhiên riêng cho mỗi build
-- `native/payload_encoder.cpp`: encoder C++20 độc lập và bài kiểm tra parity; Full VM runtime 1.4.0 dùng payload ASCII85 với bảng ký tự xáo trộn theo từng build
+- `native/payload_encoder.cpp`: encoder C++20 độc lập và bài kiểm tra parity; runtime 1.2.0 dùng payload decimal-token riêng
 - `scripts/build-native-encoder.mjs`: tự biên dịch native encoder khi compiler C++ có sẵn; thiếu compiler thì bot dùng WebAssembly/JavaScript fallback
 - `tests/native-encoder-smoke.mjs`: so sánh byte-for-byte native encoder với bản tham chiếu JavaScript
 - `web-fetcher.js`: bộ fetch HTTPS có DNS pinning, chặn SSRF, giới hạn thời gian và kích thước phản hồi
 - `validatePrototypeTree()` và `randomizeConstantPool()`: xác thực prototype/IR và xáo trộn constant pool riêng cho từng prototype trước khi serialize
-- `encodePayloadAscii85()`: mã hóa 4 byte thành 5 ký tự in được bằng alphabet 85 ký tự ngẫu nhiên; decoder bung 4 byte/block thay vì tạo một string cho mỗi byte
+- `encodeNumericPayload()`: mã hóa payload thành token thập phân 3 chữ số/byte, dùng mask theo vị trí để tránh chuỗi Base94/Base64 hai ký tự/byte
 - `web-fetcher.js`: bộ fetch HTTPS giới hạn dung lượng, timeout, redirect và chặn SSRF/IP nội bộ
 - `tests/fetcher-smoke.mjs`: kiểm thử URL validation, DNS pinning, redirect, MIME, UTF-8 và giới hạn dung lượng
 - `validatePrototypeTree()`: xác thực cấu trúc IR/prototype, opcode, thanh ghi, upvalue, jump target và operand layout trước khi serialize
@@ -106,15 +106,13 @@ Chỉ có **một lệnh /obfuscate**. Ngay trong lệnh này chọn đúng mộ
 
 - **Upload File (Recommend)**: đính kèm một tệp `.lua`, `.luau` hoặc `.txt` trong trường file, tối đa **10 MB**; đây là cách nhập được khuyến nghị.
 - **Input Code**: chọn lựa chọn này rồi nhấn Enter; bot mở một hộp thoại **Input Code** riêng có ô nhập nhiều dòng để dán source, tối đa **4.000 ký tự**.
-- Trường `mode` mặc định là **Fast Native**: giữ native Luau execution, chỉ đổi tên local/parameter/loop variables theo scope; global Roblox API, property, method và table key giữ nguyên.
-- Chọn **Full VM** khi cần virtualize bytecode và chấp nhận runtime overhead lớn hơn; không khuyến nghị cho code chạy mỗi frame, callback dày hoặc vòng lặp nặng.
-- Không có lệnh con `upload-file` / `input-code`; `option` chỉ chọn cách nhập source, `mode` chọn chế độ obfuscation.
+- Không có lệnh con `upload-file` / `input-code` và không có trường `mode`.
 - Không chọn hoặc gửi đồng thời cả hai cách nhập.
 - Người dùng phải gửi `+obfvf` và nhấn **Accept** trước khi sử dụng `/help` hoặc `/obfuscate`. Chấp thuận được lưu theo Discord user ID trong `data/tos-acceptances.json`; **Decline** sẽ khóa slash commands.
 - Bot trả lời bằng `Wait Process...`, thanh tiến trình và nút đỏ **Stop Obfuscate** ở phía dưới. Chỉ người khởi chạy mới được dừng job; khi dừng, worker bị kết thúc và bot hiện embed đỏ `Stop Process Obfuscate` cùng phần trăm cuối cùng. Với file từ 1 MiB trở lên sẽ có thêm embed xanh nhạt trong lúc xử lý.
 - Tệp kết quả có tên ngẫu nhiên gồm đúng 20 chữ số và phần mở rộng `.txt`.
 - Lỗi được trả về bằng embed tiếng Anh với màu `#393A41`; lỗi cú pháp hiển thị vị trí dòng và cột nếu có.
-- File output `/obfuscate` gồm Full VM output dùng comment `--// Obfuscator by thodev 1.4.0 [thodev.site]`, một dòng trống và runtime minify bắt đầu bằng `return(function(...)`; Fast Native giữ cấu trúc source gốc, đổi tên local theo lexical scope và thêm marker `Fast Native`, không tạo interpreter runtime.
+- File output `/obfuscate` gồm comment tiêu đề `--// Obfuscator by thodev 1.2.0 [thodev.site]`, một dòng trống và một dòng code runtime minify bắt đầu bằng `return(function(...)`.
 - Thời gian xử lý hiển thị ngay trong cùng tin nhắn gửi file: `Complete in ...`.
 
 
@@ -135,15 +133,13 @@ Hiển thị các dialect được hỗ trợ: Roblox, Luau, LuaJIT, Lua 5.5, Lu
 
 Bot `/obfuscate` nhận source tối đa **10 MB**. Discord cũng áp dụng giới hạn upload riêng theo tài khoản và server; bot sẽ dùng giới hạn thực tế Discord gửi trong interaction nếu thấp hơn giới hạn của lệnh. Wispbyte Free mặc định 512 MB RAM. Bot theo dõi RSS của toàn process; mặc định khi vượt `TDEV_MEMORY_GUARD_MB=440` MB trong hai lần đo liên tiếp, bot chỉ dừng worker đang xử lý và báo lỗi an toàn thay vì cố chạy tiếp đến khi hosting kill cả bot. Đặt `TDEV_MEMORY_GUARD_MB=0` để chủ động tắt guard; không nên tắt trên gói RAM thấp. Nếu gói hosting của bạn có RAM lớn hơn, chỉ tăng ngưỡng sau khi kiểm tra biểu đồ RAM thực tế; không nên đặt bằng toàn bộ RAM được cấp. Thanh tiến độ chỉ tăng khi các giai đoạn xử lý thật hoàn tất: tokenize, parse, compile, VM transforms, serialize, payload encode và runtime generation; không dùng bộ đếm thời gian giả. Bot dùng hàng đợi FIFO có giới hạn. Các source nhẹ không quá 256 KB được phép chạy tối đa `TDEV_MAX_CONCURRENT_JOBS` worker (mặc định 1); source 256 KB–1 MiB chạy một mình và source lớn hơn 1 MiB cũng chạy độc quyền. Worker nhẹ được giới hạn heap ở 96 MB, worker trung bình 160 MB, worker lớn giữ 256 MB; memory guard RSS toàn tiến trình vẫn hoạt động. Mặc định có tối đa 12 yêu cầu chờ. Nếu Wispbyte đã khai báo `TDEV_MAX_CONCURRENT_JOBS=1` từ trước, đổi thành `2` trong Startup để cho phép hai tác vụ nhẹ chạy đồng thời; tác vụ trung bình/lớn vẫn không chạy song song. Theo dõi biểu đồ RAM trong lúc thử nghiệm và giảm về `1` nếu thấy RSS tiến sát ngưỡng.
 
-**Fast Native (mặc định)** không serialize hay chạy VM bytecode. Parser giữ lại lexical scope, đổi tên local/parameter/loop variable theo binding, đồng thời giữ nguyên global Roblox API, field/method name, table key và native control flow. Output vẫn chạy bằng native Luau compiler/interpreter; do đó không thêm dispatch loop vào callback/heartbeat. Đây là chế độ ưu tiên hiệu năng, nhưng mức bảo vệ chủ yếu là identifier obfuscation — không tương đương Luraph/Full VM. Khi source dùng `debug` introspection, chế độ này giữ nguyên source để tránh đổi thông tin debug.
+Bytecode được mã hóa bằng ChaCha20 20-round với key 256-bit và nonce 96-bit ngẫu nhiên theo từng build, sau đó chuyển thành các token decimal 3 chữ số/byte. Payload digits được xác thực theo vùng bằng HMAC-SHA256 trước khi giải mã; runtime kiểm tra định dạng số, khôi phục byte và xác minh checksum trước khi parse VM. Trước khi chạy, `__selfGuard` xác thực toàn bộ prototype graph, FlowGuard, opcode, operand, register, upvalue, jump và tham chiếu constant; opcode được giải mã và cache ngay trong bước xác thực để vòng VM không phải lặp lại XOR/FlowGuard cho từng instruction. Các biến thể `STACK_*` dùng handler register trực tiếp; `SUPER_MOVE` dùng nhánh cân bằng không tạo stack tạm. CFF giảm còn một pass với prototype vừa/nhỏ và tắt trên prototype lớn; junk instruction giảm xuống tối đa 0,02–0,2% theo kích thước prototype, không còn NOP padding ở đầu/cuối. Những thay đổi này nhằm giảm số thao tác trong đường chạy nóng. Key/nonce vẫn phải nằm trong output để script chạy offline; vì vậy obfuscation làm tăng chi phí phân tích nhưng không thể bảo đảm chống dịch ngược tuyệt đối. Runtime Lua vẫn được ghép thành một dòng, không dùng minifier token-by-token.
 
-**Full VM** giữ các lớp VM hiện có: serialized bytecode được mã hóa ChaCha20 20-round, đóng gói ASCII85 theo alphabet per-build (4 byte thành 5 ký tự, khoảng 1,25x), xác thực HMAC-SHA256 trước khi giải mã block, rồi kiểm tra checksum và parse prototype. Opcode được validate/cache ở startup; `STACK_*` dùng direct handler; `SUPER_MOVE` không dùng temporary stack table; junk/CFF ở mức thấp. Dù vậy, các function đã virtualize vẫn chạy qua interpreter dispatch loop và có thể chậm đáng kể hơn native Luau khi có nhiều vòng lặp/callback/table access. Chọn Full VM chỉ khi chấp nhận tradeoff runtime; không khẳng định mọi script sẽ hết lag hoặc có độ bảo vệ ngang một dịch vụ thương mại. Key/nonce phải nằm trong output để script chạy offline nên không thể bảo đảm chống dịch ngược tuyệt đối.
+CI chạy output VM đầy đủ trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI; test suite xác minh ChaCha20 bằng vector RFC 8439, kiểm tra hook `load/loadstring`, tamper detection, numeric payload round-trip, tight-loop/callback runtime budget và semantics. Workflow `Native Payload Encoder` vẫn biên dịch C++20, kiểm tra parity JavaScript/C++ và chạy Lua 5.1 regression qua native encoder như bài kiểm tra độc lập. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
 
-CI chạy Full VM output trên Lua 5.1, 5.2, 5.3, 5.4, Lua 5.5.1, LuaJIT và Luau CLI; test suite xác minh ChaCha20 bằng vector RFC 8439, hook `load/loadstring`, tamper detection và ASCII85 block round-trip. Fast Native có differential test kiểm tra shadowing, closure capture, method `self`, named table keys, generic-for và repeat scope. Workflow `Native Payload Encoder` vẫn biên dịch C++20, kiểm tra parity JavaScript/C++ và chạy Lua 5.1 regression qua native encoder như bài kiểm tra độc lập. Đây là các bài kiểm thử đại diện cho cú pháp và runtime cơ bản, không khẳng định mọi API Roblox hoặc toàn bộ cú pháp mở rộng đều được hỗ trợ. Những cú pháp VM chưa mô phỏng đầy đủ sẽ tiếp tục bị từ chối thay vì tạo output không đáng tin cậy.
+Khi bot khởi động, Console in `Build: Thodev Bot 1.7 | Obfuscator 1.2.0 | Adaptive queue + ToS gate` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
 
-Khi bot khởi động, Console in `Build: Thodev Bot 1.9 | Obfuscator 1.4.0 | Adaptive queue + ToS gate` để bạn xác nhận Wispbyte đã lấy đúng bản phát hành.
-
-Fast Native và Full VM là hai profile riêng. Fast Native giữ native Luau execution và chỉ đổi tên local theo AST scope; Full VM dùng ASCII85/HMAC/ChaCha20 và VM interpreter với runtime overhead tương ứng. Benchmark CI chạy CLI Lua/Luau không thay thế thử nghiệm Roblox Studio trên thiết bị thật. Hai profile có mục đích khác nhau: Fast Native ưu tiên frame-time, Full VM ưu tiên virtualize bytecode nhưng có thể làm game chậm/đơ nếu script có nhiều lệnh hoặc callback. Không tự động bật anti-debug, anti-cheat hay executor-evasion behavior. Các nguồn dumper được dùng để thiết kế regression cho dynamic-loader hook và đối chiếu hành vi environment/bytecode, không được xem là bằng chứng rằng mọi executor hoặc decompiler đều đã bị vô hiệu hóa.
+Bootstrap vẫn nhận các primitive cần thiết qua closure ngoài cùng và không dùng `loadstring` để nạp lại source gốc. Bản 1.2.0 giữ xác thực HMAC-SHA256/ChaCha20, đồng thời tối ưu runtime bằng cách cache opcode đã xác thực, bỏ kiểm tra FlowGuard lặp lại ở từng instruction, bỏ stack-table operations khỏi biến thể `STACK_*`/`SUPER_MOVE`, giảm junk/CFF và chuyển phần payload hiển thị sang token decimal. Constant-pool randomization và verifier fail-closed từ 1.1.2 vẫn được giữ. Các biến trạng thái build và bootstrap literal pool vẫn được cô lập bằng AsyncLocalStorage. Đây là biện pháp nâng tính toàn vẹn và tăng chi phí phân tích, không phải bảo đảm chống dịch ngược tuyệt đối. Các nguồn dumper được dùng để thiết kế regression cho dynamic-loader hook và đối chiếu hành vi environment/bytecode, không được xem là bằng chứng rằng mọi executor hoặc decompiler đều đã bị vô hiệu hóa.
 
 Bot status: `+obfvf | /help | /obfuscate | /fetch | .ftc <URL>`. Bản ghi chấp thuận ToS gồm Discord user ID, phiên bản điều khoản và thời điểm chấp thuận, được lưu trong `TDEV_DATA_DIR` (mặc định `./data`). Không commit hoặc xoá thư mục này khi triển khai; nếu thư mục dữ liệu bị mất, người dùng cần xác nhận ToS lại.
 
