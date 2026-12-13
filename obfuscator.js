@@ -840,7 +840,8 @@ class LuaParser {
       return { type: 'Local', names, nameTokens, attributes, values, token };
     }
     if (this.match('function')) {
-      let t = { type: 'Identifier', name: this.expectIdentifier().value, token };
+      const functionTargetToken = this.expectIdentifier();
+      let t = { type: 'Identifier', name: functionTargetToken.value, token: functionTargetToken };
       let hasM = false;
       while (this.check('.') || this.check(':')) {
         const sep = this.advance().value;
