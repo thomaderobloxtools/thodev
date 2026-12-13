@@ -165,7 +165,7 @@ assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorS
 assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('obfuscate-simple'), 'the retired /obfuscate-simple command must not be registered or routed');
-assert.ok(!workerSource.includes('simple-obfuscator') && !workerSource.includes('workerData.mode'), 'worker must expose only the full VM path');
+assert.ok(!workerSource.includes('simple-obfuscator') && workerSource.includes("mode: workerData.mode === 'fast' ? 'fast' : 'vm'"), 'worker must route only the explicit Fast Native mode away from Full VM');
 assert.equal(existsSync(new URL('../simple-obfuscator.js', import.meta.url)), false, 'the retired simple obfuscator module must be deleted');
 assert.ok(!obfuscatorSource.includes('options.profile'), 'the compiler must not expose a lightweight profile');
 assert.ok(botSource.includes('const OBFUSCATE_CREDIT_COST = 2'), 'the only obfuscation command must retain its two-credit cost');
@@ -176,11 +176,11 @@ assert.ok(botSource.includes("'• You stopped obfuscate in ' + stoppedAt + '%'"
 assert.ok(botSource.includes('worker.terminate()'), 'the stop action must terminate the worker');
 assert.ok(botSource.includes('createStopButtonRow(interaction.id)'), 'the stop button must remain on progress updates');
 assert.ok(!botSource.includes('.addSubcommand('), 'the /obfuscate command must not use subcommands');
-assert.ok(!botSource.includes(".setName('mode')"), 'the /obfuscate command must not expose a mode field');
+assert.ok(botSource.includes(".setName('mode')") && botSource.includes("{ name: 'Fast Native (recommended for Roblox games)', value: 'fast' }") && botSource.includes("{ name: 'Full VM (higher overhead)', value: 'vm' }"), 'the /obfuscate command must offer explicit Fast Native and Full VM modes');
 assert.ok(botSource.includes(".setName('option')"), 'the command must expose one choice field');
 assert.equal((botSource.match(/\{ name: 'Upload File \(Recommend\)', value: 'file' \}/g) || []).length, 1, 'the full VM command must recommend file uploads');
 assert.ok(botSource.includes("{ name: 'Input Code', value: 'input' }"), 'Input Code choice missing');
-assert.ok(botSource.includes('interaction.showModal(createInputModal())'), 'Input Code must open the single full-VM modal');
+assert.ok(botSource.includes('interaction.showModal(createInputModal(mode))') && botSource.includes("interaction.customId.endsWith(':vm') ? 'vm' : 'fast'"), 'Input Code must retain the selected runtime mode through its modal');
 assert.ok(botSource.includes('TDEV_MEMORY_GUARD_MB'), 'bot must guard total RSS before hosting memory exhaustion');
 assert.equal(parseMemoryGuardMb(undefined), 440, 'memory guard must default to 440 MB');
 assert.equal(parseMemoryGuardMb('0'), 0, 'zero must disable the RSS memory guard');
