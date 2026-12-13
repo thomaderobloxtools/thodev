@@ -3787,24 +3787,6 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
   V.NOT = unaV(x => `(not ${x})`);
   V.BNOT = unaV(x => `__bitnot(${x})`);
 
-  const stackBinary = opExpr =>
-    '__sp=__sp+1;__stack[__sp]=__get(__r,__b);' +
-    '__sp=__sp+1;__stack[__sp]=__get(__r,__c);' +
-    'if __sp<2 then '+luaErrBytes('Operand stack underflow')+' end;' +
-    'local __sr=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-    'local __sl=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-    'local __sv='+opExpr('__sl','__sr')+';' +
-    '__sp=__sp+1;__stack[__sp]=__sv;__set(__r,__a,__stack[__sp]);' +
-    '__stack[__sp]=nil;__sp=__sp-1;' +
-    'if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;';
-  const stackUnary = opExpr =>
-    '__sp=__sp+1;__stack[__sp]=__get(__r,__b);' +
-    'if __sp<1 then '+luaErrBytes('Operand stack underflow')+' end;' +
-    'local __sx=__stack[__sp];__stack[__sp]=nil;__sp=__sp-1;' +
-    'local __sv='+opExpr('__sx')+';' +
-    '__sp=__sp+1;__stack[__sp]=__sv;__set(__r,__a,__stack[__sp]);' +
-    '__stack[__sp]=nil;__sp=__sp-1;' +
-    'if __sp~=0 then '+luaErrBytes('Operand stack imbalance')+' end;';
   const binaryExpressions = {
     ADD:(x,y)=>'('+x+'+'+y+')', SUB:(x,y)=>'('+x+'-'+y+')',
     MUL:(x,y)=>'('+x+'*'+y+')', DIV:(x,y)=>'('+x+'/'+y+')',
