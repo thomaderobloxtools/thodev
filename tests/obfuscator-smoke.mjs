@@ -875,6 +875,58 @@ timedDownload.cleanup();
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'tdev-vm-smoke-'));
 
 try {
+  const fastNativeSource = [
+    'local state = { total = 0, factor = 3 }',
+    'local function makeCounter(seed)',
+    '  local value = seed',
+    '  return function(step)',
+    '    value = value + step',
+    '    return value',
+    '  end',
+    'end',
+    'local nextCount = makeCounter(10)',
+    'local total = 0',
+    'for index = 1, 24 do',
+    '  local value = nextCount(index)',
+    '  if index % 4 == 0 then',
+    '    do local value = value + 3; total = total + value end',
+    '  else',
+    '    total = total + value',
+    '  end',
+    'end',
+    'local object = { public = 5, value = 2 }',
+    'function object:sum(delta) return self.value + delta end',
+    'local genericTotal = 0',
+    'for key, item in pairs({ first = 2, second = 3 }) do genericTotal = genericTotal + item end',
+    'local repeatValue = 0',
+    'repeat local temporary = repeatValue + 1; repeatValue = temporary until temporary >= 3',
+    'print(total, nextCount(1), object:sum(7), object.public, genericTotal, repeatValue)'
+  ].join('\\n');
+  const fastNativeOutput = await obfuscateLua(fastNativeSource, {
+    language: 'auto',
+    mode: 'fast'
+  });
+  assert.ok(fastNativeOutput.includes('print('), 'Fast Native must preserve global Roblox/Lua APIs');
+  assert.ok(fastNativeOutput.includes('object.public') && fastNativeOutput.includes('public = 5'),
+    'Fast Native must preserve property names and named table keys');
+  assert.ok(!fastNativeOutput.includes('local makeCounter') && !fastNativeOutput.includes('local nextCount') &&
+    !fastNativeOutput.includes('local genericTotal'), 'Fast Native must rename local declarations');
+  assert.ok(!fastNativeOutput.includes('Obfuscator by thodev 1.3.0'),
+    'Fast Native must not wrap source in the VM runtime');
+  const fastNativeOriginalPath = join(temporaryDirectory, 'fast-native-original.lua');
+  const fastNativeOutputPath = join(temporaryDirectory, 'fast-native-output.lua');
+  await writeFile(fastNativeOriginalPath, fastNativeSource, 'utf8');
+  await writeFile(fastNativeOutputPath, fastNativeOutput, 'utf8');
+  const fastNativeExpected = execFileSync(luaBin, [fastNativeOriginalPath], {
+    encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024
+  }).trim();
+  const fastNativeActual = execFileSync(luaBin, [fastNativeOutputPath], {
+    encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024
+  }).trim();
+  assert.equal(fastNativeActual, fastNativeExpected,
+    'Fast Native must preserve shadowing, closure captures, method self, table keys, generic-for and repeat scope');
+  process.stdout.write('PASS fast-native-scope-renaming | source semantics preserved\\n');
+
   const previousDataDirectory = process.env.TDEV_DATA_DIR;
   process.env.TDEV_DATA_DIR = join(temporaryDirectory, 'tos-data');
   const {
