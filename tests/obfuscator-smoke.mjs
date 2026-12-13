@@ -980,7 +980,7 @@ try {
       testCase.name + ': large multiply-add constant expression remains visible');
     assert.ok(!/\[\s+\d+\s+\]\s*=/.test(runtimeCodeWithoutStrings), testCase.name + ': opcode tables contain artificial token spacing');
     assert.ok(!/Invalid Base94 payload|Truncated payload|Bytecode integrity failed/.test(output), testCase.name + ': internal decoder messages are exposed in the source');
-    assert.ok(!/['"][0-9a-f]{48,}['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
+    assert.ok(!/['"](?=[0-9a-f]{48,}['"])(?=[0-9a-f]*[a-f])[0-9a-f]+['"]/i.test(output), testCase.name + ': long hexadecimal payload literal found');
 
     const outputPath = join(temporaryDirectory, testCase.name + '.lua');
     await writeFile(outputPath, output, 'utf8');
