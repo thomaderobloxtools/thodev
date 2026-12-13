@@ -47,7 +47,6 @@ assert.ok(ascii85AllEncoded.text.length <= ascii85AllBytes.length * 1.25,
 assert.throws(() => decodePayloadAscii85(ascii85AllEncoded.text.slice(1), ascii85Alphabet, 256),
   /length/, 'truncated ASCII85 payload must be rejected');
 assert.throws(() => decodePayloadAscii85('\\AAAA', ascii85Alphabet, 4), /character|word/, 'invalid ASCII85 characters must be rejected');
-  /character|word/, 'invalid ASCII85 characters must be rejected');
 process.stdout.write('PASS ascii85-payload-format | alphabet=85 | block=4B/5chars | roundtrip=0..260B\\n');
 
 function makePrototype(opcodes = ['HALT']) {
