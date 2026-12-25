@@ -1,57 +1,161 @@
-export async function onRequestPost({ request, env }) {
-  const origin = request.headers.get('origin');
+import acceleratorWasm from '../_lib/backend/accelerator.wasm';
+import { obfuscateLua } from '../_lib/backend/obfuscator.js';
+
+const encoder = new TextEncoder();
+const MAX_SOURCE_BYTES = 256 * 1024;
+const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES + 8192;
+const MAX_JOBS_PER_MINUTE = 8;
+const MAX_CONCURRENT_JOBS = 1;
+const RATE_WINDOW_MS = 60_000;
+const rateBuckets = new Map();
+let activeJobs = 0;
+
+export async function onRequestPost({ request }) {
   const requestOrigin = new URL(request.url).origin;
-  if (origin && origin !== requestOrigin) return json({ error: 'Origin không hợp lệ.' }, 403);
+  const origin = request.headers.get('origin');
+  if (!origin || origin !== requestOrigin) return json({ error: 'Origin không hợp lệ.' }, 403);
 
-  const backend = String(env.OBFUSCATOR_BACKEND_URL || '').trim();
-  const secret = String(env.OBFUSCATOR_API_SECRET || '').trim();
-  if (!backend || secret.length < 32) {
-    return json({ error: 'Backend chưa được cấu hình. Vui lòng thử lại sau.' }, 503);
+  if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
+    return json({ error: 'Content-Type phải là application/json.' }, 415);
   }
 
-  let target;
+  const contentLength = Number(request.headers.get('content-length') || 0);
+  if (contentLength > MAX_REQUEST_BYTES) return json({ error: 'Request vượt quá giới hạn dung lượng.' }, 413);
+
+  let body;
   try {
-    target = new URL('/api/obfuscate', backend);
-    if (target.protocol !== 'https:') return json({ error: 'Backend URL phải sử dụng HTTPS.' }, 503);
+    const raw = await request.text();
+    if (encoder.encode(raw).byteLength > MAX_REQUEST_BYTES) return json({ error: 'Request vượt quá giới hạn dung lượng.' }, 413);
+    body = JSON.parse(raw);
   } catch {
-    return json({ error: 'Backend URL không hợp lệ.' }, 503);
+    return json({ error: 'JSON gửi lên không hợp lệ.' }, 400);
   }
 
-  try {
-    const headers = new Headers({
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${secret}`
-    });
-    if (origin) headers.set('Origin', origin);
-    const clientIp = request.headers.get('CF-Connecting-IP');
-    if (clientIp) headers.set('X-Client-IP', clientIp);
+  const source = body && body.source;
+  if (typeof source !== 'string' || !source.trim()) return json({ error: 'Source đang trống hoặc không hợp lệ.' }, 400);
 
-    const upstream = await fetch(target, {
-      method: 'POST',
-      headers,
-      body: request.body,
-      signal: request.signal
-    });
-    const responseHeaders = new Headers(upstream.headers);
-    responseHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-    responseHeaders.set('X-Content-Type-Options', 'nosniff');
-    responseHeaders.set('X-Frame-Options', 'DENY');
-    responseHeaders.set('Referrer-Policy', 'same-origin');
-    responseHeaders.delete('Access-Control-Allow-Origin');
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers: responseHeaders
-    });
-  } catch {
-    return json({ error: 'Không thể kết nối backend. Vui lòng thử lại sau.' }, 502);
+  const sourceBytes = encoder.encode(source);
+  if (sourceBytes.byteLength > MAX_SOURCE_BYTES) {
+    return json({ error: `Source vượt giới hạn ${MAX_SOURCE_BYTES.toLocaleString('en-US')} bytes.` }, 413);
   }
+
+  const language = String(body.language || 'auto').trim().toLowerCase();
+  const allowedLanguages = new Set(['auto', 'lua', 'lua51', 'lua5.1', 'lua5x', 'lua5.x', '5.x', 'lua5', 'luau', 'roblox']);
+  if (!allowedLanguages.has(language)) return json({ error: 'Language chỉ nhận auto, Lua 5.x hoặc Luau.' }, 400);
+
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (!consumeRateLimit(clientIp)) return json({ error: 'Bạn gửi yêu cầu quá nhanh. Vui lòng thử lại sau một phút.' }, 429);
+  if (activeJobs >= MAX_CONCURRENT_JOBS) return json({ error: 'Máy chủ đang xử lý một tác vụ khác. Vui lòng thử lại sau.' }, 429);
+
+  activeJobs += 1;
+  const startedAt = performance.now();
+  let cancelled = false;
+  let finished = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (event, data) => {
+        if (cancelled || finished) return;
+        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      };
+
+      const run = async () => {
+        try {
+          if (!(acceleratorWasm instanceof WebAssembly.Module)) {
+            throw new Error('Không thể nạp bộ tăng tốc WebAssembly của Thodev.');
+          }
+
+          send('queued', { position: 1, maximumQueue: 0 });
+          const output = await obfuscateLua(source, {
+            runtimeProtection: true,
+            language,
+            onProgress(progress) {
+              if (cancelled) throw new Error('Client đã ngắt kết nối.');
+              const value = Math.max(0, Math.min(100, Number(progress) || 0));
+              send('progress', { progress: value, stage: progressStage(value) });
+            }
+          });
+
+          if (cancelled) return;
+          if (typeof output !== 'string' || output.length === 0) throw new Error('Không tạo được output.');
+          const outputBytes = encoder.encode(output);
+          send('result', {
+            output,
+            sourceBytes: sourceBytes.byteLength,
+            outputBytes: outputBytes.byteLength,
+            processingMs: performance.now() - startedAt
+          });
+        } catch (error) {
+          if (!cancelled) {
+            send('error', {
+              error: error && error.message ? error.message : 'Không thể obfuscate source.',
+              line: Number.isInteger(error && error.line) ? error.line : null,
+              column: Number.isInteger(error && error.column) ? error.column : null,
+              dialect: error && typeof error.dialect === 'string' ? error.dialect : language
+            });
+          }
+        } finally {
+          finished = true;
+          activeJobs = Math.max(0, activeJobs - 1);
+          try {
+            controller.close();
+          } catch {}
+        }
+      };
+
+      void run();
+    },
+    cancel() {
+      cancelled = true;
+    }
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'same-origin',
+      'X-Accel-Buffering': 'no'
+    }
+  });
 }
 
 export function onRequestGet() {
-  return json({ error: 'Method not allowed.' }, 405);
+  return json({ error: 'Method not allowed.' }, 405, { Allow: 'POST' });
 }
 
-function json(data, status) {
+function consumeRateLimit(clientIp) {
+  const now = Date.now();
+  if (rateBuckets.size > 4000) {
+    for (const [key, bucket] of rateBuckets) {
+      if (now - bucket.startedAt >= RATE_WINDOW_MS) rateBuckets.delete(key);
+    }
+  }
+
+  const current = rateBuckets.get(clientIp);
+  if (!current || now - current.startedAt >= RATE_WINDOW_MS) {
+    rateBuckets.set(clientIp, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (current.count >= MAX_JOBS_PER_MINUTE) return false;
+  current.count += 1;
+  return true;
+}
+
+function progressStage(progress) {
+  if (progress >= 90) return 'Đang hoàn thiện runtime';
+  if (progress >= 80) return 'Đang xác thực payload';
+  if (progress >= 70) return 'Đang mã hóa payload';
+  if (progress >= 66) return 'Đang chuẩn bị khóa build';
+  if (progress >= 58) return 'Đang tối ưu máy ảo';
+  if (progress >= 38) return 'Đang biên dịch bytecode';
+  if (progress >= 20) return 'Đang phân tích cú pháp';
+  return 'Đang đọc mã nguồn';
+}
+
+function json(data, status, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -60,7 +164,7 @@ function json(data, status) {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',
-      'Allow': 'POST'
+      ...extraHeaders
     }
   });
 }
