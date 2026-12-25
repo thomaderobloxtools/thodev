@@ -3,7 +3,7 @@ import { obfuscateLua } from '../_lib/backend/obfuscator.js';
 
 const encoder = new TextEncoder();
 const MAX_SOURCE_BYTES = 256 * 1024;
-const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES + 8192;
+const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 6 + 8192;
 const MAX_JOBS_PER_MINUTE = 8;
 const MAX_CONCURRENT_JOBS = 1;
 const RATE_WINDOW_MS = 60_000;
@@ -24,11 +24,11 @@ export async function onRequestPost({ request }) {
 
   let body;
   try {
-    const raw = await request.text();
-    if (encoder.encode(raw).byteLength > MAX_REQUEST_BYTES) return json({ error: 'Request vượt quá giới hạn dung lượng.' }, 413);
+    const raw = await readBoundedText(request, MAX_REQUEST_BYTES);
     body = JSON.parse(raw);
-  } catch {
-    return json({ error: 'JSON gửi lên không hợp lệ.' }, 400);
+  } catch (error) {
+    const status = error && error.status === 413 ? 413 : 400;
+    return json({ error: status === 413 ? error.message : 'JSON gửi lên không hợp lệ.' }, status);
   }
 
   const source = body && body.source;
@@ -124,6 +124,38 @@ export async function onRequestPost({ request }) {
 
 export function onRequestGet() {
   return json({ error: 'Method not allowed.' }, 405, { Allow: 'POST' });
+}
+
+async function readBoundedText(request, maximumBytes) {
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maximumBytes) {
+        await reader.cancel();
+        const error = new Error('Request vượt quá giới hạn dung lượng.');
+        error.status = 413;
+        throw error;
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 function consumeRateLimit(clientIp) {
