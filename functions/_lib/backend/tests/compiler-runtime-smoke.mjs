@@ -66,8 +66,14 @@ try {
   const validSyntax = luauState.loadstring('print("SYNTAX_CHECK_MUST_NOT_EXECUTE"); local value = 42; return value', 'thodev-syntax-check.luau', true);
   assert.equal(typeof validSyntax, 'function', 'valid Luau source must compile without being executed');
   assert.equal(luauStdout.length, 0, 'Luau syntax diagnostics must not execute user source');
-  const invalidSyntax = luauState.loadstring('local = 42', 'thodev-invalid.luau', true);
-  assert.notEqual(typeof invalidSyntax, 'function', 'malformed Luau source must be rejected');
+  let invalidSyntaxRejected = false;
+  try {
+    const invalidSyntax = luauState.loadstring('local = 42', 'thodev-invalid.luau', true);
+    invalidSyntaxRejected = typeof invalidSyntax !== 'function';
+  } catch {
+    invalidSyntaxRejected = true;
+  }
+  assert.equal(invalidSyntaxRejected, true, 'malformed Luau source must be rejected');
   const execute = luauState.loadstring(luauOutput, 'thodev-obfuscated.luau', true);
   assert.equal(typeof execute, 'function', 'Luau compiler must return an executable function');
   await execute();
