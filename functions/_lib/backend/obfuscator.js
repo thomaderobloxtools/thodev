@@ -3704,7 +3704,7 @@ function buildWeightedDispatchTree(entries, fallback) {
     const entry = sorted[pivot];
     const left = build(lo, pivot - 1);
     const right = build(pivot + 1, hi);
-    return `if __op==${entry.num} then ${entry.body} else if __op<${entry.num} then ${left} else ${right} end end`;
+    return `if __op==${entry.num} then ${entry.body} elseif __op<${entry.num} then ${left} else ${right} end`;
   };
 
   return build(0, sorted.length - 1);
@@ -3855,7 +3855,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
     const left = buildSuperoperatorTree(entries.slice(0, middle));
     const right = buildSuperoperatorTree(entries.slice(middle + 1));
     return 'if __sop==' + entry.index + ' then __sv=' + entry.expression('__sl','__sr') +
-      ' else if __sop<' + entry.index + ' then ' + left + ' else ' + right + ' end end';
+      ' elseif __sop<' + entry.index + ' then ' + left + ' else ' + right + ' end';
   };
   const superoperatorEntries = SUPER_BINARY_NAMES.map((name,index) => ({
     index,

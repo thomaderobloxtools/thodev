@@ -161,6 +161,7 @@ assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
 assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
+assert.ok(!obfuscatorSource.includes("' else if __sop<'") && !obfuscatorSource.includes('then ${entry.body} else if __op<'), 'dispatch trees must use elseif rather than double-nested else-if blocks to stay under Lua 5.1 parser depth limits');
 assert.equal((botSource.match(/\.setName\('obfuscate'\)/g) || []).length, 1, 'there must be exactly one /obfuscate command');
 assert.ok(!botSource.includes('obfuscate-simple'), 'the retired /obfuscate-simple command must not be registered or routed');
 assert.ok(!workerSource.includes('simple-obfuscator') && !workerSource.includes('workerData.mode'), 'worker must expose only the full VM path');
