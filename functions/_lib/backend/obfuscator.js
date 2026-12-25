@@ -50,6 +50,23 @@ function xorInt(a, b) {
   return high * 4294967296 + low;
 }
 
+function createMaskedWordSchedule(words) {
+  if (!Array.isArray(words) || words.length < 1 || words.length > 32 ||
+      words.some(value => !Number.isSafeInteger(value) || value < 0 || value > 0xffffffff)) {
+    throw new TypeError('ChaCha word schedule must contain unsigned 32-bit words.');
+  }
+
+  const order = Array.from({ length: words.length }, (_, index) => index + 1);
+  for (let index = order.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [order[index], order[other]] = [order[other], order[index]];
+  }
+
+  const masks = Array.from({ length: words.length }, () => randomInteger(0, 0xffffffff));
+  const masked = order.map((sourceIndex, slot) => xorInt(words[sourceIndex - 1], masks[slot]));
+  return { masked, masks, order };
+}
+
 function stringToUtf8Bytes(s) {
   // Chuỗi trong pipeline là byte-string từ lexer (mã 0-255) — charCodeAt là đúng;
   // dùng cho fold '#' (byte length) và hằng số number (ASCII)
@@ -4052,14 +4069,26 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
       (keys.payloadCipher.nonce[offset + 3] << 24)) >>> 0;
   });
   const chachaLuaNumber = value => encodeNumberExpression(value, runtimeProtection);
+  const chachaKeySchedule = createMaskedWordSchedule(chachaKeyWords);
+  const chachaNonceSchedule = createMaskedWordSchedule(chachaNonceWords);
+  const chachaSelfTestKeyWords = Array.from({ length: 8 }, (_, index) => {
+    const offset = index * 4;
+    return (index * 4) | ((index * 4 + 1) << 8) | ((index * 4 + 2) << 16) | ((index * 4 + 3) << 24);
+  }).map(value => value >>> 0);
+  const chachaSelfTestNonceWords = [0x09000000, 0x4a000000, 0];
+  const chachaSelfTestOutput = Buffer.from(
+    '10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e',
+    'hex'
+  );
   const payloadChaChaRuntime = [
-    'local __CCK={' + chachaKeyWords.map(chachaLuaNumber).join(',') + '}',
-    'local __CCN={' + chachaNonceWords.map(chachaLuaNumber).join(',') + '}',
+    'local __CCKM={' + chachaKeySchedule.masked.map(chachaLuaNumber).join(',') + '};local __CCKX={' + chachaKeySchedule.masks.map(chachaLuaNumber).join(',') + '};local __CCKO={' + chachaKeySchedule.order.map(chachaLuaNumber).join(',') + '};local __CCNM={' + chachaNonceSchedule.masked.map(chachaLuaNumber).join(',') + '};local __CCNX={' + chachaNonceSchedule.masks.map(chachaLuaNumber).join(',') + '};local __CCNO={' + chachaNonceSchedule.order.map(chachaLuaNumber).join(',') + '};local __CCK=nil;local __CCN=nil',
     'local __CCNIB=nil;local __CCXOR=__x32;if not (__bitlib and __bitlib.bxor) then __CCNIB={};for a=0,15 do local row={};for b=0,15 do local x,y,z,p=a,b,0,1;for q=1,4 do local u=x%2;local v=y%2;if u~=v then z=z+p end;x=__floor(x/2);y=__floor(y/2);p=p*2 end;row[b]=z end;__CCNIB[a]=row end;__CCXOR=function(a,b)a=__floor(a)%4294967296;b=__floor(b)%4294967296;if a<256 and b<256 then return __CCNIB[a%16][b%16]+16*__CCNIB[__floor(a/16)][__floor(b/16)] end;local z,p=0,1;for q=1,8 do z=z+__CCNIB[a%16][b%16]*p;a=__floor(a/16);b=__floor(b/16);p=p*16 end;return z end end',
+    '__CCK={};for i=1,8 do __CCK[__CCKO[i]]=__CCXOR(__CCKM[i],__CCKX[i])end;__CCN={};for i=1,3 do __CCN[__CCNO[i]]=__CCXOR(__CCNM[i],__CCNX[i])end;__CCKM=nil;__CCKX=nil;__CCKO=nil;__CCNM=nil;__CCNX=nil;__CCNO=nil',
     'local function __CCQ(s,a,b,c,d)s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__CCXOR(s[d],s[a]),16);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__CCXOR(s[b],s[c]),12);s[a]=(s[a]+s[b])%4294967296;s[d]=__rotl(__CCXOR(s[d],s[a]),8);s[c]=(s[c]+s[d])%4294967296;s[b]=__rotl(__CCXOR(s[b],s[c]),7)end',
     'local function __CCB(counter)local st={' +
       [1634760805,857760878,2036477234,1797285236].map(chachaLuaNumber).join(',') +
       ',__CCK[1],__CCK[2],__CCK[3],__CCK[4],__CCK[5],__CCK[6],__CCK[7],__CCK[8],counter,__CCN[1],__CCN[2],__CCN[3]};local w={};for i=1,16 do w[i]=st[i]end;for r=1,10 do __CCQ(w,1,5,9,13);__CCQ(w,2,6,10,14);__CCQ(w,3,7,11,15);__CCQ(w,4,8,12,16);__CCQ(w,1,6,11,16);__CCQ(w,2,7,12,13);__CCQ(w,3,8,9,14);__CCQ(w,4,5,10,15)end;local out={};for i=1,16 do local v=(w[i]+st[i])%4294967296;local p=(i-1)*4;out[p+1]=__char(v%256);out[p+2]=__char(__floor(v/256)%256);out[p+3]=__char(__floor(v/65536)%256);out[p+4]=__char(__floor(v/16777216)%256)end;return __concat(out)end',
+    'local __CCSaveKey,__CCSaveNonce=__CCK,__CCN;__CCK={' + chachaSelfTestKeyWords.map(chachaLuaNumber).join(',') + '};__CCN={' + chachaSelfTestNonceWords.map(chachaLuaNumber).join(',') + '};local __CCSelfTest=__CCB(1);__CCK,__CCN=__CCSaveKey,__CCSaveNonce;__CCSaveKey=nil;__CCSaveNonce=nil;if __CCSelfTest~=' + luaByteStringLiteral(Array.from(chachaSelfTestOutput)) + ' then ' + luaErrBytes('Cipher primitive integrity failed') + ' end;__CCSelfTest=nil',
     'local function __CCX(data)local out={};local block=0;for offset=1,#data,64 do local pad=__CCB(block+1);local count=#data-offset+1;if count>64 then count=64 end;local part={};for j=1,count do part[j]=__char(__CCXOR(__byte(data,offset+j-1),__byte(pad,j)))end;out[#out+1]=__concat(part);block=block+1 end;return __concat(out)end',
     '__raw=__CCX(__raw);__CCK=nil;__CCN=nil;__CCNIB=nil;__CCXOR=nil;__CCQ=nil;__CCB=nil;__CCX=nil'
   ].join(';');

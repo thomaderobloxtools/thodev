@@ -149,6 +149,11 @@ assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4
 assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
 assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
 assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
+assert.ok(obfuscatorSource.includes('function createMaskedWordSchedule(words)'), 'the ChaCha key schedule must use independently masked and permuted word shares');
+assert.ok(obfuscatorSource.includes('local __CCKM={') && obfuscatorSource.includes('local __CCKX={') && obfuscatorSource.includes('local __CCKO={') && obfuscatorSource.includes('__CCK[__CCKO[i]]=__CCXOR(__CCKM[i],__CCKX[i])'), 'runtime must reconstruct ChaCha keys from shuffled XOR shares rather than store the raw key words');
+assert.ok(obfuscatorSource.includes('local __CCSaveKey,__CCSaveNonce=__CCK,__CCN') && obfuscatorSource.includes('Cipher primitive integrity failed'), 'runtime must pass a ChaCha20 RFC 8439 known-answer self-test before decrypting');
+assert.ok(!obfuscatorSource.includes("'local __CCK={' + chachaKeyWords.map(chachaLuaNumber).join(',') + '}'"), 'raw ChaCha key words must not be emitted as one ordered array');
+assert.ok(!obfuscatorSource.includes("'local __CCN={' + chachaNonceWords.map(chachaLuaNumber).join(',') + '}'"), 'raw ChaCha nonce words must not be emitted as one ordered array');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
 assert.ok(obfuscatorSource.includes('encodeNumericPayload(encryptedPacked)'), 'runtime payload must use the decimal-token envelope rather than the legacy Base94 encoder');
