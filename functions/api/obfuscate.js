@@ -1,10 +1,12 @@
 import acceleratorWasm from '../_lib/backend/accelerator.wasm';
+import { getMaxSourceBytes } from '../_lib/web-limits.js';
 import { obfuscateLua } from '../_lib/backend/obfuscator.js';
 import { isTurnstileConfigured, isVerificationGrantValid } from '../_lib/turnstile.js';
+import { getDiscordSession } from '../_lib/discord-auth.js';
 
 const encoder = new TextEncoder();
-const MAX_SOURCE_BYTES = 256 * 1024;
-const MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 6 + 8192;
+const HARD_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+const MAX_REQUEST_BYTES = HARD_MAX_SOURCE_BYTES * 6 + 8192;
 const MAX_JOBS_PER_MINUTE = 8;
 const MAX_CONCURRENT_JOBS = 1;
 const RATE_WINDOW_MS = 60_000;
@@ -12,10 +14,14 @@ const rateBuckets = new Map();
 let activeJobs = 0;
 
 export async function onRequestPost({ request, env = {} }) {
+  const MAX_SOURCE_BYTES = Math.min(HARD_MAX_SOURCE_BYTES, getMaxSourceBytes(env));
   const requestOrigin = new URL(request.url).origin;
   const origin = request.headers.get('origin');
   if (!origin || origin !== requestOrigin) return json({ error: 'Origin không hợp lệ.' }, 403);
 
+  if (!(await getDiscordSession(request, env.AUTH_SESSION_SECRET))) {
+    return json({ error: 'Bạn cần đăng nhập Discord để sử dụng editor.', code: 'login_required' }, 401);
+  }
   if (!isTurnstileConfigured(env)) {
     return json({ error: 'Máy chủ chưa cấu hình xác minh bảo mật.', code: 'verification_unavailable' }, 503);
   }
