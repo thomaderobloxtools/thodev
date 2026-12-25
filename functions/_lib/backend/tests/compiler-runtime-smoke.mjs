@@ -35,14 +35,17 @@ for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   assert.ok(text.includes(marker), version + ': output marker missing');
   assert.ok(text.includes(String(expected)), version + ': output value mismatch');
 
-  lua.global.set('source', 'print("SYNTAX_CHECK_MUST_NOT_EXECUTE"); local value = 42; return value');
+  lua.setLimits({
+    maxInstructions: 5000000,
+    maxMemory: 64 * 1024 * 1024,
+    strict: false
+  });
   const validSyntax = lua.tryExec(
-    'local compile = loadstring or load; local chunk, syntaxError = compile(source); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
+    'local compile = loadstring or load; local chunk, syntaxError = compile([=[print("SYNTAX_CHECK_MUST_NOT_EXECUTE"); local value = 42; return value]=]); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
   );
   assert.equal(validSyntax.ok, true, version + ': valid syntax must compile without executing the returned chunk');
-  lua.global.set('source', 'local = 42');
   const invalidSyntax = lua.tryExec(
-    'local compile = loadstring or load; local chunk, syntaxError = compile(source); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
+    'local compile = loadstring or load; local chunk, syntaxError = compile([=[local = 42]=]); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
   );
   assert.equal(invalidSyntax.ok, false, version + ': malformed syntax must be rejected');
   assert.ok(!stdout.join('').includes('SYNTAX_CHECK_MUST_NOT_EXECUTE'), version + ': syntax analysis must never execute user source');
