@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { loadLuaRsNode } from 'omnilua/node';
+import { LuauState } from 'luau-web';
 import { obfuscateLua } from '../obfuscator.js';
 
 const marker = 'THODEV_OMNILUA_COMPILER_SMOKE';
@@ -35,5 +36,26 @@ for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   assert.ok(text.includes(String(expected)), version + ': output value mismatch');
   process.stdout.write('PASS in-browser compiler runtime Lua ' + version + '\n');
 }
+
+const luauOutput = await obfuscateLua(source, {
+  language: 'luau',
+  runtimeProtection: true
+});
+const luauStdout = [];
+const luauState = await LuauState.createAsync({
+  print: (...values) => luauStdout.push(values.map(String).join('\t')),
+  warn: (...values) => luauStdout.push(values.map(String).join('\t'))
+});
+try {
+  const execute = luauState.loadstring(luauOutput, 'thodev-obfuscated.luau', true);
+  assert.equal(typeof execute, 'function', 'Luau compiler must return an executable function');
+  await execute();
+} finally {
+  luauState.destroy();
+}
+const luauText = luauStdout.join('');
+assert.ok(luauText.includes(marker), 'Luau output marker missing');
+assert.ok(luauText.includes(String(expected)), 'Luau output value mismatch');
+process.stdout.write('PASS in-browser compiler runtime Luau\n');
 
 process.stdout.write('PASS obfuscated output executes in sandboxed Lua 5.1-5.5 WebAssembly runtime\n');
