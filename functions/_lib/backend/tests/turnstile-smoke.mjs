@@ -7,7 +7,7 @@ import {
   TURNSTILE_ACTION,
   VERIFICATION_TTL_SECONDS,
   verifyTurnstileToken
-} from '../turnstile.js';
+} from '../../turnstile.js';
 
 const secret = 'test-turnstile-secret-that-is-long-enough';
 const now = 1_800_000_000_000;
