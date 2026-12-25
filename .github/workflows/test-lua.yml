@@ -103,6 +103,21 @@ jobs:
           LUA_BIN: /tmp/luau/build/luau
         run: node functions/_lib/backend/tests/obfuscator-smoke.mjs
 
+  browser-lua-compiler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install browser Lua WASM runtime
+        run: npm install --no-save --ignore-scripts omnilua@0.7.6
+      - name: Verify obfuscated output in sandboxed Lua 5.1-5.5 runtimes
+        run: node functions/_lib/backend/tests/compiler-runtime-smoke.mjs
+
   native-encoder:
     runs-on: ubuntu-latest
     timeout-minutes: 10

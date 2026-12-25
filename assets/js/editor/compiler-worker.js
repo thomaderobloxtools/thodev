@@ -1,38 +1,39 @@
 const MAX_OUTPUT_CHARS = 1000000;
 let outputChars = 0;
 
-function sendOutput(values) {
-  const text = values.map(value => {
-    if (value === null || value === undefined) return 'nil';
-    if (typeof value === 'object') {
-      try { return JSON.stringify(value); } catch { return String(value); }
-    }
-    return String(value);
-  }).join('\t');
-
-  outputChars += text.length;
+function sendOutput(chunk) {
+  const value = typeof chunk === 'string' ? chunk : String(chunk ?? '');
+  outputChars += value.length;
   if (outputChars > MAX_OUTPUT_CHARS) {
     postMessage({ type: 'error', message: 'Output exceeded the 1 MB console limit.' });
     close();
     return;
   }
-  postMessage({ type: 'output', text });
+  postMessage({ type: 'output', text: value });
 }
 
 async function runLua(source, version) {
-  const packageName = version === '5.1'
-    ? 'wasmoon-lua5.1@1.18.13'
-    : 'wasmoon@1.16.0';
-  const { LuaFactory } = await import('https://esm.sh/' + packageName);
-  const factory = new LuaFactory();
-  const lua = await factory.createEngine();
+  const runtimeModule = await import('https://cdn.jsdelivr.net/npm/omnilua@0.7.6/index.mjs');
+  const { lua } = await runtimeModule.loadLuaRs(runtimeModule.luaRsWasmUrl, {
+    version,
+    onStdout: sendOutput
+  });
 
-  try {
-    lua.global.set('print', (...values) => sendOutput(values));
-    lua.global.set('warn', (...values) => sendOutput(values));
-    await lua.doString(source);
-  } finally {
-    lua.global.close();
+  lua.setLimits({
+    maxInstructions: 30000000,
+    maxMemory: 64 * 1024 * 1024,
+    strict: true
+  });
+
+  const result = lua.tryExec(source);
+  if (!result.ok) {
+    const limit = lua.lastTrip();
+    const reason = limit === 'instructions'
+      ? 'Instruction budget exceeded.'
+      : limit === 'memory'
+        ? 'Memory limit exceeded.'
+        : (result.error || 'Lua runtime error.');
+    throw new Error(reason);
   }
 }
 
@@ -41,8 +42,8 @@ async function runLuau(source) {
     'https://cdn.jsdelivr.net/gh/xNasuni/luau-web@v1.5.1/dist/luauweb.min.js'
   );
   const state = await LuauState.createAsync({
-    print: (...values) => sendOutput(values),
-    warn: (...values) => sendOutput(values)
+    print: (...values) => sendOutput(values.map(String).join('\t')),
+    warn: (...values) => sendOutput(values.map(String).join('\t'))
   });
 
   try {
@@ -66,10 +67,10 @@ self.onmessage = async event => {
       throw new Error('Output is larger than the 8 MB browser compiler limit.');
     }
 
-    if (data.runtime === 'lua51') await runLua(data.source, '5.1');
-    else if (data.runtime === 'lua54') await runLua(data.source, '5.4');
+    if (/^5\.[1-5]$/.test(data.runtime)) await runLua(data.source, data.runtime);
     else if (data.runtime === 'luau') await runLuau(data.source);
-    else throw new Error('This runtime is not available in the browser compiler.');
+    else if (data.runtime === 'luajit') throw new Error('LuaJIT is not available in this browser compiler yet.');
+    else throw new Error('Unsupported compiler runtime.');
 
     postMessage({ type: 'done' });
   } catch (error) {
