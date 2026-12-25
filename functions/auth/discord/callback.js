@@ -60,16 +60,15 @@ export async function onRequestGet({ request, env = {} }) {
     return redirect(url.origin, '/?login_error=oauth_user_invalid', [clearOAuthStateCookie()]);
   }
   const nextPath = sanitizeReturnPath(state.next);
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: new URL(nextPath, url.origin).toString(),
-      'Set-Cookie': [clearOAuthStateCookie(), sessionCookie].join(', '),
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff'
-    }
+  const headers = new Headers({
+    Location: new URL(nextPath, url.origin).toString(),
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff'
   });
+  headers.append('Set-Cookie', clearOAuthStateCookie());
+  headers.append('Set-Cookie', sessionCookie);
+  return new Response(null, { status: 302, headers });
 }
 
 async function fetchWithTimeout(url, options, timeoutMs) {
@@ -83,14 +82,12 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 }
 
 function redirect(origin, path, cookies = []) {
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: new URL(path, origin).toString(),
-      'Set-Cookie': cookies,
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff'
-    }
+  const headers = new Headers({
+    Location: new URL(path, origin).toString(),
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff'
   });
+  for (const cookie of cookies) headers.append('Set-Cookie', cookie);
+  return new Response(null, { status: 302, headers });
 }
