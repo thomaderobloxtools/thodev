@@ -145,7 +145,7 @@ print(finalResult)`;
     const text = String(value || '');
     state.suppressChange = true;
     if (state.editor) {
-      state.editor.updateOptions({ readOnly: !!readOnly, domReadOnly: !!readOnly });
+      state.editor.updateOptions({ readOnly: !!readOnly, domReadOnly: !!readOnly, wordWrap: state.view === 'output' ? 'on' : 'off', wrappingIndent: 'same', scrollBeyondLastColumn: state.view === 'output' ? 0 : 50 });
       const model = state.editor.getModel();
       if (model && model.getValue() !== text) model.setValue(text);
       if (model && state.monaco) {

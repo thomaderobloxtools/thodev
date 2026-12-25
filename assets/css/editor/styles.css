@@ -61,7 +61,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #5b85
 .tool-icon{font-size:13px;font-weight:400;line-height:1}
 .editor-stage{position:relative;flex:1;min-height:0;background:#080b11}
 #editor-container{position:absolute;inset:0;display:block}
-#editor-fallback{position:absolute;inset:0;width:100%;height:100%;resize:none;padding:18px 22px;border:0;outline:0;background:#080b11;color:#dce5f4;font-family:var(--mono);font-size:12px;line-height:1.75;tab-size:4}
+#editor-fallback{position:absolute;inset:0;width:100%;height:100%;resize:none;padding:18px 22px;border:0;outline:0;background:#080b11;color:#dce5f4;font-family:var(--mono);font-size:12px;line-height:1.75;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
 .empty-state,.output-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:#080b11}
 .empty-symbol{display:grid;width:38px;height:38px;place-items:center;border:1px solid #2b477e;color:#83a5ff;font-size:22px;font-weight:300}
 .empty-state strong,.output-placeholder strong{color:#d9e2f1;font-size:12px;font-weight:600}

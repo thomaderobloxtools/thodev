@@ -10,9 +10,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/css/editor/styles.css">
+<link rel="stylesheet" href="/assets/css/editor/styles.css?v=20261225-2">
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
-<script src="/assets/js/editor/editor.js" defer></script>
+<script src="/assets/js/editor/editor.js?v=20261225-2" defer></script>
 </head>
 <body>
 <div class="app-shell">
@@ -65,7 +65,7 @@
 </div>
 <div class="editor-stage">
 <div id="editor-container" aria-label="Code editor"></div>
-<textarea id="editor-fallback" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor" hidden></textarea>
+<textarea id="editor-fallback" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor" hidden></textarea>
 <div class="empty-state" id="empty-state" hidden>
 <span class="empty-symbol">+</span>
 <strong>No file open</strong>
