@@ -4194,8 +4194,9 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const u32FloatName = '__wordFloat' + randomInteger(10000, 99999);
   const u32MaxName = '__wordMask' + randomInteger(10000, 99999);
   const u32MaxFloatName = '__wordFloatMask' + randomInteger(10000, 99999);
-  const symbolAlphabetChars = Array.from('!#$%&()*+,-./:;<');
-  for (let i = symbolAlphabetChars.length - 1; i > 0; i--) { const j = randomInteger(0, i); [symbolAlphabetChars[i], symbolAlphabetChars[j]] = [symbolAlphabetChars[j], symbolAlphabetChars[i]]; }
+  const symbolAlphabetPool = Array.from('!#$%&()*+,-./:;<=>?@[]^_{}~');
+  for (let i = symbolAlphabetPool.length - 1; i > 0; i--) { const j = randomInteger(0, i); [symbolAlphabetPool[i], symbolAlphabetPool[j]] = [symbolAlphabetPool[j], symbolAlphabetPool[i]]; }
+  const symbolAlphabetChars = symbolAlphabetPool.slice(0, 16);
   const symbolAlphabet = symbolAlphabetChars.join('');
   const symbolSalt = randomInteger(1, 255);
   const symbolStep = randomInteger(7, 127);
@@ -4232,16 +4233,17 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `local __bitlib=__G[${luaEncodedIdentifierLiteral('bit32')}] or __G[${luaEncodedIdentifierLiteral('bit')}]`,
     'local __u32=function(v)return __floor(v)%4294967296 end',
     'local __fb=function(mode,a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;local z;if mode==1 then z=x~=y elseif mode==2 then z=x==1 and y==1 else z=x==1 or y==1 end;if z then r=r+p end;a=__floor(a/2);b=__floor(b/2);p=p*2 end;return r end',
-    'local __x32=function(a,b)if __bitlib and __bitlib.bxor then return __bitlib.bxor(__u32(a),__u32(b)) end;return __fb(1,a,b) end',
+    'local __bxor=__bitlib and __bitlib.bxor;local __bandf=__bitlib and __bitlib.band;local __borf=__bitlib and __bitlib.bor;local __lshift=__bitlib and __bitlib.lshift;local __rshift=__bitlib and __bitlib.rshift',
+    'local __x32=function(a,b)if __bxor then return __u32(__bxor(__u32(a),__u32(b))) end;return __fb(1,a,b) end',
     `local __RASH=${encodeNumberExpression(runtimeAlphabetShift, runtimeProtection)};local __RAST=${encodeNumberExpression(runtimeAlphabetStep, runtimeProtection)};local __AE={${runtimeAlphabetEncoded.join(',')}};local __AC={};for __i=1,#__AE do __AC[__i]=__char((__AE[__i]-__RASH-__i*__RAST)%256) end;local __ALPHA=__concat(__AC);__AE=nil;__AC=nil;__RASH=nil;__RAST=nil`,
     'local __K=function(t)local z={}for i=1,#t do z[i]=__sub(__ALPHA,t[i],t[i])end return __concat(z) end',
     'local __fail=__error',
-    'local __band=function(a,b)if __bitlib and __bitlib.band then return __bitlib.band(__u32(a),__u32(b)) end;return __fb(2,a,b) end',
-    'local __bor=function(a,b)if __bitlib and __bitlib.bor then return __bitlib.bor(__u32(a),__u32(b)) end;return __fb(3,a,b) end',
+    'local __band=function(a,b)if __bandf then return __u32(__bandf(__u32(a),__u32(b))) end;return __fb(2,a,b) end',
+    'local __bor=function(a,b)if __borf then return __u32(__borf(__u32(a),__u32(b))) end;return __fb(3,a,b) end',
     'local __bitnot=function(a)return -(__floor(__tonumber(a) or 0)+1) end',
      'local __idiv=function(a,b)if b==0 then __fail("attempt to divide by zero",0)end;return __floor(a/b)end',
     'local __POW={}do local p=1.0 for i=1,33 do __POW[i]=p;p=p*2.0 end end',
-    `local __shf=function(a,b,left)local n=__floor(__tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;left=not left end;if n>=${encodeNumberExpression(32, runtimeProtection)} then return 0 end;if __bitlib then if left and __bitlib.lshift then return __u32(__bitlib.lshift(v,n)) elseif not left and __bitlib.rshift then return __u32(__bitlib.rshift(v,n)) end end;if left then for i=1,n do v=(v*2.0)%4294967296 end else for i=1,n do v=__floor(v/2) end end;return v end`,
+    `local __shf=function(a,b,left)local n=__floor(__tonumber(b) or 0);local v=__u32(a);if n<0 then n=-n;left=not left end;if n>=${encodeNumberExpression(32, runtimeProtection)} then return 0 end;if left and __lshift then return __u32(__lshift(v,n)) elseif not left and __rshift then return __u32(__rshift(v,n)) end;if left then for i=1,n do v=(v*2.0)%4294967296 end else for i=1,n do v=__floor(v/2) end end;return v end`,
     'local __shl=function(a,b)return __shf(a,b,true) end',
     'local __shr=function(a,b)return __shf(a,b,false) end',
     'local __rotl=function(v,n)n=n%32;v=__u32(v);if n==0 then return v end;local p=__POW[33-n];local hi=__floor(v/p);local lo=v-hi*p;return lo*__POW[n+1]+hi end',
