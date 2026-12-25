@@ -39,7 +39,7 @@ async function runLua(source, version) {
 
 async function runLuau(source) {
   const { LuauState } = await import(
-    'https://cdn.jsdelivr.net/gh/xNasuni/luau-web@v1.5.1/dist/luauweb.min.js'
+    'https://cdn.jsdelivr.net/gh/xNasuni/luau-web@32fe49f100dae9326ba7f11d3a477b820d153f23/dist/luauweb.min.js'
   );
   const state = await LuauState.createAsync({
     print: (...values) => sendOutput(values.map(String).join('\t')),
