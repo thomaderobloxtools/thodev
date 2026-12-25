@@ -1,50 +1,45 @@
-# Thodev OBF web deployment
+# Thodev OBF — GitHub + Cloudflare Pages
 
-The public Pages site contains only the landing page, editor assets, and two small API gateway functions. The Lua/Luau compiler, VM, worker, cipher code, and Discord bot are stored under `functions/_lib/backend/`. Cloudflare Pages does not publish the `functions/` source directory as static assets; the backend is run separately on the Node.js host.
+## Deployment model
 
-## 1. Deploy the private Node backend on Wispbyte
+GitHub is the source repository and Cloudflare Pages is the build and runtime platform. The Pages project is connected to `thomaderobloxtools/thodev`, deploys the `main` branch, and builds the repository root. No Wispbyte, VPS, separate Node host, backend URL, or API secret is required for the website obfuscator.
 
-Use Node.js 22 or newer and set the server startup command to `npm start` from the repository root. The command builds the optional native payload encoder when a C++20 compiler is available, then starts the web API. If `DISCORD_TOKEN` and `CLIENT_ID` are both present, the existing Discord bot starts in the same Node process. If either is absent, the web API still starts and the Discord bot remains disabled.
+The public browser downloads only the landing page, editor UI, CSS, JavaScript, and normal static assets. The compiler, VM, bytecode transforms, payload encoder, cipher, and build-key generation remain in the private Pages Functions bundle under `functions/_lib/backend/`. The browser calls only the same-origin `/api/obfuscate` route and receives progress events plus the completed output; it does not receive the compiler source as a static file.
 
-Create a Wispbyte subdomain linked to the server's primary port. The backend listens on `0.0.0.0`; set `PORT` to the exact primary port shown in the Wispbyte panel if the platform does not inject `PORT` or `SERVER_PORT`. Use the HTTPS subdomain shown by Wispbyte as the Pages backend URL, without appending the port.
+## Cloudflare Pages settings
 
-Set these environment variables in Wispbyte Startup:
+In Workers & Pages → Pages → the Thodev project → Settings → Builds & deployments:
 
-- `OBFUSCATOR_API_SECRET`: a random secret of at least 32 characters. Use the exact same value in Cloudflare Pages.
-- `WEB_ORIGINS`: `https://thodev.site,https://www.thodev.site` (remove `www` if that hostname is not used).
-- `TDEV_WEB_MAX_SOURCE_BYTES`: defaults to `262144` (256 KiB) to fit the memory budget of a small shared host. Increase only after measuring RAM under concurrent bot and web jobs.
-- `TDEV_WEB_MAX_QUEUED_JOBS`: defaults to `5`.
-- `TDEV_WEB_MAX_CONCURRENT_JOBS`: defaults to `1`.
-- `TDEV_WEB_MAX_PROCESSING_MS`: defaults to `180000`.
-- `TDEV_WEB_RATE_LIMIT`: defaults to `8` jobs per client IP per minute.
-- `TDEV_MEMORY_GUARD_MB`: defaults to `440` MB RSS; new web jobs are rejected when the Node process approaches this limit.
+- Production branch: `main`
+- Build command: leave empty
+- Build output directory: `.`
+- Root directory: `/`
 
-Keep the existing Discord variables and the `data/` directory if the bot is also running. Never commit `.env`, Discord tokens, the API secret, or `data/`.
+Keep the repository connected to GitHub. Every push to `main` triggers a Pages build and deployment. The `functions/` directory is deployed as Pages Functions; `_routes.json` limits invocation to `/api/*`, so static page and asset requests bypass Functions.
 
-## 2. Configure Cloudflare Pages
+No website-specific environment variables or secrets are required. Do not add a backend URL or expose any compiler key in `index.html` or editor JavaScript.
 
-Keep the Pages project connected to this repository and deploy the `main` branch. The build output directory is the repository root (`.`); no build command is required. The `_routes.json` file limits Pages Functions to `/api/*`.
+## Cloudflare runtime requirements
 
-In Workers & Pages → Pages project → Settings → Environment variables, add the following for both Production and Preview if previews should work:
+The web API imports the existing Lua/Luau obfuscator directly into a Pages Function. It does not start a Node HTTP server, create a Node worker thread, or run the optional native C++ child process. The bundled WebAssembly accelerator is included with the Function; the obfuscator retains its JavaScript fallback.
 
-- `OBFUSCATOR_BACKEND_URL`: the HTTPS Wispbyte subdomain, for example `https://your-service.wispbyte.app`.
-- `OBFUSCATOR_API_SECRET`: the exact same secret configured on Wispbyte.
+Cloudflare Workers Free allows 10 ms CPU time per HTTP request. Workers Paid defaults to 30 seconds and can be configured up to 5 minutes. Pages Function requests count against the Workers plan's CPU limits. The current Thodev compiler took about 208–219 ms to obfuscate the 1.1 KB default regression sample in local Node tests, before accounting for Cloudflare's runtime differences. Therefore the Free CPU limit is not sufficient for reliable obfuscation. The static website can still deploy on Free, but actual obfuscation needs Workers Paid (or a substantially lighter compiler). After upgrading, set the Pages Function CPU limit to at least 30,000 ms in Workers & Pages → the Thodev Pages project → Settings → Functions/CPU limits, then redeploy.
 
-Do not put either value in HTML or browser JavaScript. The browser only calls the same-origin `/api/obfuscate` route; the Pages Function attaches the backend secret server-side.
+Pages Functions use a single isolate for each active execution and do not support the Node `worker_threads` or native `child_process` execution model. The Pages API processes one obfuscation job at a time per isolate and rejects another concurrent job with HTTP 429. The in-isolate rate limiter is a basic per-isolate safeguard, not a globally shared quota. For a public production service, add a Cloudflare WAF rate-limiting rule or Turnstile before opening the endpoint broadly.
 
-## 3. Verify
+## Routes
 
-- Open `https://thodev.site/api/health`. It should return `{"ok":true,"service":"thodev-obfuscator"}`.
-- Open `https://thodev.site/editor/`, paste a small Lua or Luau script, and select **Obfuscate**.
-- The editor receives progress events and the final output only. It does not receive compiler, VM, cipher, or key-generation source.
-- Check that `/functions/_lib/backend/obfuscator.js` and `/obfuscator.js` are not public URLs. They should return the normal not-found response because the backend source is not part of the static asset output.
+- `/` — landing page
+- `/editor/` — Lua/Luau editor
+- `/api/health` — Pages Function health check
+- `/api/obfuscate` — server-side Lua/Luau obfuscation with Server-Sent Events progress
 
-## Architecture
+`functions/_lib/` is an internal module directory, not a public asset directory. The compiler and cipher modules must never be copied into `assets/` or referenced by a browser `<script>` tag.
 
-`Browser → Cloudflare Pages /api/obfuscate → authenticated HTTPS proxy → Wispbyte Node API → worker thread → Lua/Luau obfuscator`
+## Discord bot
 
-The Node API validates origin, bearer secret, request type, source size, queue capacity, and per-IP rate. It uses the existing worker and its memory limits. A disconnected browser cancels the associated worker. The public Pages function never imports the compiler and never returns its source.
+The existing Discord bot source remains in the repository under `functions/_lib/backend/index.js`. Cloudflare Pages does not run the long-lived Discord Gateway process. The website deployment does not import or start the Discord bot. If the Discord bot is needed, it must run in a separate always-on Node.js process; this is independent of the Pages website and is not required for the web obfuscator API.
 
-## Runtime compatibility note
+## Local checks
 
-The obfuscator supports the dialects and syntax covered by its regression suite; no obfuscator can guarantee compatibility with every third-party Roblox executor or every custom runtime. The web UI does not add anti-debug punishment loops or executor-specific bypass behavior. Integrity failures should stop with a controlled error rather than an unbounded loop that can freeze a game.
+Run `npm run check` to validate JavaScript syntax. The Lua regression workflows remain in `.github/workflows/test-lua.yml`. Cloudflare production runtime behavior and execution on third-party Roblox executors must be validated separately; passing a local JavaScript test does not prove compatibility with every executor.
