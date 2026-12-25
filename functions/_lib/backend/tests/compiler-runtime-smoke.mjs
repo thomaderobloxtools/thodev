@@ -34,6 +34,19 @@ for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   const text = stdout.join('');
   assert.ok(text.includes(marker), version + ': output marker missing');
   assert.ok(text.includes(String(expected)), version + ': output value mismatch');
+
+  lua.global.set('source', 'local value = 42; return value');
+  const validSyntax = lua.tryExec(
+    'local compile = loadstring or load; local chunk, syntaxError = compile(source); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
+  );
+  assert.equal(validSyntax.ok, true, version + ': valid syntax must compile without executing the returned chunk');
+  lua.global.set('source', 'local = 42');
+  const invalidSyntax = lua.tryExec(
+    'local compile = loadstring or load; local chunk, syntaxError = compile(source); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
+  );
+  assert.equal(invalidSyntax.ok, false, version + ': malformed syntax must be rejected');
+  assert.ok(!stdout.join('').includes('SYNTAX_CHECK_MUST_NOT_EXECUTE'), version + ': syntax analysis must never execute user source');
+  process.stdout.write('PASS compile-only syntax check Lua ' + version + '\n');
   process.stdout.write('PASS in-browser compiler runtime Lua ' + version + '\n');
 }
 
@@ -47,6 +60,10 @@ const luauState = await LuauState.createAsync({
   warn: (...values) => luauStdout.push(values.map(String).join('\t'))
 });
 try {
+  const validSyntax = luauState.loadstring('local value = 42; return value', 'thodev-syntax-check.luau', true);
+  assert.equal(typeof validSyntax, 'function', 'valid Luau source must compile without being executed');
+  const invalidSyntax = luauState.loadstring('local = 42', 'thodev-invalid.luau', true);
+  assert.notEqual(typeof invalidSyntax, 'function', 'malformed Luau source must be rejected');
   const execute = luauState.loadstring(luauOutput, 'thodev-obfuscated.luau', true);
   assert.equal(typeof execute, 'function', 'Luau compiler must return an executable function');
   await execute();

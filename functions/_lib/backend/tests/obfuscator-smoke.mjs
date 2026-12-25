@@ -150,6 +150,10 @@ assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime par
 assert.ok(obfuscatorSource.includes('for i=1,4 do add(p[16][i]) end'), 'runtime integrity hash must include the operand layout');
 assert.ok(obfuscatorSource.includes('chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1)'), 'serialized VM payload must receive the per-build ChaCha20 layer');
 assert.ok(obfuscatorSource.includes('function createMaskedWordSchedule(words)'), 'the ChaCha key schedule must use independently masked and permuted word shares');
+assert.ok(obfuscatorSource.includes("Array.from('!#$%&()*+,-./:;<=>?@[]^_{}~')"), 'the symbol packet must choose each 16-character alphabet from a wider punctuation pool');
+assert.ok(obfuscatorSource.includes('local __bxor=__bitlib and __bitlib.bxor') && obfuscatorSource.includes('local __bandf=__bitlib and __bitlib.band') && obfuscatorSource.includes('local __borf=__bitlib and __bitlib.bor'), 'VM bit operations must be captured once during bootstrap rather than looked up in the hot path');
+assert.ok(obfuscatorSource.includes('local __lshift=__bitlib and __bitlib.lshift;local __rshift=__bitlib and __bitlib.rshift') && obfuscatorSource.includes('if left and __lshift then return __u32(__lshift(v,n))'), 'shift functions must be cached while preserving the fallback path');
+
 assert.ok(obfuscatorSource.includes('local __CCKM={') && obfuscatorSource.includes('local __CCKX={') && obfuscatorSource.includes('local __CCKO={') && obfuscatorSource.includes('__CCK[__CCKO[i]]=__CCXOR(__CCKM[i],__CCKX[i])'), 'runtime must reconstruct ChaCha keys from shuffled XOR shares rather than store the raw key words');
 assert.ok(obfuscatorSource.includes('local __CCSaveKey,__CCSaveNonce=__CCK,__CCN') && obfuscatorSource.includes('Cipher primitive integrity failed'), 'runtime must pass a ChaCha20 RFC 8439 known-answer self-test before decrypting');
 assert.ok(!obfuscatorSource.includes("'local __CCK={' + chachaKeyWords.map(chachaLuaNumber).join(',') + '}'"), 'raw ChaCha key words must not be emitted as one ordered array');
