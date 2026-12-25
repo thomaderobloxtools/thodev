@@ -30,7 +30,7 @@ local function buildPipeline(words)
             pipeline = pipeline .. word
             coroutine.yield(word)
         end
-        return pipeline(" ") -- Gọi đối tượng như một hàm qua __call
+        coroutine.yield(pipeline(" ")) -- Gọi đối tượng như một hàm qua __call
     end)
 end
 

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { obfuscateLua } from '../obfuscator.js';
 
 const source = await readFile(new URL('./fixtures/web-sample.lua', import.meta.url), 'utf8');
+const expected = 'Obfuscation In thodev.site';
 const output = await obfuscateLua(source, { runtimeProtection: true, language: 'auto' });
 assert.match(output, /return\(function/);
 assert.ok(Buffer.byteLength(output, 'utf8') > Buffer.byteLength(source, 'utf8'));
@@ -15,15 +16,15 @@ if (!luaBin) {
   process.stdout.write('SKIP sample runtime execution because LUA_BIN is not configured.\n');
 } else {
   const directory = await mkdtemp(join(tmpdir(), 'thodev-sample-runtime-'));
-  const sourcePath = join(directory, 'sample.lua');
+  const sourcePath = join(directory, 'sample.source.lua');
+  const outputPath = join(directory, 'sample.obfuscated.lua');
   try {
-    await writeFile(sourcePath, output, 'utf8');
-    const stdout = execFileSync(luaBin, [sourcePath], {
-      encoding: 'utf8',
-      timeout: 30000,
-      maxBuffer: 2 * 1024 * 1024
-    });
-    assert.equal(stdout.trim(), 'Obfuscation In thodev.site');
+    await writeFile(sourcePath, source, 'utf8');
+    await writeFile(outputPath, output, 'utf8');
+    const directOutput = execFileSync(luaBin, [sourcePath], { encoding: 'utf8', timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+    assert.equal(directOutput.trim(), expected, 'the starter source must run before obfuscation');
+    const protectedOutput = execFileSync(luaBin, [outputPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+    assert.equal(protectedOutput.trim(), directOutput.trim(), 'the obfuscated starter sample must preserve direct Lua output');
     process.stdout.write(`PASS default editor sample on ${luaBin}\n`);
   } finally {
     await rm(directory, { recursive: true, force: true });

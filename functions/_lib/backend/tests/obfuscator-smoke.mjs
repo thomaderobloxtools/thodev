@@ -547,6 +547,12 @@ const cases = [
     differential: true
   },
   {
+    name: 'coroutine-wrap-yield-resume-and-final-return',
+    source: 'local wrapped = coroutine.wrap(function(seed) local resumed = coroutine.yield(seed + 1, nil, seed + 3); coroutine.yield(resumed * 2, "middle"); return resumed * 3, "complete" end); local first, empty, third = wrapped(10); local second, label = wrapped(7); local final, state = wrapped(); print(first, empty == nil, third, second, label, final, state)',
+    language: 'auto',
+    differential: true
+  },
+  {
     name: 'multi-assignment-evaluates-extra-values',
     source: 'local calls = 0; local function nextValue(value) calls = calls + 1; return value end; local a, b = nextValue(1), nextValue(2), nextValue(3); print(a, b, calls)',
     language: 'auto',
