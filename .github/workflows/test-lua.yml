@@ -1,0 +1,120 @@
+name: Thodev Lua Runtime Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lua-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: Lua 5.1
+            package: lua5.1
+            binary: lua5.1
+          - runtime: Lua 5.2
+            package: lua5.2
+            binary: lua5.2
+          - runtime: Lua 5.3
+            package: lua5.3
+            binary: lua5.3
+          - runtime: Lua 5.4
+            package: lua5.4
+            binary: lua5.4
+          - runtime: LuaJIT
+            package: luajit
+            binary: luajit
+          - runtime: Lua 5.5.1
+            package: lua55-source
+            binary: lua
+    name: Lua runtime - ${{ matrix.runtime }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Lua runtime
+        shell: bash
+        run: |
+          if [ "${{ matrix.package }}" = "lua55-source" ]; then
+            curl -fsSLo /tmp/lua-5.5.1.tar.gz https://www.lua.org/ftp/lua-5.5.1.tar.gz
+            echo "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce  /tmp/lua-5.5.1.tar.gz" | sha256sum --check
+            tar -xzf /tmp/lua-5.5.1.tar.gz -C /tmp
+            make -C /tmp/lua-5.5.1 linux test
+            echo "/tmp/lua-5.5.1/src" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update
+            sudo apt-get install -y ${{ matrix.package }}
+          fi
+      - name: Check source and run web API tests
+        env:
+          LUA_BIN: ${{ matrix.binary }}
+        run: |
+          npm run check
+          npm test
+      - name: Run VM regression suite
+        env:
+          LUA_BIN: ${{ matrix.binary }}
+        run: node functions/_lib/backend/tests/obfuscator-smoke.mjs
+
+  luau-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++
+      - name: Build official Luau CLI
+        run: |
+          git clone --depth 1 https://github.com/luau-lang/luau.git /tmp/luau
+          cmake -S /tmp/luau -B /tmp/luau/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/luau/build --target Luau.Repl.CLI --config Release --parallel 2
+      - name: Check source and run web API tests
+        env:
+          LUA_BIN: /tmp/luau/build/luau
+        run: |
+          npm run check
+          npm test
+      - name: Run Luau VM regression suite
+        env:
+          LUA_BIN: /tmp/luau/build/luau
+        run: node functions/_lib/backend/tests/obfuscator-smoke.mjs
+
+  native-encoder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install compiler
+        run: sudo apt-get update && sudo apt-get install -y g++
+      - name: Build and verify native encoder
+        run: |
+          npm run build:native
+          node functions/_lib/backend/tests/native-encoder-smoke.mjs functions/_lib/backend/build/tdev-payload-encoder
