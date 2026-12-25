@@ -10,9 +10,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/css/editor/styles.css?v=20261225-2">
-<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
-<script src="/assets/js/editor/editor.js?v=20261225-2" defer></script>
+<link rel="stylesheet" href="/assets/css/editor/styles.8aa38b5ec3bb.css">
+
 </head>
 <body>
 <div class="app-shell">
@@ -22,8 +21,37 @@
 <span>thodev <strong>OBF</strong></span>
 </a>
 <div class="topbar-label">Lua / Luau Editor</div>
-<a class="topbar-link" href="https://thodev.site">thodev.site <span>↗</span></a>
+
 </header>
+<nav class="menu-bar" id="menu-bar" aria-label="Editor menu">
+  <div class="menu-item">
+    <button class="menu-trigger" type="button" data-menu-trigger="file" aria-expanded="false">File <span>▾</span></button>
+    <div class="menu-dropdown" id="menu-file" hidden>
+      <button class="menu-command" type="button" data-action="new-file"><span>New File</span><kbd>Ctrl</kbd><kbd>N</kbd></button>
+      <button class="menu-command" type="button" data-action="open-file"><span>Open File</span><kbd>Ctrl</kbd><kbd>O</kbd></button>
+      <button class="menu-command menu-command-sub" type="button" data-action="open-recent"><span>Open Recent</span><span class="menu-arrow">›</span></button>
+      <div class="recent-files-menu" id="recent-files-menu" hidden></div>
+      <div class="menu-divider"></div>
+      <button class="menu-command" type="button" data-action="save-file"><span>Save File</span><kbd>Ctrl</kbd><kbd>S</kbd></button>
+      <button class="menu-command" type="button" data-action="download-file"><span>Download File</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd></button>
+    </div>
+  </div>
+  <div class="menu-item">
+    <button class="menu-trigger" type="button" data-menu-trigger="tools" aria-expanded="false">Tools <span>▾</span></button>
+    <div class="menu-dropdown" id="menu-tools" hidden>
+      <button class="menu-command" type="button" data-action="copy-output"><span>Copy All Output</span><span class="menu-arrow">⌘</span></button>
+      <button class="menu-command" type="button" data-action="toggle-wrap"><span>Word Wrap</span><span class="menu-check" id="word-wrap-check"></span></button>
+    </div>
+  </div>
+  <div class="menu-item">
+    <button class="menu-trigger" type="button" data-menu-trigger="reset" aria-expanded="false">Reset <span>▾</span></button>
+    <div class="menu-dropdown" id="menu-reset" hidden>
+      <button class="menu-command" type="button" data-action="clear-output"><span>Clear Output</span></button>
+      <button class="menu-command menu-command-danger" type="button" data-action="reset-file"><span>Reset Current File</span></button>
+    </div>
+  </div>
+</nav>
+<input id="open-file-input" type="file" accept=".lua,.luau,text/plain" hidden>
 <div class="app-layout">
 <aside class="sidebar">
 <button class="obfuscate-button" id="obfuscate-button" type="button">
@@ -43,7 +71,6 @@
 </div>
 <div class="sidebar-bottom">
 <div class="limit-row"><span>Max source size</span><strong id="source-limit">256 KB</strong></div>
-<a href="https://thodev.site" target="_blank" rel="noopener noreferrer">Visit thodev.site <span>↗</span></a>
 </div>
 </aside>
 <main class="workspace">
@@ -56,14 +83,13 @@
 <section class="editor-card" aria-label="Lua source editor">
 <div class="editor-toolbar">
 <div class="file-tabs" id="file-tabs"></div>
-<button class="add-file-button" id="add-file-button" type="button" aria-label="Create a new file" title="New file">+</button>
 <div class="output-actions" id="output-actions" hidden>
-<button class="tool-button" id="copy-output" type="button"><span class="tool-icon">▢</span>Copy</button>
+<button class="tool-button" id="copy-output" type="button"><svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Copy</button>
 <button class="tool-button" id="download-output" type="button"><span class="tool-icon">↓</span>Download</button>
 <button class="tool-button tool-button-primary" id="reobfuscate-output" type="button"><span class="tool-icon">↻</span>Re-obfuscate</button>
 </div>
 </div>
-<div class="editor-stage">
+<div class="editor-stage" id="editor-stage">
 <div id="editor-container" aria-label="Code editor"></div>
 <textarea id="editor-fallback" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor" hidden></textarea>
 <div class="empty-state" id="empty-state" hidden>
@@ -109,6 +135,20 @@
 <div class="progress-meta"><span id="progress-percent">0%</span><span>Please keep this tab open</span></div>
 </div>
 </div>
+<div class="verification-overlay" id="verification-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="verification-title">
+  <div class="verification-card">
+    <div class="verification-symbol" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v5c0 5-3.5 8.4-8 10-4.5-1.6-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg>
+    </div>
+    <strong id="verification-title">Security verification</strong>
+    <p id="verification-message">Verifying...</p>
+    <div id="turnstile-widget"></div>
+    <button class="verification-retry" id="verification-retry" type="button" hidden>Retry verification</button>
+    <span class="verification-note">Complete verification to continue.</span>
+  </div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
+<script src="/assets/js/editor/editor.641e4509e84c.js" defer></script>
 </body>
 </html>

@@ -6,3 +6,9 @@
 
 /api/*
   Cache-Control: no-store, no-cache, must-revalidate
+
+/assets/js/editor/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/css/*
+  Cache-Control: public, max-age=31536000, immutable
