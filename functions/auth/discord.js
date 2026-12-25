@@ -20,6 +20,8 @@ export async function onRequestGet({ request, env = {} }) {
   authorize.searchParams.set('scope', 'identify');
   authorize.searchParams.set('redirect_uri', config.redirectUri);
   authorize.searchParams.set('state', stateData.state);
+  authorize.searchParams.set('code_challenge', stateData.codeChallenge);
+  authorize.searchParams.set('code_challenge_method', 'S256');
 
   return new Response(null, {
     status: 302,

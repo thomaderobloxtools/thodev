@@ -28,8 +28,12 @@ export function getDiscordOAuthConfig(env = {}, requestUrl = 'https://thodev.sit
 export async function createOAuthStateCookie({ nextPath, hostname, secret, now = Date.now() }) {
   const stateBytes = crypto.getRandomValues(new Uint8Array(32));
   const state = bytesToBase64Url(stateBytes);
+  const verifier = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(48)));
+  const challengeDigest = await crypto.subtle.digest('SHA-256', encoder.encode(verifier));
+  const codeChallenge = bytesToBase64Url(new Uint8Array(challengeDigest));
   const payload = {
     state,
+    verifier,
     host: String(hostname).toLowerCase(),
     next: sanitizeReturnPath(nextPath),
     exp: Math.floor(now / 1000) + STATE_TTL_SECONDS
@@ -37,6 +41,7 @@ export async function createOAuthStateCookie({ nextPath, hostname, secret, now =
   const signed = await signPayload(payload, secret);
   return {
     state,
+    codeChallenge,
     cookie: STATE_COOKIE + '=' + signed +
       '; Max-Age=' + STATE_TTL_SECONDS +
       '; Path=/auth/discord/callback; Secure; HttpOnly; SameSite=Lax'
@@ -51,7 +56,8 @@ export async function verifyOAuthStateCookie(request, returnedState, secret, now
   if (payload.host !== new URL(request.url).hostname.toLowerCase()) return null;
   if (!Number.isSafeInteger(payload.exp) || payload.exp <= nowSeconds || payload.exp > nowSeconds + STATE_TTL_SECONDS + 30) return null;
   if (!constantTimeEqual(String(payload.state || ''), String(returnedState || ''))) return null;
-  return { state: payload.state, next: sanitizeReturnPath(payload.next) };
+  if (typeof payload.verifier !== 'string' || payload.verifier.length < 43 || payload.verifier.length > 128) return null;
+  return { state: payload.state, codeVerifier: payload.verifier, next: sanitizeReturnPath(payload.next) };
 }
 
 export async function createDiscordSessionCookie(user, hostname, secret, now = Date.now()) {

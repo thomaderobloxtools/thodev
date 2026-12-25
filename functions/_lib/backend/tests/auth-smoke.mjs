@@ -38,6 +38,10 @@ const callbackRequest = new Request(origin + '/auth/discord/callback?state=' + e
 });
 const validState = await verifyOAuthStateCookie(callbackRequest, state.state, secret, now + 1000);
 assert.equal(validState.next, '/editor/?from=login');
+assert.equal(typeof validState.codeVerifier, 'string');
+assert.ok(validState.codeVerifier.length >= 43);
+const expectedChallenge = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(validState.codeVerifier))).toString('base64url');
+assert.equal(expectedChallenge.length, 43);
 assert.equal(await verifyOAuthStateCookie(callbackRequest, 'wrong-state', secret, now + 1000), null);
 assert.equal(await verifyOAuthStateCookie(callbackRequest, state.state, 'wrong-secret-value-'.padEnd(48, 'x'), now + 1000), null);
 assert.equal(await verifyOAuthStateCookie(callbackRequest, state.state, secret, now + 11 * 60 * 1000), null);

@@ -35,6 +35,7 @@ export async function onRequestGet({ request, env = {} }) {
         client_secret: config.clientSecret,
         grant_type: 'authorization_code',
         code,
+        code_verifier: state.codeVerifier,
         redirect_uri: config.redirectUri
       }).toString()
     }, 10000);
