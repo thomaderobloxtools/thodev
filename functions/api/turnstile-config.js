@@ -1,6 +1,9 @@
 import { isTurnstileConfigured, isVerificationGrantValid } from '../_lib/turnstile.js';
+import { getDiscordSession } from '../_lib/discord-auth.js';
 
 export async function onRequestGet({ request, env = {} }) {
+  const authenticated = !!(await getDiscordSession(request, env.AUTH_SESSION_SECRET));
+  if (!authenticated) return json({ enabled: false, verified: false, error: 'Bạn cần đăng nhập Discord.' }, 401);
   if (!isTurnstileConfigured(env)) {
     return json({ enabled: false, verified: false, error: 'Máy chủ chưa cấu hình xác minh bảo mật.' }, 503);
   }
