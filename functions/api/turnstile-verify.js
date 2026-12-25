@@ -4,12 +4,14 @@ import {
   isTurnstileConfigured,
   verifyTurnstileToken
 } from '../_lib/turnstile.js';
+import { getDiscordSession } from '../_lib/discord-auth.js';
 
 const MAX_BODY_BYTES = 4096;
 
 export async function onRequestPost({ request, env = {} }) {
   const url = new URL(request.url);
   if (request.headers.get('Origin') !== url.origin) return json({ error: 'Origin không hợp lệ.' }, 403);
+  if (!(await getDiscordSession(request, env.AUTH_SESSION_SECRET))) return json({ error: 'Bạn cần đăng nhập Discord.' }, 401);
   if ((request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
     return json({ error: 'Content-Type phải là application/json.' }, 415);
   }
