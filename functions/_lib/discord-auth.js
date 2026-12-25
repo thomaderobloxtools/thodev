@@ -110,7 +110,8 @@ function normalizeDiscordUser(user) {
   if (!user || !/^\d{17,20}$/.test(String(user.id || ''))) return null;
   const username = String(user.username || '').slice(0, 64);
   if (!username) return null;
-  const globalName = typeof user.global_name === 'string' ? user.global_name.slice(0, 64) : null;
+  const rawGlobalName = typeof user.globalName === 'string' ? user.globalName : user.global_name;
+  const globalName = typeof rawGlobalName === 'string' ? rawGlobalName.slice(0, 64) : null;
   const avatar = typeof user.avatar === 'string' && /^[A-Za-z0-9_]+$/.test(user.avatar) ? user.avatar : null;
   return { id: String(user.id), username, globalName, avatar };
 }
