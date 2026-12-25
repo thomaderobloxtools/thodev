@@ -35,7 +35,7 @@ for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   assert.ok(text.includes(marker), version + ': output marker missing');
   assert.ok(text.includes(String(expected)), version + ': output value mismatch');
 
-  lua.global.set('source', 'local value = 42; return value');
+  lua.global.set('source', 'print("SYNTAX_CHECK_MUST_NOT_EXECUTE"); local value = 42; return value');
   const validSyntax = lua.tryExec(
     'local compile = loadstring or load; local chunk, syntaxError = compile(source); if not chunk then error(syntaxError or "syntax error", 0) end; return true'
   );
@@ -60,8 +60,9 @@ const luauState = await LuauState.createAsync({
   warn: (...values) => luauStdout.push(values.map(String).join('\t'))
 });
 try {
-  const validSyntax = luauState.loadstring('local value = 42; return value', 'thodev-syntax-check.luau', true);
+  const validSyntax = luauState.loadstring('print("SYNTAX_CHECK_MUST_NOT_EXECUTE"); local value = 42; return value', 'thodev-syntax-check.luau', true);
   assert.equal(typeof validSyntax, 'function', 'valid Luau source must compile without being executed');
+  assert.equal(luauStdout.length, 0, 'Luau syntax diagnostics must not execute user source');
   const invalidSyntax = luauState.loadstring('local = 42', 'thodev-invalid.luau', true);
   assert.notEqual(typeof invalidSyntax, 'function', 'malformed Luau source must be rejected');
   const execute = luauState.loadstring(luauOutput, 'thodev-obfuscated.luau', true);
