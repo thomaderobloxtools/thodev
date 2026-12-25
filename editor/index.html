@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.73545273d2da.css">
+    <link rel="stylesheet" href="/assets/css/editor/styles.c35a2f6cc6a6.css">
   </head>
   <body>
     <div class="app-shell">
@@ -19,8 +19,12 @@
         <div class="topbar-label">
           Lua / Luau Editor
         </div>
-        <div class="editor-auth" data-auth-user hidden>
-          <span class="editor-auth-user" data-auth-name></span><button class="auth-logout-button" type="button" data-auth-logout>Logout</button>
+        <div class="editor-auth auth-controls" id="auth-controls" data-auth-ready="false">
+          <div class="auth-user editor-auth-userbox" data-auth-user hidden>
+            <img class="editor-discord-avatar" data-auth-avatar alt="Discord avatar" hidden>
+            <span class="editor-auth-user" data-auth-name></span>
+            <button class="auth-logout-button" type="button" data-auth-logout>Logout</button>
+          </div>
         </div>
       </header>
       <nav class="menu-bar" id="menu-bar" aria-label="Editor menu">
@@ -46,6 +50,22 @@
           <div class="menu-dropdown" id="menu-reset" hidden>
             <button class="menu-command" type="button" data-action="clear-output"><span>Clear Output</span></button><button class="menu-command menu-command-danger" type="button" data-action="reset-file"><span>Reset Current File</span></button>
           </div>
+        </div>
+        <span class="menu-bar-spacer"></span>
+        <div class="menu-status-controls" id="syntax-tools">
+          <label class="syntax-mode-label" for="syntax-mode">Syntax</label>
+          <select class="syntax-mode-select" id="syntax-mode" aria-label="Syntax target">
+            <option value="auto" selected>Auto</option>
+            <option value="5.1">Lua 5.1</option>
+            <option value="5.2">Lua 5.2</option>
+            <option value="5.3">Lua 5.3</option>
+            <option value="5.4">Lua 5.4</option>
+            <option value="5.5">Lua 5.5</option>
+            <option value="luau">Luau</option>
+          </select>
+          <button class="point-toggle warning-point active" type="button" data-diagnostic-toggle="warning" aria-pressed="true"><span class="point-icon" aria-hidden="true">~</span>Warning Point</button>
+          <button class="point-toggle error-point active" type="button" data-diagnostic-toggle="error" aria-pressed="true"><span class="point-icon" aria-hidden="true">×</span>Errors Point</button>
+          <span class="diagnostics-status" id="diagnostics-status">Syntax check</span>
         </div>
       </nav>
       <input id="open-file-input" type="file" accept=".lua,.luau,text/plain" hidden>
@@ -73,9 +93,10 @@
           </div>
           <div class="sidebar-bottom">
             <div class="limit-row">
-              <span>Max source size</span><strong id="source-limit">256 KB</strong>
+              <span>Max source size</span><strong id="source-limit">20 MB</strong>
             </div>
           </div>
+          <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button>
         </aside>
         <main class="workspace">
           <header class="workspace-header">
@@ -203,13 +224,9 @@
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer>
-    </script>
-    <script src="/assets/js/editor/editor.76f4ead643d4.js" defer>
-    </script>
-    <script src="/assets/js/auth.702cd3e1c885.js" defer>
-    </script>
-    <script src="/assets/js/editor/compiler.7ed6bb8af470.js" defer>
-    </script>
+    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
+    <script src="/assets/js/editor/editor.186534b05a07.js" defer></script>
+    <script src="/assets/js/auth.3b3f5b62d4f4.js" defer></script>
+    <script src="/assets/js/editor/compiler.7ed6bb8af470.js" defer></script>
   </body>
 </html>
