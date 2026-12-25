@@ -418,6 +418,7 @@ print(finalResult)`;
       return;
     }
 
+    closeContextMenu();
     state.busy = true;
     renderToolbar();
     showProgress();
@@ -613,6 +614,8 @@ print(finalResult)`;
         const file = activeFile();
         if (!file) return;
         file.source = state.editor.getValue();
+        file.output = '';
+        file.stats = null;
         updateStatus();
         renderToolbar();
       });
@@ -630,6 +633,8 @@ print(finalResult)`;
       const file = activeFile();
       if (!file) return;
       file.source = elements.fallback.value;
+      file.output = '';
+      file.stats = null;
       updateStatus();
       renderToolbar();
     });
