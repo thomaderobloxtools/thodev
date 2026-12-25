@@ -1,5 +1,12 @@
 {
   "version": 1,
-  "include": ["/api/*"],
-  "exclude": ["/assets/*", "/editor/*"]
+  "include": [
+    "/api/*",
+    "/auth/*",
+    "/editor",
+    "/editor/*"
+  ],
+  "exclude": [
+    "/assets/*"
+  ]
 }
