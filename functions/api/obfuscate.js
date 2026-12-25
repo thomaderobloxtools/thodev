@@ -1,5 +1,6 @@
 import acceleratorWasm from '../_lib/backend/accelerator.wasm';
 import { obfuscateLua } from '../_lib/backend/obfuscator.js';
+import { isTurnstileConfigured, isVerificationGrantValid } from '../_lib/turnstile.js';
 
 const encoder = new TextEncoder();
 const MAX_SOURCE_BYTES = 256 * 1024;
@@ -10,10 +11,17 @@ const RATE_WINDOW_MS = 60_000;
 const rateBuckets = new Map();
 let activeJobs = 0;
 
-export async function onRequestPost({ request }) {
+export async function onRequestPost({ request, env = {} }) {
   const requestOrigin = new URL(request.url).origin;
   const origin = request.headers.get('origin');
   if (!origin || origin !== requestOrigin) return json({ error: 'Origin không hợp lệ.' }, 403);
+
+  if (!isTurnstileConfigured(env)) {
+    return json({ error: 'Máy chủ chưa cấu hình xác minh bảo mật.', code: 'verification_unavailable' }, 503);
+  }
+  if (!(await isVerificationGrantValid(request, env.TURNSTILE_SECRET_KEY))) {
+    return json({ error: 'Bạn cần xác minh trước khi obfuscate.', code: 'verification_required' }, 403);
+  }
 
   if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
     return json({ error: 'Content-Type phải là application/json.' }, 415);
