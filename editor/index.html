@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#07090d">
 <meta name="description" content="Thodev OBF Lua and Luau editor.">
 <title>Editor — thodev OBF</title>
-<link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg">
+<link rel="icon" type="image/webp" href="/assets/image/favicon.webp">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/css/editor/styles.8aa38b5ec3bb.css">
+<link rel="stylesheet" href="/assets/css/editor/styles.e2c4a171a04b.css">
 
 </head>
 <body>
@@ -21,7 +21,7 @@
 <span>thodev <strong>OBF</strong></span>
 </a>
 <div class="topbar-label">Lua / Luau Editor</div>
-
+<div class="editor-auth" data-auth-user hidden><span class="editor-auth-user" data-auth-name></span><button class="auth-logout-button" type="button" data-auth-logout>Logout</button></div>
 </header>
 <nav class="menu-bar" id="menu-bar" aria-label="Editor menu">
   <div class="menu-item">
@@ -86,6 +86,7 @@
 <div class="output-actions" id="output-actions" hidden>
 <button class="tool-button" id="copy-output" type="button"><svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Copy</button>
 <button class="tool-button" id="download-output" type="button"><span class="tool-icon">↓</span>Download</button>
+<button class="tool-button tool-button-compiler" id="compiler-output" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m4 6 5 4-5 4M11 17h9"/><path d="M3 3h18v18H3z"/></svg>Compiler</button>
 <button class="tool-button tool-button-primary" id="reobfuscate-output" type="button"><span class="tool-icon">↻</span>Re-obfuscate</button>
 </div>
 </div>
@@ -135,6 +136,30 @@
 <div class="progress-meta"><span id="progress-percent">0%</span><span>Please keep this tab open</span></div>
 </div>
 </div>
+<div class="compiler-modal" id="compiler-modal" hidden role="dialog" aria-modal="true" aria-labelledby="compiler-title">
+  <div class="compiler-backdrop" data-compiler-close></div>
+  <section class="compiler-dialog">
+    <header class="compiler-header">
+      <div><p class="compiler-eyebrow">THODEV OBF / RUNTIME</p><h2 id="compiler-title">Compiler</h2></div>
+      <button class="compiler-close" type="button" data-compiler-close aria-label="Close compiler">×</button>
+    </header>
+    <div class="compiler-controls">
+      <label for="compiler-runtime">Runtime</label>
+      <select id="compiler-runtime">
+        <option value="lua51">Lua 5.1</option>
+        <option value="lua54">Lua 5.4</option>
+        <option value="luau">Luau</option>
+      </select>
+      <button class="compiler-run" id="compiler-run" type="button">▶ Run</button>
+      <button class="compiler-stop" id="compiler-stop" type="button" disabled>■ Stop</button>
+    </div>
+    <div class="compiler-terminal" id="compiler-terminal">
+      <div class="terminal-heading"><span>●</span><span>OUTPUT CONSOLE</span><span id="compiler-status">IDLE</span></div>
+      <pre id="compiler-log">Ready. Select a runtime and press Run.</pre>
+    </div>
+    <p class="compiler-disclaimer">Runs in an isolated browser Worker. Roblox APIs such as game, workspace and Instance are not provided. Long-running scripts are stopped automatically.</p>
+  </section>
+</div>
 <div class="verification-overlay" id="verification-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="verification-title">
   <div class="verification-card">
     <div class="verification-symbol" aria-hidden="true">
@@ -149,6 +174,8 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
-<script src="/assets/js/editor/editor.137d3afebcd5.js" defer></script>
+<script src="/assets/js/editor/editor.76f4ead643d4.js" defer></script>
+<script src="/assets/js/auth.702cd3e1c885.js" defer></script>
+<script src="/assets/js/editor/compiler.7ed6bb8af470.js" defer></script>
 </body>
 </html>

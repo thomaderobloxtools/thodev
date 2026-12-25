@@ -1,33 +1,75 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#07090d">
-<meta name="description" content="Protect Lua and Luau scripts with thodev OBF.">
-<title>thodev OBF — Lua Obfuscator</title>
-<link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/css/home/styles.24edcb26b7cf.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#07090d">
+  <meta name="description" content="Protect Lua and Luau scripts with thodev OBF.">
+  <title>thodev OBF — Lua Obfuscator</title>
+  <link rel="icon" type="image/webp" href="/assets/image/favicon.webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/css/home/styles.57e1fd9ce1eb.css">
 </head>
 <body>
-<header class="site-header">
-<a class="brand" href="/" aria-label="thodev OBF home">
-<svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
-<span>thodev <strong>OBF</strong></span>
-</a>
-
-</header>
-<main class="hero">
-<div class="hero-content">
-<p class="hero-kicker">LUA / LUAU OBFUSCATOR</p>
-<h1>Protect your script with<br><span>Lua Obfuscation</span></h1>
-<p class="hero-description">A focused workspace for transforming Lua and Luau source code.</p>
-<a class="start-button" href="/editor/">Started Free <span aria-hidden="true">→</span></a>
-</div>
-</main>
-<footer class="site-footer"><span>thodev OBF</span><span>Lua · Luau</span></footer>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="thodev OBF home">
+      <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <rect x="4" y="10" width="16" height="11"/>
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+      </svg>
+      <span>thodev <strong>OBF</strong></span>
+    </a>
+    <div class="auth-controls" id="auth-controls">
+      <button class="auth-login-button" type="button" data-auth-login>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="12" cy="7.5" r="3.4"/>
+          <path d="M5.2 20c.4-3.7 3.1-5.8 6.8-5.8s6.4 2.1 6.8 5.8"/>
+        </svg>
+        <span>Login</span>
+      </button>
+      <div class="auth-user" data-auth-user hidden>
+        <img data-auth-avatar alt="" hidden>
+        <span data-auth-name></span>
+        <button class="auth-logout-button" type="button" data-auth-logout>Logout</button>
+      </div>
+    </div>
+  </header>
+  <main class="hero">
+    <div class="hero-content">
+      <p class="hero-kicker">LUA / LUAU OBFUSCATOR</p>
+      <h1>Protect your script with<br><span>Lua Obfuscation</span></h1>
+      <p class="hero-description">A focused workspace for transforming Lua and Luau source code.</p>
+      <a class="start-button" href="/editor/">Started Free <span aria-hidden="true">→</span></a>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <span>© 2026 thodev OBF. All rights reserved.</span>
+    <span>Lua · Luau</span>
+  </footer>
+  <div class="login-modal" id="login-modal" hidden>
+    <button class="login-backdrop" type="button" data-login-close aria-label="Close login"></button>
+    <section class="login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
+      <button class="login-close" type="button" data-login-close aria-label="Close">×</button>
+      <div class="login-brand-mark">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M19.27 5.33A18.6 18.6 0 0 0 14.7 3.9l-.56 1.15a17.2 17.2 0 0 0-4.28 0L9.3 3.9a18.5 18.5 0 0 0-4.58 1.43C1.83 9.6 1.05 13.85 1.44 18.04a18.7 18.7 0 0 0 5.6 2.85l1.2-1.96c-.66-.24-1.28-.55-1.87-.91l.46-.36c3.6 1.67 7.5 1.67 11.05 0l.47.36c-.59.36-1.22.67-1.88.91l1.2 1.96a18.6 18.6 0 0 0 5.6-2.85c.46-4.86-.79-9.07-4-12.71ZM8.4 14.98c-1.08 0-1.97-.99-1.97-2.2 0-1.2.87-2.2 1.97-2.2 1.11 0 1.99 1 1.97 2.2 0 1.21-.87 2.2-1.97 2.2Zm7.2 0c-1.09 0-1.97-.99-1.97-2.2 0-1.2.87-2.2 1.97-2.2 1.1 0 1.98 1 1.97 2.2 0 1.21-.87 2.2-1.97 2.2Z"/>
+        </svg>
+      </div>
+      <p class="login-eyebrow">THODEV OBF ACCOUNT</p>
+      <h2 id="login-title">Login</h2>
+      <p class="login-description">Sign in with Discord to access the Lua / Luau editor.</p>
+      <button class="discord-login-button" type="button" data-login-discord>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M19.27 5.33A18.6 18.6 0 0 0 14.7 3.9l-.56 1.15a17.2 17.2 0 0 0-4.28 0L9.3 3.9a18.5 18.5 0 0 0-4.58 1.43C1.83 9.6 1.05 13.85 1.44 18.04a18.7 18.7 0 0 0 5.6 2.85l1.2-1.96c-.66-.24-1.28-.55-1.87-.91l.46-.36c3.6 1.67 7.5 1.67 11.05 0l.47.36c-.59.36-1.22.67-1.88.91l1.2 1.96a18.6 18.6 0 0 0 5.6-2.85c.46-4.86-.79-9.07-4-12.71ZM8.4 14.98c-1.08 0-1.97-.99-1.97-2.2 0-1.2.87-2.2 1.97-2.2 1.11 0 1.99 1 1.97 2.2 0 1.21-.87 2.2-1.97 2.2Zm7.2 0c-1.09 0-1.97-.99-1.97-2.2 0-1.2.87-2.2 1.97-2.2 1.1 0 1.98 1 1.97 2.2 0 1.21-.87 2.2-1.97 2.2Z"/>
+        </svg>
+        <span>Login With Discord</span>
+      </button>
+      <p class="login-error" id="login-error" role="status" aria-live="polite"></p>
+      <p class="login-footnote">Discord authorization only requests your basic profile.</p>
+    </section>
+  </div>
+  <script src="/assets/js/auth.702cd3e1c885.js" defer></script>
 </body>
 </html>
