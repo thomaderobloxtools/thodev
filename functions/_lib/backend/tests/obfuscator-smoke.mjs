@@ -816,9 +816,51 @@ async function runWorker(source, language) {
 
 if (luaBin === 'lua5.1') {
   const sourceUrl = 'https://raw.githubusercontent.com/thodev-212/thohub/a0861f379c4e99f62a3ae8f20092fd1fa9f7c2f2/script.lua';
-  const response = await fetch(sourceUrl);
-  assert.ok(response.ok, 'Could not retrieve the pinned Roblox parser regression source');
-  const robloxSource = await response.text();
+  const apiUrl = 'https://api.github.com/repos/thodev-212/thohub/contents/script.lua?ref=a0861f379c4e99f62a3ae8f20092fd1fa9f7c2f2';
+  let robloxSource = '';
+  let lastFetchError = null;
+
+  for (let attempt = 0; attempt < 3 && !robloxSource; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(sourceUrl, { signal: controller.signal });
+      if (response.ok) robloxSource = await response.text();
+      else lastFetchError = new Error('raw fixture HTTP ' + response.status);
+    } catch (error) {
+      lastFetchError = error;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!robloxSource && attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+
+  if (!robloxSource) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(apiUrl, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28'
+        }
+      });
+      if (!response.ok) throw new Error('GitHub API fixture HTTP ' + response.status);
+      const payload = await response.json();
+      if (payload && payload.encoding === 'base64' && typeof payload.content === 'string') {
+        robloxSource = Buffer.from(payload.content.replace(/\\s/g, ''), 'base64').toString('utf8');
+      } else if (typeof payload === 'string') {
+        robloxSource = payload;
+      }
+    } catch (error) {
+      lastFetchError = error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  assert.ok(robloxSource.length > 0, 'Could not retrieve the pinned Roblox parser regression source: ' + (lastFetchError?.message || 'unknown network error'));
   assert.ok(robloxSource.length > 100000, 'Pinned Roblox regression source is unexpectedly short');
 
   for (const language of ['auto', 'luau']) {
