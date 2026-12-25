@@ -86,7 +86,6 @@ print(finalResult)`;
     progressPercent: $('progress-percent'),
     toast: $('toast'),
     workspaceTitle: $('workspace-title'),
-    workspaceStatus: $('workspace-status-text'),
     statusLanguage: $('status-language'),
     statusLines: $('status-lines'),
     statusSize: $('status-size'),
@@ -197,12 +196,10 @@ print(finalResult)`;
       tab.dataset.fileId = file.id;
       tab.disabled = state.busy;
       tab.title = file.name;
-      const dot = document.createElement('span');
-      dot.className = 'file-tab-dot';
       const name = document.createElement('span');
       name.className = 'file-tab-name';
       name.textContent = file.name;
-      tab.append(dot, name);
+      tab.append(name);
       tab.addEventListener('click', () => {
         state.activeId = file.id;
         state.view = 'input';
@@ -357,12 +354,10 @@ print(finalResult)`;
   function showProgress() {
     elements.progressOverlay.hidden = false;
     setProgress(0, 'Preparing source');
-    elements.workspaceStatus.textContent = 'Obfuscating';
   }
 
   function hideProgress() {
     elements.progressOverlay.hidden = true;
-    elements.workspaceStatus.textContent = 'Ready';
   }
 
   async function consumeEventStream(response, onEvent) {
@@ -686,14 +681,8 @@ print(finalResult)`;
   render();
   initializeMonaco();
   fetch('/api/health').then(response => response.ok ? response.json() : null).then(status => {
-    if (!status || !status.ok) {
-      elements.workspaceStatus.textContent = 'Backend offline';
-      return;
-    }
+    if (!status || !status.ok) return;
     state.maxSourceBytes = Math.max(32768, Number(status.maxSourceBytes) || state.maxSourceBytes);
     $('source-limit').textContent = formatSize(state.maxSourceBytes);
-    elements.workspaceStatus.textContent = 'Ready';
-  }).catch(() => {
-    elements.workspaceStatus.textContent = 'Backend offline';
-  });
+  }).catch(() => {});
 })();

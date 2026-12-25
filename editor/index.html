@@ -1,126 +1,114 @@
 <!doctype html>
 <html lang="vi">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#05070b">
-  <meta name="description" content="Thodev OBF Lua and Luau editor.">
-  <title>Editor — thodev OBF</title>
-  <link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/css/editor/styles.css">
-  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
-  <script src="/assets/js/editor/editor.js" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07090d">
+<meta name="description" content="Thodev OBF Lua and Luau editor.">
+<title>Editor — thodev OBF</title>
+<link rel="icon" type="image/svg+xml" href="/assets/image/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/css/editor/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
+<script src="/assets/js/editor/editor.js" defer></script>
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <a class="brand" href="/" aria-label="Back to thodev OBF home">
-        <span class="brand-symbol" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
-        </span>
-        <span>thodev <strong>OBF</strong></span>
-      </a>
-
-      <button class="obfuscate-button" id="obfuscate-button" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
-        <span>Obfuscate</span>
-      </button>
-
-      <div class="sidebar-divider"></div>
-
-      <div class="view-switch" role="tablist" aria-label="Editor view">
-        <button class="view-tab active" id="input-tab" type="button" role="tab" aria-selected="true">Input</button>
-        <button class="view-tab" id="output-tab" type="button" role="tab" aria-selected="false">Output</button>
-      </div>
-
-      <div class="output-stats" id="output-stats" hidden>
-        <p class="stats-heading">BUILD DETAILS</p>
-        <div class="stat-row"><span>Obfuscation Time</span><strong id="stat-time">—</strong></div>
-        <div class="stat-row"><span>Input File Size</span><strong id="stat-input-size">—</strong></div>
-        <div class="stat-row"><span>Output File Size</span><strong id="stat-output-size">—</strong></div>
-      </div>
-
-      <div class="sidebar-bottom">
-        <div class="runtime-indicator"><span></span> Lua / Luau VM</div>
-        <div class="limit-note">Maximum source: <strong id="source-limit">256 KB</strong></div>
-        <a href="https://thodev.site" target="_blank" rel="noopener noreferrer">thodev.site <span>↗</span></a>
-      </div>
-    </aside>
-
-    <main class="workspace">
-      <header class="workspace-header">
-        <div class="workspace-heading">
-          <span class="workspace-kicker">WORKSPACE</span>
-          <span class="workspace-title" id="workspace-title">Untitled.lua</span>
-        </div>
-        <div class="workspace-status"><span class="status-dot"></span><span id="workspace-status-text">Ready</span></div>
-      </header>
-
-      <section class="editor-card" aria-label="Lua source editor">
-        <div class="editor-toolbar">
-          <div class="file-tabs" id="file-tabs"></div>
-          <button class="add-file-button" id="add-file-button" type="button" aria-label="Create a new file" title="New file">+</button>
-          <div class="output-actions" id="output-actions" hidden>
-            <button class="tool-button" id="copy-output" type="button"><span class="tool-icon">▢</span>Copy</button>
-            <button class="tool-button" id="download-output" type="button"><span class="tool-icon">↓</span>Download</button>
-            <button class="tool-button tool-button-primary" id="reobfuscate-output" type="button"><span class="tool-icon">↻</span>Re-obfuscate</button>
-          </div>
-        </div>
-
-        <div class="editor-stage">
-          <div id="editor-container" aria-label="Code editor"></div>
-          <textarea id="editor-fallback" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor" hidden></textarea>
-          <div class="empty-state" id="empty-state" hidden>
-            <span class="empty-symbol">+</span>
-            <strong>No file open</strong>
-            <p>Create a new file to start editing Lua or Luau.</p>
-            <button id="empty-create-button" type="button">Create file</button>
-          </div>
-          <div class="output-placeholder" id="output-placeholder" hidden>
-            <div class="placeholder-lock">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-            </div>
-            <strong>Your protected output will appear here</strong>
-            <p>Paste your Lua or Luau source, then select Obfuscate.</p>
-          </div>
-        </div>
-
-        <footer class="editor-statusbar">
-          <div class="status-left"><span class="status-language" id="status-language">Lua</span><span id="status-lines">1 line</span></div>
-          <div class="status-right"><span id="status-size">0 B</span><span>UTF-8</span><span>Spaces: 4</span></div>
-        </footer>
-      </section>
-    </main>
-  </div>
-
-  <div class="context-menu" id="context-menu" hidden>
-    <button id="rename-file-button" type="button"><span>✎</span>Rename</button>
-    <button class="danger-action" id="delete-file-button" type="button"><span>×</span>Delete</button>
-  </div>
-
-  <div class="modal-backdrop" id="rename-modal" hidden>
-    <form class="rename-dialog" id="rename-form">
-      <div class="dialog-heading"><strong>Rename file</strong><button id="rename-close" type="button" aria-label="Close">×</button></div>
-      <label for="rename-input">File name</label>
-      <input id="rename-input" name="filename" maxlength="64" autocomplete="off" required>
-      <p class="dialog-error" id="rename-error" hidden></p>
-      <div class="dialog-actions"><button class="dialog-cancel" id="rename-cancel" type="button">Cancel</button><button class="dialog-confirm" type="submit">Save</button></div>
-    </form>
-  </div>
-
-  <div class="progress-overlay" id="progress-overlay" hidden>
-    <div class="progress-dialog">
-      <div class="progress-spinner" aria-hidden="true"></div>
-      <strong>Obfuscating...</strong>
-      <p id="progress-stage">Preparing source</p>
-      <div class="progress-track"><span id="progress-fill"></span></div>
-      <div class="progress-meta"><span id="progress-percent">0%</span><span>Please keep this tab open</span></div>
-    </div>
-  </div>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="app-shell">
+<header class="topbar">
+<a class="brand" href="/" aria-label="Back to thodev OBF home">
+<svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+<span>thodev <strong>OBF</strong></span>
+</a>
+<div class="topbar-label">Lua / Luau Editor</div>
+<a class="topbar-link" href="https://thodev.site">thodev.site <span>↗</span></a>
+</header>
+<div class="app-layout">
+<aside class="sidebar">
+<button class="obfuscate-button" id="obfuscate-button" type="button">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+<span>Obfuscate</span>
+</button>
+<div class="sidebar-divider"></div>
+<div class="view-switch" role="tablist" aria-label="Editor view">
+<button class="view-tab active" id="input-tab" type="button" role="tab" aria-selected="true">Input</button>
+<button class="view-tab" id="output-tab" type="button" role="tab" aria-selected="false">Output</button>
+</div>
+<div class="output-stats" id="output-stats" hidden>
+<p class="stats-heading">OUTPUT DETAILS</p>
+<div class="stat-row"><span>Obfuscation Time</span><strong id="stat-time">—</strong></div>
+<div class="stat-row"><span>Input File Size</span><strong id="stat-input-size">—</strong></div>
+<div class="stat-row"><span>Output File Size</span><strong id="stat-output-size">—</strong></div>
+</div>
+<div class="sidebar-bottom">
+<div class="limit-row"><span>Max source size</span><strong id="source-limit">256 KB</strong></div>
+<a href="https://thodev.site" target="_blank" rel="noopener noreferrer">Visit thodev.site <span>↗</span></a>
+</div>
+</aside>
+<main class="workspace">
+<header class="workspace-header">
+<div class="workspace-heading">
+<span class="workspace-label">EDITOR</span>
+<span class="workspace-title" id="workspace-title">Untitled.lua</span>
+</div>
+</header>
+<section class="editor-card" aria-label="Lua source editor">
+<div class="editor-toolbar">
+<div class="file-tabs" id="file-tabs"></div>
+<button class="add-file-button" id="add-file-button" type="button" aria-label="Create a new file" title="New file">+</button>
+<div class="output-actions" id="output-actions" hidden>
+<button class="tool-button" id="copy-output" type="button"><span class="tool-icon">▢</span>Copy</button>
+<button class="tool-button" id="download-output" type="button"><span class="tool-icon">↓</span>Download</button>
+<button class="tool-button tool-button-primary" id="reobfuscate-output" type="button"><span class="tool-icon">↻</span>Re-obfuscate</button>
+</div>
+</div>
+<div class="editor-stage">
+<div id="editor-container" aria-label="Code editor"></div>
+<textarea id="editor-fallback" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor" hidden></textarea>
+<div class="empty-state" id="empty-state" hidden>
+<span class="empty-symbol">+</span>
+<strong>No file open</strong>
+<p>Create a new file to start editing Lua or Luau.</p>
+<button id="empty-create-button" type="button">Create file</button>
+</div>
+<div class="output-placeholder" id="output-placeholder" hidden>
+<div class="placeholder-lock">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+</div>
+<strong>Your protected output will appear here</strong>
+<p>Paste your Lua or Luau source, then select Obfuscate.</p>
+</div>
+</div>
+<footer class="editor-statusbar">
+<div class="status-left"><span class="status-language" id="status-language">Lua</span><span id="status-lines">1 line</span></div>
+<div class="status-right"><span id="status-size">0 B</span><span>UTF-8</span><span>Spaces: 4</span></div>
+</footer>
+</section>
+</main>
+</div>
+</div>
+<div class="context-menu" id="context-menu" hidden>
+<button id="rename-file-button" type="button"><span>✎</span>Rename</button>
+<button class="danger-action" id="delete-file-button" type="button"><span>×</span>Delete</button>
+</div>
+<div class="modal-backdrop" id="rename-modal" hidden>
+<form class="rename-dialog" id="rename-form">
+<div class="dialog-heading"><strong>Rename file</strong><button id="rename-close" type="button" aria-label="Close">×</button></div>
+<label for="rename-input">File name</label>
+<input id="rename-input" name="filename" maxlength="64" autocomplete="off" required>
+<p class="dialog-error" id="rename-error" hidden></p>
+<div class="dialog-actions"><button class="dialog-cancel" id="rename-cancel" type="button">Cancel</button><button class="dialog-confirm" type="submit">Save</button></div>
+</form>
+</div>
+<div class="progress-overlay" id="progress-overlay" hidden>
+<div class="progress-dialog">
+<strong>Obfuscating...</strong>
+<p id="progress-stage">Preparing source</p>
+<div class="progress-track"><span id="progress-fill"></span></div>
+<div class="progress-meta"><span id="progress-percent">0%</span><span>Please keep this tab open</span></div>
+</div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

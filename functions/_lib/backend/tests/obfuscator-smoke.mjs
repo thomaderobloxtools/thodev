@@ -553,6 +553,12 @@ const cases = [
     differential: true
   },
   {
+    name: 'coroutine-wrap-call-after-completion',
+    source: 'local wrapped = coroutine.wrap(function(seed) local resumed = coroutine.yield("ready", nil, 3); return resumed, "complete" end); local first, middle, last = wrapped(7); local value, state = wrapped(21); local ok, message = pcall(wrapped); print(first, middle == nil, last, value, state, ok, type(message))',
+    language: 'auto',
+    differential: true
+  },
+  {
     name: 'multi-assignment-evaluates-extra-values',
     source: 'local calls = 0; local function nextValue(value) calls = calls + 1; return value end; local a, b = nextValue(1), nextValue(2), nextValue(3); print(a, b, calls)',
     language: 'auto',
