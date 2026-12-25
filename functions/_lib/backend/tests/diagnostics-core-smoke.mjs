@@ -3,7 +3,7 @@ import {
   findStaticLuaWarnings,
   getDiagnosticPosition,
   maskLuaNonCode
-} from '../../../../assets/js/editor/diagnostics-core.cdc2e61190fe.js';
+} from '../../../../assets/js/editor/diagnostics-core.dc0fe33f248d.js';
 
 const source = [
   'local unused = 1',
