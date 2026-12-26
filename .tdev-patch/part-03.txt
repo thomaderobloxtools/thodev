@@ -1,0 +1,47 @@
+@@ -4261,8 +4324,10 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions =
+   const integritySetup = 'local __IP={' + Object.values(keys.integrity).map(value => encodeNumberExpression(value, runtimeProtection)).join(',') + '}';
+   layer1.splice(layer1.length - 1, 0, flowGuardSetup, integritySetup);
+   const flowGuardSlots = keys.flowGuard.slots;
++  // 1.0.1: biểu thức flow-guard tham chiếu các slot __FG đã hoist thành local
++  // (__fg0..__fg8, được gắn trong __selfGuard) — bỏ 9 lần tra bảng mỗi lệnh.
+   const flowGuardRuntimeExpression = (opcode, a, b, c, d, position) =>
+-    '((' + opcode + '*__FG[' + flowGuardSlots[0] + ']+(' + a + '%__FG[' + flowGuardSlots[8] + '])*__FG[' + flowGuardSlots[1] + ']+(' + b + '%__FG[' + flowGuardSlots[8] + '])*__FG[' + flowGuardSlots[2] + ']+(' + c + '%__FG[' + flowGuardSlots[8] + '])*__FG[' + flowGuardSlots[3] + ']+(' + d + '%__FG[' + flowGuardSlots[8] + '])*__FG[' + flowGuardSlots[4] + ']+(' + position + '%__FG[' + flowGuardSlots[8] + '])*__FG[' + flowGuardSlots[5] + ']+__K8*__FG[' + flowGuardSlots[6] + ']+__K9*__FG[' + flowGuardSlots[7] + '])%__FG[' + flowGuardSlots[8] + '])';
++    '((' + opcode + '*__fg0+(' + a + '%__fg8)*__fg1+(' + b + '%__fg8)*__fg2+(' + c + '%__fg8)*__fg3+(' + d + '%__fg8)*__fg4+(' + position + '%__fg8)*__fg5+__K8*__fg6+__K9*__fg7)%__fg8)';
+   for (const assignment of payloadAssignments.filter((_, index) => index % 3 === 1)) {
+     layer1.splice(randomInteger(8, layer1.length - 1), 0, assignment);
+   }
+@@ -4277,15 +4342,18 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions =
+     'local __decode=function(chunks,ci)local o={};local bi=0;for pi=1,#chunks do local pt=chunks[pi];for j=1,#pt do bi=bi+1;local b=__byte(pt,j);local m1=(__K1+((ci%256)*43)%256+((bi%256)*29)%256)%256;local m2=__x32(__K2,(((ci%128)*19+(bi%128)*71))%256);local m3=(__K1+__K2+((((ci%251)*(bi%251))%251)*13)%251+ci%97)%256;o[#o+1]=__char(__x32(__x32(__x32(b,m1),m2),m3)) end end;local value=__concat(o);for i=#o,1,-1 do o[i]=nil end;return value end',
+     'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
+     'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
+-    'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==1 then return __decode(it[2],idx) elseif k==2 or k==3 then return it[2] end;return nil end',
++    'local function __read(p,idx)local it=p[11][idx];if not it then return nil end;local k=it[1];if k==4 then return it[2] end;if k==1 then local v=__decode(it[2],idx);it[1]=4;it[2]=v;return v elseif k==2 or k==3 then return it[2] end;return nil end',
+     ...payloadAssignments.filter((_, index) => index % 3 === 2),
+     'local __PAYL=__concat(__BLOB);__BLOB=nil',
+-    `local __payloadSalt=${encodeNumberExpression(numericPayload.salt, runtimeProtection)};local __payloadStep=${encodeNumberExpression(numericPayload.step, runtimeProtection)};local __payloadMix=${encodeNumberExpression(numericPayload.mix, runtimeProtection)};local __payloadByteLength=${numericPayload.byteLength}`,
+-    'local __dec={};local __pi=0;local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
+-    `if #__PAYL%3~=0 then ${luaErrBytes('Invalid numeric payload length')} end`,
+-    `for __i=1,#__PAYL,3 do local __d1=__byte(__PAYL,__i)-48;local __d2=__byte(__PAYL,__i+1)-48;local __d3=__byte(__PAYL,__i+2)-48;if __d1<0 or __d1>9 or __d2<0 or __d2>9 or __d3<0 or __d3>9 then ${luaErrBytes('Invalid numeric payload digit')} end;local __token=__d1*100+__d2*10+__d3;if __token>255 then ${luaErrBytes('Invalid numeric payload byte')} end;__pi=__pi+1;local __pos=((__pi-1)%65535)+1;local __sq=(__pos%251)*(__pos%251)%256;local __mask=(__payloadSalt+(__pos*__payloadStep)%256+(__sq*__payloadMix)%256)%256;local __plain=(__token-__mask)%256;__dec[__pi]=__char(__plain);__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3] end`,
+-    `if __pi~=${numericPayload.byteLength} then ${luaErrBytes('Numeric payload size mismatch')} end`,
+-    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__PAYL=nil;__payloadSalt=nil;__payloadStep=nil;__payloadMix=nil;__payloadByteLength=nil',
++    `local __payloadSalt=${encodeNumberExpression(transportPayload.salt, runtimeProtection)};local __payloadStep=${encodeNumberExpression(transportPayload.step, runtimeProtection)};local __payloadMix=${encodeNumberExpression(transportPayload.mix, runtimeProtection)};local __payloadByteLength=${transportPayload.byteLength}`,
++    'local __ph1=' + seedExpr + ';local __ph2=' + ph2Expr,
++    // 1.0.1: giải envelope Base94 bằng decoder ARX đã kiểm chứng (__BDEC từ layer0),
++    // rồi một lượt duy nhất gỡ mask diffusion theo vị trí + gộp luôn 2 checksum.
++    `local __CT=__BDEC(__PAYL,${transportPayload.seeds.join(',')},${transportPayload.length},${luaQuotedStringLiteral(transportPayload.alphabet)},${getArxConstants().A1},${getArxConstants().A2},${getArxConstants().B1},${getArxConstants().B2});__PAYL=nil`,
++    'local __dec={};local __pi=0',
++    `for __i=1,#__CT do local __pos=((__i-1)%65535)+1;local __sq=(__pos%251)*(__pos%251)%256;local __plain=(__byte(__CT,__i)-(__payloadSalt+(__pos*__payloadStep)%256+(__sq*__payloadMix)%256))%256;__pi=__i;__dec[__pi]=__char(__plain);__ph1=(__ph1*__IP[4]+__plain+__K1+((__pi%251)*__K2))%__IP[2];__ph2=(__ph2*__IP[5]+(__plain+1.0)*((__pi%__IP[6])+1.0)+__K9+((__pi%251)*__K6))%__IP[3] end`,
++    `if __pi~=${transportPayload.byteLength} or #__CT~=__payloadByteLength then ${luaErrBytes('Transport payload size mismatch')} end`,
++    'local __raw=__concat(__dec);local __cur=1;__dec=nil;__CT=nil;__payloadSalt=nil;__payloadStep=nil;__payloadMix=nil;__payloadByteLength=nil',
+     payloadChaChaRuntime,
+     `local function __rv()local v=0;local s=1;while true do local b=__byte(__raw,__cur);if not b then ${luaErrBytes('Truncated payload')} end;__cur=__cur+1;v=v+(b%128)*s;if b<${encodeNumberExpression(128, runtimeProtection)} then return v end;s=s*${encodeNumberExpression(128, runtimeProtection)};if s>${encodeNumberExpression(9007199254740992, runtimeProtection)} then ${luaErrBytes('Invalid integer')} end end end`,
+     `local function __rb()local n=__rv();if n>#__raw-__cur+1 then ${luaErrBytes('Truncated payload')} end;local v=__sub(__raw,__cur,__cur+n-1);__cur=__cur+n;return v end`,
+@@ -4315,7 +4383,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions =
+     'return p end',
+     'local __PROGRAM=__rp()',
+     `if __cur<=#__raw then ${luaErrBytes('Trailing data')} end`,
+-    'local function __hash(p,h)local function add(v)local m=__IP[1];h=(h*33.0+((v%m)+m)%m)%m end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);add(p[14]);for i=1,#__FG do add(__FG[i]) end;for i=1,#__IP do add(__IP[i]) end;for i=1,4 do add(p[16][i]) end;for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do add(p[6][i]);add(p[7][i]);add(p[8][i]);add(p[9][i]);add(p[10][i]) end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then for bi=1,#it[3] do add(__byte(it[3],bi)) end elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
++    'local function __hash(p,h)local m=__IP[1];local function add(v)h=(h*33.0+((v%m)+m)%m)%m end;add(p[1]);add(p[2]);add(p[3]);add(p[4] and 1 or 0);add(p[14]);for i=1,#__FG do add(__FG[i]) end;for i=1,#__IP do add(__IP[i]) end;for i=1,4 do add(p[16][i]) end;for i=1,#p[5] do add(p[5][i][1]);add(p[5][i][2]) end;local fr=0;for reg=1,p[2] do if p[15][reg] then fr=fr+1 end end;add(fr);for reg=1,p[2] do if p[15][reg] then add(reg) end end;for i=1,#p[6] do local v6=p[6][i];h=(h*33.0+((v6%m)+m)%m)%m;local v7=p[7][i];h=(h*33.0+((v7%m)+m)%m)%m;local v8=p[8][i];h=(h*33.0+((v8%m)+m)%m)%m;local v9=p[9][i];h=(h*33.0+((v9%m)+m)%m)%m;local v10=p[10][i];h=(h*33.0+((v10%m)+m)%m)%m end;for i=1,#p[11] do local it=p[11][i];add(it[1]);if it[1]==1 then for pc2=1,#it[2] do local pt=it[2][pc2];for bi=1,#pt do add(__byte(pt,bi)) end end elseif it[1]==2 then for bi=1,#it[3] do add(__byte(it[3],bi)) end elseif it[1]==3 then add(it[2] and 1 or 0) end end;for i=1,#p[12] do h=__hash(p[12][i],h) end;return h end',
+     `if __hash(__PROGRAM,5381.0)~=${encodeNumberExpression(integrityHash, runtimeProtection)} then ${luaErrBytes('Bytecode integrity failed')} end`,
+     `if __ph1~=${encodeNumberExpression(payloadChecksumA, runtimeProtection)} or __ph2~=${encodeNumberExpression(payloadChecksumB, runtimeProtection)} then ${luaErrBytes('Payload integrity failed')} end`,
+     '__K6=nil',

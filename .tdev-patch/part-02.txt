@@ -1,0 +1,124 @@
+@@ -4003,28 +3996,98 @@ function buildPayloadRegionAuthRuntime(metadata) {
+     'local function __regionEqual(a,b)if #a~=#b then return false end;local diff=0;for i=1,#a do diff=__regionOr(diff,__regionXor(__byte(a,i),__byte(b,i)))end;return diff==0 end',
+     'local function __verifyHmacPayloadRegions(payload)local count=__floor((#payload+__regionSize-1)/__regionSize);if count~=#__regionTags then __fail(' + encodeBootstrapLiteral('Payload region count mismatch') + ',0)end;for i=1,count do local first=(i-1)*__regionSize+1;local length=#payload-first+1;if length>__regionSize then length=__regionSize end;local chunk=__sub(payload,first,first+length-1);local signed=__regionDomain..__regionBuildId..__regionU32be(i)..__regionU32be(length)..chunk;local actual=__regionHmac(__regionKey,signed);if not __regionEqual(actual,__regionTags[i])then __fail(' + encodeBootstrapLiteral('Payload region authentication failed') + ',0)end end end',
+     'if not __regionEqual(__regionHmac(' + luaByteStringLiteral(testKey) + ',' + luaQuotedStringLiteral('Hi There') + '),' + luaByteStringLiteral(testDigest) + ')then __fail(' + encodeBootstrapLiteral('Region authentication self-test failed') + ',0)end;__verifyHmacPayloadRegions(__PAYL)',
+-    '__regionKey=nil;__regionBuildId=nil;__regionDomain=nil;__regionTags=nil;__regionRoundEncoded=nil;__regionInitialEncoded=nil;__regionXorLut=nil;__regionAndLut=nil;__regionRoundMask=nil;__regionK=nil;__regionInitial=nil;__regionSha256=nil;__regionHmac=nil;__regionEqual=nil;__verifyHmacPayloadRegions=nil;__regionNativeOps=nil'
++    '__regionKey=nil;__regionBuildId=nil;__regionDomain=nil;__regionTags=nil;__regionRoundEncoded=nil;__regionInitialEncoded=nil;__regionXorLut=nil;__regionAndLut=nil;__regionRoundMask=nil;__regionK=nil;__regionInitial=nil;__regionSha256=nil;__regionHmac=nil;__regionEqual=nil;__verifyHmacPayloadRegions=nil;__regionNativeOps=nil;__rXL=nil;__rAL=nil;__regionEnsureByteLuts=nil;__regionXor=nil;__regionAnd=nil;__regionOr=nil;__regionXor3=nil;__regionNot=nil;__regionRotR=nil;__regionShiftR=nil'
+   ].join(' ');
+ }
+ 
+-export function encodeNumericPayload(bytes, fixedParameters = null) {
+-  const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes || []);
+-  const salt = fixedParameters?.salt ?? randomInteger(0, 255);
+-  const step = fixedParameters?.step ?? randomInteger(1, 255);
+-  const mix = fixedParameters?.mix ?? randomInteger(1, 255);
+-  if (![salt, step, mix].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 255)) {
+-    throw new TypeError('Numeric payload parameters must be bytes.');
++// 1.0.1: envelope vận chuyển mới — Base94 gộp nhóm (4 byte -> 5 ký tự) thay vì
++// envelope thập phân 3 ký tự/byte. Chuỗi vận chuyển nhỏ hơn ~2.4x nên phần decode,
++// ChaCha và xác thực HMAC-SHA256 theo region lúc tải đều giảm tương ứng. Cấu trúc
++// lớp giữ nguyên: ChaCha20 (mật mã chính) -> mask diffusion theo vị trí ->
++// ARX stream -> pack Base94 bằng bảng chữ cái xáo trộn per-build (94 ký tự in
++// được, kết hợp nhiều lớp ký tự thay vì một dãy số liền mạch).
++export function transportPositionMask(salt, step, mix, position) {
++  const square = ((position % 251) * (position % 251)) % 256;
++  return (salt + (position * step) % 256 + (square * mix) % 256) % 256;
++}
++
++export function decodePayloadBase94(text, seeds, alphabet, length, salt, step, mix) {
++  if (typeof text !== 'string' || !Array.isArray(seeds) || seeds.length !== 4 ||
++      typeof alphabet !== 'string' || alphabet.length !== 94) {
++    throw new TypeError('Invalid transport envelope parameters.');
++  }
++  if (!Number.isSafeInteger(length) || length < 0) {
++    throw new TypeError('Invalid transport byte length.');
++  }
++  const groups = Math.ceil(length / 4);
++  if (text.length !== groups * 5) {
++    throw new TypeError('Transport text length mismatch.');
++  }
++  const digitIndex = new Map(Array.from(alphabet, (character, index) => [character, index]));
++  const cipher = new Array(groups * 4).fill(0);
++  for (let group = 0; group < groups; group++) {
++    let value = 0;
++    for (let digit = 0; digit < 5; digit++) {
++      const index = digitIndex.get(text[group * 5 + digit]);
++      if (index === undefined) throw new TypeError('Transport digit is outside the alphabet.');
++      value = value * 94 + index;
++    }
++    if (value > 0xffffffff) throw new TypeError('Transport group overflow.');
++    cipher[group * 4] = Math.floor(value / 16777216) % 256;
++    cipher[group * 4 + 1] = Math.floor(value / 65536) % 256;
++    cipher[group * 4 + 2] = Math.floor(value / 256) % 256;
++    cipher[group * 4 + 3] = value % 256;
++  }
++  const rc = getArxConstants();
++  const output = new Uint8Array(length);
++  let blockIndex = -1;
++  let keystream = null;
++  for (let index = 0; index < length; index++) {
++    const block = Math.floor(index / 16);
++    if (block !== blockIndex) {
++      keystream = streamBlock(seeds[0], seeds[1], seeds[2], seeds[3], block);
++      blockIndex = block;
++    }
++    const streamed = (cipher[index] - keystream[index % 16] + 256) % 256;
++    const position = (index % 65535) + 1;
++    output[index] = (streamed - transportPositionMask(salt, step, mix, position) + 256) % 256;
+   }
++  return output;
++}
+ 
+-  const output = new Array(input.length);
++export function encodePayloadBase94(bytes) {
++  const input = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes || []);
++  const salt = randomInteger(0, 255);
++  const step = randomInteger(1, 255);
++  const mix = randomInteger(1, 255);
++
++  const masked = new Uint8Array(input.length);
+   for (let index = 0; index < input.length; index++) {
+     const position = (index % 65535) + 1;
+-    const square = ((position % 251) * (position % 251)) % 256;
+-    const mask = (salt + (position * step) % 256 + (square * mix) % 256) % 256;
+-    output[index] = String((input[index] + mask) % 256).padStart(3, '0');
+-  }
++    masked[index] = (input[index] + transportPositionMask(salt, step, mix, position)) % 256;
++  }
++
++  const stream = encodeRuntimeByteStream(masked);
++  const packet = {
++    text: stream.encoded,
++    seeds: stream.seeds,
++    alphabet: stream.alphabet,
++    length: stream.length,
++    salt,
++    step,
++    mix,
++    byteLength: input.length
++  };
+ 
+-  return { text: output.join(''), salt, step, mix, byteLength: input.length };
++  // Tự kiểm tra phía generator: giải ngược bằng đúng cơ chế runtime sẽ dùng,
++  // bắt lỗi envelope trước khi phát hành output tới người dùng.
++  const roundTrip = decodePayloadBase94(packet.text, packet.seeds, packet.alphabet, packet.length, salt, step, mix);
++  for (let index = 0; index < input.length; index++) {
++    if (roundTrip[index] !== (input[index] & 255)) {
++      throw new Error('Payload transport self-check failed before runtime generation.');
++    }
++  }
++  return packet;
+ }
+ 
+ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = {}) {
+@@ -4033,8 +4096,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions =
+   const packed = serializePrototype(prototype, opcodeMaps, keys);
+   const encryptedPacked = chacha20Xor(Uint8Array.from(packed), keys.payloadCipher.key, keys.payloadCipher.nonce, 1);
+   reportProgress(70);
+-  const numericPayload = encodeNumericPayload(encryptedPacked);
+-  const encodedPayload = numericPayload.text;
++  const transportPayload = encodePayloadBase94(encryptedPacked);
++  const encodedPayload = transportPayload.text;
+   const regionAuthentication = runtimeProtection ? createPayloadRegionAuthentication(encodedPayload, keys) : null;
+   reportProgress(80);
+   const buildContext = BUILD_CONTEXT.getStore();
