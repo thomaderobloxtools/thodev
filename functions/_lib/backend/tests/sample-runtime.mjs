@@ -23,7 +23,18 @@ if (!luaBin) {
     await writeFile(outputPath, output, 'utf8');
     const directOutput = execFileSync(luaBin, [sourcePath], { encoding: 'utf8', timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
     assert.equal(directOutput.trim(), expected, 'the starter source must run before obfuscation');
-    const protectedOutput = execFileSync(luaBin, [outputPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+    let protectedOutput;
+    try {
+      protectedOutput = execFileSync(luaBin, [outputPath], { encoding: 'utf8', timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+    } catch (error) {
+      const errorText = String(error?.stderr || error?.message || error);
+      const symbol = errorText.match(/global '([^']+)'/)?.[1];
+      const symbolIndex = symbol ? output.indexOf(symbol) : -1;
+      const symbolContext = symbolIndex >= 0
+        ? output.slice(Math.max(0, symbolIndex - 420), Math.min(output.length, symbolIndex + 420))
+        : output.slice(0, 2400);
+      throw new Error('Obfuscated sample runtime failed: ' + errorText + '\\nSymbol context: ' + symbolContext);
+    }
     assert.equal(protectedOutput.trim(), directOutput.trim(), 'the obfuscated starter sample must preserve direct Lua output');
     process.stdout.write(`PASS default editor sample on ${luaBin}\n`);
   } finally {
