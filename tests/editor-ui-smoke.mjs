@@ -254,7 +254,7 @@ async function runMonacoFlow(browser) {
     return { inset: lineRect.left - marginRect.left, transform };
   });
   assert.ok(gutterInset && gutterInset.inset >= 2, 'Line numbers should be inset from the editor frame edge. ' + JSON.stringify(gutterInset));
-  assert.match(gutterInset.transform, /matrix\\(1, 0, 0, 1, 4, 0\\)/, 'Gutter should apply the requested 4px inset.');
+  assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 4, 0\)/, 'Gutter should apply the requested 4px inset.');
   const activeStylesheet = await page.evaluate(() => {
     const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(item => item.href.includes('/assets/css/editor/styles.'));
     if (!link) return null;
