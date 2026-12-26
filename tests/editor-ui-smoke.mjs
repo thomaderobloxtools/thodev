@@ -213,8 +213,28 @@ async function runFallbackFlow(browser) {
 
 async function runMonacoFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.addInitScript(() => {
+    window.__editorTestWorkerMessages = [];
+    const NativeWorker = window.Worker;
+    window.Worker = function (...args) {
+      const worker = new NativeWorker(...args);
+      worker.addEventListener('message', event => {
+        window.__editorTestWorkerMessages.push({ type: 'message', data: event.data });
+      });
+      worker.addEventListener('error', event => {
+        window.__editorTestWorkerMessages.push({
+          type: 'error',
+          message: event.message,
+          filename: event.filename,
+          lineno: event.lineno
+        });
+      });
+      return worker;
+    };
+    window.Worker.prototype = NativeWorker.prototype;
+  });
   const pageErrors = [];
-  context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
+  context.on('page', page => page.on('pageerror', error => pageErrors.push(error.stack || error.message)));
   await mapMonacoPackage(context);
 
   const page = await context.newPage();
@@ -242,20 +262,32 @@ async function runMonacoFlow(browser) {
   });
   await page.waitForFunction(() => document.querySelectorAll('.monaco-editor .view-line span').length > 0);
 
+  const workerMessageBaseline = await page.evaluate(() =>
+    (window.__editorTestWorkerMessages || []).length
+  );
   await page.evaluate(() => {
     window.monaco.editor.getEditors()[0].setValue('local neverUsedByTheTest = 1\nprint("ok")');
   });
-  await page.waitForFunction(
-    () => /issue/.test(document.querySelector('#diagnostics-status')?.textContent || ''),
-    null,
+  await page.waitForFunction((baseline) =>
+    (window.__editorTestWorkerMessages || []).slice(baseline)
+      .some(item => item.type === 'message' && item.data?.type === 'result'),
+    workerMessageBaseline,
     { timeout: 45000 }
   );
-  const warnings = await page.evaluate(() => {
+  const diagnosticState = await page.evaluate(baseline => {
     const instance = window.monaco.editor.getEditors()[0];
-    return window.monaco.editor.getModelMarkers({ resource: instance.getModel().uri })
-      .filter(marker => marker.severity === window.monaco.MarkerSeverity.Warning).length;
-  });
-  assert.ok(warnings > 0, 'Expected the editor to show at least one live warning marker.');
+    const markers = window.monaco.editor.getModelMarkers({ resource: instance.getModel().uri });
+    return {
+      status: document.querySelector('#diagnostics-status')?.textContent || '',
+      warnings: markers.filter(marker => marker.severity === window.monaco.MarkerSeverity.Warning),
+      allMarkers: markers,
+      workerMessages: (window.__editorTestWorkerMessages || []).slice(baseline)
+    };
+  }, workerMessageBaseline);
+  assert.ok(
+    diagnosticState.warnings.length > 0,
+    'Expected a live warning marker. Diagnostics state: ' + JSON.stringify(diagnosticState)
+  );
 
   await page.evaluate(() => {
     window.monaco.editor.getEditors()[0].setValue('local =');
