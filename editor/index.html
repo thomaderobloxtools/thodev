@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.c35a2f6cc6a6.css">
+    <link rel="stylesheet" href="/assets/css/editor/styles.20261226-ui.css">
   </head>
   <body>
     <div class="app-shell">
@@ -53,18 +53,41 @@
         </div>
         <span class="menu-bar-spacer"></span>
         <div class="menu-status-controls" id="syntax-tools">
-          <label class="syntax-mode-label" for="syntax-mode">Syntax</label>
-          <select class="syntax-mode-select" id="syntax-mode" aria-label="Syntax target">
-            <option value="auto" selected>Auto</option>
-            <option value="5.1">Lua 5.1</option>
-            <option value="5.2">Lua 5.2</option>
-            <option value="5.3">Lua 5.3</option>
-            <option value="5.4">Lua 5.4</option>
-            <option value="5.5">Lua 5.5</option>
-            <option value="luau">Luau</option>
+          <label class="syntax-mode-label" for="syntax-picker-trigger">Syntax</label>
+          <div class="syntax-picker" id="syntax-picker">
+            <button class="syntax-picker-trigger" id="syntax-picker-trigger" type="button" data-syntax-trigger aria-haspopup="listbox" aria-expanded="false" aria-controls="syntax-picker-menu">
+              <span id="syntax-mode-current">Auto</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            </button>
+            <div class="syntax-picker-menu" id="syntax-picker-menu" role="listbox" aria-label="Syntax version" hidden>
+              <button class="syntax-option selected" type="button" role="option" data-syntax-option="auto" aria-selected="true"><span><strong>Auto</strong><small>Detect automatically</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="syntax-option" type="button" role="option" data-syntax-option="5.1" aria-selected="false"><span><strong>Lua 5.1</strong><small>Legacy Lua runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="syntax-option" type="button" role="option" data-syntax-option="5.2" aria-selected="false"><span><strong>Lua 5.2</strong><small>Lua runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="syntax-option" type="button" role="option" data-syntax-option="5.3" aria-selected="false"><span><strong>Lua 5.3</strong><small>Integer and bitwise syntax</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="syntax-option" type="button" role="option" data-syntax-option="5.4" aria-selected="false"><span><strong>Lua 5.4</strong><small>Modern Lua runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="syntax-option" type="button" role="option" data-syntax-option="5.5" aria-selected="false"><span><strong>Lua 5.5</strong><small>Latest Lua syntax</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="syntax-option" type="button" role="option" data-syntax-option="luau" aria-selected="false"><span><strong>Luau</strong><small>Roblox Luau syntax</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+            </div>
+          </div>
+          <select class="syntax-native-select" id="syntax-mode" aria-hidden="true" tabindex="-1">
+            <option value="auto" data-label="Auto" selected>Auto</option>
+            <option value="5.1" data-label="Lua 5.1">Lua 5.1</option>
+            <option value="5.2" data-label="Lua 5.2">Lua 5.2</option>
+            <option value="5.3" data-label="Lua 5.3">Lua 5.3</option>
+            <option value="5.4" data-label="Lua 5.4">Lua 5.4</option>
+            <option value="5.5" data-label="Lua 5.5">Lua 5.5</option>
+            <option value="luau" data-label="Luau">Luau</option>
           </select>
-          <button class="point-toggle warning-point active" type="button" data-diagnostic-toggle="warning" aria-pressed="true"><span class="point-icon" aria-hidden="true">~</span>Warning Point</button>
-          <button class="point-toggle error-point active" type="button" data-diagnostic-toggle="error" aria-pressed="true"><span class="point-icon" aria-hidden="true">×</span>Errors Point</button>
+          <div class="diagnostic-control warning-control">
+            <svg class="diagnostic-symbol" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.7 19 17.2H1L10 1.7Z" fill="#F3C84B"/><path d="M10 6.2v5.1m0 2.8v.1" stroke="#29210D" stroke-width="2" stroke-linecap="round"/></svg>
+            <span>Warning Point</span>
+            <button class="diagnostic-checkbox" type="button" data-diagnostic-toggle="warning" aria-label="Toggle warning markers" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+          </div>
+          <div class="diagnostic-control error-control">
+            <svg class="diagnostic-symbol" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.3" fill="#EF626B"/><path d="m7 7 6 6m0-6-6 6" stroke="#1D1719" stroke-width="2" stroke-linecap="round"/></svg>
+            <span>Errors Point</span>
+            <button class="diagnostic-checkbox" type="button" data-diagnostic-toggle="error" aria-label="Toggle error markers" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+          </div>
           <span class="diagnostics-status" id="diagnostics-status">Syntax check</span>
         </div>
       </nav>
@@ -225,8 +248,8 @@
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
     <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js" defer></script>
-    <script src="/assets/js/editor/editor.bf4ea646196b.js" defer></script>
-    <script src="/assets/js/auth.3b3f5b62d4f4.js" defer></script>
+    <script src="/assets/js/editor/editor.20261226-ui.js" defer></script>
+    <script src="/assets/js/auth.20261226-ui.js" defer></script>
     <script src="/assets/js/editor/compiler.7ed6bb8af470.js" defer></script>
   </body>
 </html>
