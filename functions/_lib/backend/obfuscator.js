@@ -3893,10 +3893,10 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
 }
 
 // ---------- sinh runtime hoàn chỉnh ----------
-// 1.0.1: region lớn hơn (32-128 KiB, bước 16 KiB) => ít tag HMAC hơn và ít
-// overhead per-region; kết hợp envelope Base94 (1.25 char/byte thay vì 3) làm
-// giảm ~2.4x lượng dữ liệu phải xác thực HMAC-SHA256 lúc khởi động.
-const PAYLOAD_REGION_AUTH_MIN_BYTES = 32768;
+// 1.0.2: giữ region trong 96-128 KiB (bước 16 KiB) để giới hạn số tag HMAC
+// cho payload lớn; vẫn thay đổi kích thước theo từng build, nhưng tránh trường hợp
+// Lua 5.1 thuần phải xác thực quá nhiều region nhỏ trong giai đoạn khởi động.
+const PAYLOAD_REGION_AUTH_MIN_BYTES = 98304;
 const PAYLOAD_REGION_AUTH_MAX_BYTES = 131072;
 const PAYLOAD_REGION_AUTH_STEP_BYTES = 16384;
 const PAYLOAD_REGION_AUTH_DOMAIN = Buffer.from('TDEV_REGION_AUTH_V1\0', 'ascii');
