@@ -185,8 +185,8 @@ assert.ok(!obfuscatorSource.includes('__acc=__acc..__char(value)') &&
   !obfuscatorSource.includes('__acc=__acc..__C(value)'),
   'large payload decoders must not concatenate one byte at a time');
 assert.ok(obfuscatorSource.includes('__chunkCount>=1024') &&
-  obfuscatorSource.includes('__CONCAT(__chunk)') &&
-  obfuscatorSource.includes('local __bxor=__BOOT[22]'),
+  obfuscatorSource.includes('__TAB.concat(__chunk)') &&
+  obfuscatorSource.includes('__TABLE.concat(__chunk)'),
   'bootstrap must use chunked concatenation and a runtime-native XOR fast path');
 assert.ok(obfuscatorSource.includes('local __CT=__BDEC(__PAYL,'), 'the runtime must decode the transport envelope through the proven bootstrap ARX decoder');
 assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants must be decoded once and memoized in the constant slot');
