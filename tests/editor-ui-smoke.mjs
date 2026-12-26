@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const ROOT = process.cwd();
+const PORT = Number(process.env.EDITOR_UI_TEST_PORT || 4179);
+const HOST = '127.0.0.1';
+const ORIGIN = `http://${HOST}:${PORT}`;
+
+const mimeTypes = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm'
+};
+
+function sendJson(response, status, body) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  response.end(JSON.stringify(body));
+}
+
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url || '/', ORIGIN);
+  const pathname = decodeURIComponent(url.pathname);
+
+  if (pathname === '/api/health') {
+    sendJson(response, 200, { ok: true, maxSourceBytes: 20 * 1024 * 1024 });
+    return;
+  }
+  if (pathname === '/api/turnstile-config') {
+    sendJson(response, 200, { enabled: true, siteKey: 'playwright-test-site-key', verified: true });
+    return;
+  }
+  if (pathname === '/auth/session') {
+    sendJson(response, 200, {
+      authenticated: true,
+      loginEnabled: true,
+      user: { username: 'Editor UI Test', globalName: 'Editor UI Test' }
+    });
+    return;
+  }
+  if (pathname === '/api/obfuscate' && request.method === 'POST') {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    let payload = {};
+    try { payload = JSON.parse(body); } catch {}
+    const output = '-- UI smoke-test output\nprint("obfuscation flow works")';
+    const events = [
+      'event: queued\ndata: {"position":1}',
+      'event: progress\ndata: {"progress":80,"stage":"UI test"}',
+      `event: result\ndata: ${JSON.stringify({
+        output,
+        processingMs: 12,
+        sourceBytes: Buffer.byteLength(String(payload.source || '')),
+        outputBytes: Buffer.byteLength(output)
+      })}`
+    ];
+    response.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Connection': 'keep-alive'
+    });
+    response.end(events.join('\n\n') + '\n\n');
+    return;
+  }
+
+  const relative = pathname === '/editor' || pathname === '/editor/'
+    ? 'editor/index.html'
+    : pathname.replace(/^\/+/, '');
+  const filePath = path.resolve(ROOT, relative);
+  if (!filePath.startsWith(ROOT + path.sep)) {
+    response.writeHead(403);
+    response.end('Forbidden');
+    return;
+  }
+
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) throw new Error('Not a file');
+    const content = await readFile(filePath);
+    response.writeHead(200, {
+      'Content-Type': mimeTypes[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-store'
+    });
+    response.end(content);
+  } catch {
+    response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    response.end('Not found');
+  }
+});
+
+function expectNoPageErrors(errors, label) {
+  assert.deepEqual(errors, [], `${label}: uncaught browser errors\n${errors.join('\n')}`);
+}
+
+async function mapMonacoPackage(context) {
+  const monacoPrefix = '/npm/monaco-editor@0.52.2/min/';
+  await context.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    const relative = pathname.split(monacoPrefix)[1] || '';
+    const base = path.resolve(ROOT, 'node_modules/monaco-editor/min');
+    const target = path.resolve(base, relative);
+    if (!target.startsWith(base + path.sep)) {
+      await route.abort();
+      return;
+    }
+    try {
+      await stat(target);
+      await route.fulfill({ path: target });
+    } catch {
+      await route.continue();
+    }
+  });
+
+  const luaPrefix = '/npm/omnilua@0.7.6/';
+  await context.route('https://cdn.jsdelivr.net/npm/omnilua@0.7.6/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    const relative = pathname.split(luaPrefix)[1] || '';
+    const base = path.resolve(ROOT, 'node_modules/omnilua');
+    const target = path.resolve(base, relative);
+    if (!target.startsWith(base + path.sep)) {
+      await route.abort();
+      return;
+    }
+    try {
+      await stat(target);
+      await route.fulfill({ path: target });
+    } catch {
+      await route.continue();
+    }
+  });
+}
+
+async function runFallbackFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const pageErrors = [];
+  context.on('page', page => page.on('pageerror', error => {
+    pageErrors.push(error.stack || error.message);
+    process.stderr.write('[pageerror] ' + (error.stack || error.message) + '\\n');
+  }));
+  await context.route(
+    'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**',
+    route => route.abort()
+  );
+
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/editor/`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => {
+    const editor = document.querySelector('#editor-fallback');
+    return editor && !editor.hidden && editor.value.includes('Basic example for testing');
+  });
+
+  expectNoPageErrors(pageErrors, 'editor startup before any interaction');
+  const fallback = page.locator('#editor-fallback');
+  const fallbackState = await fallback.evaluate(element => ({
+    hidden: element.hidden,
+    readOnly: element.readOnly
+  }));
+  assert.equal(fallbackState.hidden, false, 'Fallback textarea is not visible.');
+  assert.equal(fallbackState.readOnly, false, 'Fallback textarea should be editable in Input mode.');
+  await fallback.fill('');
+  await fallback.focus();
+  await page.keyboard.type('(');
+  const pairedValue = await fallback.inputValue();
+  assert.equal(pairedValue, '()', 'Fallback auto-pair did not insert a closing parenthesis.');
+
+  for (const name of ['file', 'tools', 'reset']) {
+    await page.locator(`[data-menu-trigger="${name}"]`).click();
+    assert.equal(await page.locator(`#menu-${name}`).isVisible(), true, `${name} menu did not open`);
+    await page.locator(`[data-menu-trigger="${name}"]`).click();
+  }
+
+  await page.locator('[data-syntax-trigger]').click();
+  assert.equal(await page.locator('#syntax-picker-menu').isVisible(), true);
+  await page.locator('[data-syntax-option="5.4"]').click();
+  assert.equal(await page.locator('#syntax-mode').inputValue(), '5.4');
+  assert.equal(await page.locator('#syntax-mode-current').innerText(), 'Lua 5.4');
+
+  await page.locator('#sidebar-toggle').click();
+  assert.equal(await page.locator('.app-layout').evaluate(node => node.classList.contains('sidebar-collapsed')), true);
+  await page.locator('#sidebar-toggle').click();
+  assert.equal(await page.locator('.app-layout').evaluate(node => node.classList.contains('sidebar-collapsed')), false);
+
+  await fallback.fill('print("flow test")');
+  await page.locator('#output-tab').click();
+  assert.equal(await page.locator('#output-placeholder').isVisible(), true);
+  await page.locator('#input-tab').click();
+  assert.equal(await fallback.isVisible(), true);
+  assert.equal(await fallback.inputValue(), 'print("flow test")');
+
+  await page.locator('#obfuscate-button').click();
+  await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
+  assert.match(await fallback.inputValue(), /UI smoke-test output/);
+  await page.locator('#input-tab').click();
+  assert.equal(await fallback.inputValue(), 'print("flow test")');
+
+  expectNoPageErrors(pageErrors, 'fallback flow');
+  await context.close();
+}
+
+async function runMonacoFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.addInitScript(() => {
+    window.__editorTestWorkerMessages = [];
+    const NativeWorker = window.Worker;
+    window.Worker = function (...args) {
+      const worker = new NativeWorker(...args);
+      worker.addEventListener('message', event => {
+        window.__editorTestWorkerMessages.push({ type: 'message', data: event.data });
+      });
+      worker.addEventListener('error', event => {
+        window.__editorTestWorkerMessages.push({
+          type: 'error',
+          message: event.message,
+          filename: event.filename,
+          lineno: event.lineno
+        });
+      });
+      return worker;
+    };
+    window.Worker.prototype = NativeWorker.prototype;
+  });
+  const pageErrors = [];
+  context.on('page', page => page.on('pageerror', error => pageErrors.push(error.stack || error.message)));
+  await mapMonacoPackage(context);
+
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/editor/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.monaco-editor .view-lines', { timeout: 60000 });
+
+  await page.evaluate(() => {
+    const instance = window.monaco.editor.getEditors()[0];
+    instance.setValue('');
+    instance.focus();
+  });
+  await page.keyboard.type('(');
+  assert.equal(await page.evaluate(() => window.monaco.editor.getEditors()[0].getValue()), '()');
+
+  await page.evaluate(() => {
+    const instance = window.monaco.editor.getEditors()[0];
+    instance.setValue('');
+    instance.focus();
+  });
+  await page.keyboard.type('"');
+  assert.equal(await page.evaluate(() => window.monaco.editor.getEditors()[0].getValue()), '""');
+
+  await page.evaluate(() => {
+    window.monaco.editor.getEditors()[0].setValue('local syntaxColor = 1');
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.monaco-editor .view-line span').length > 0);
+
+  const workerMessageBaseline = await page.evaluate(() =>
+    (window.__editorTestWorkerMessages || []).length
+  );
+  await page.evaluate(() => {
+    window.monaco.editor.getEditors()[0].setValue('local neverUsedByTheTest = 1\nprint("ok")');
+  });
+  await page.waitForFunction((baseline) =>
+    (window.__editorTestWorkerMessages || []).slice(baseline)
+      .some(item => item.type === 'message' && item.data?.type === 'result'),
+    workerMessageBaseline,
+    { timeout: 45000 }
+  );
+  const diagnosticState = await page.evaluate(baseline => {
+    const instance = window.monaco.editor.getEditors()[0];
+    const markers = window.monaco.editor.getModelMarkers({ resource: instance.getModel().uri });
+    return {
+      status: document.querySelector('#diagnostics-status')?.textContent || '',
+      warnings: markers.filter(marker => marker.severity === window.monaco.MarkerSeverity.Warning),
+      allMarkers: markers,
+      workerMessages: (window.__editorTestWorkerMessages || []).slice(baseline)
+    };
+  }, workerMessageBaseline);
+  assert.ok(
+    diagnosticState.warnings.length > 0,
+    'Expected a live warning marker. Diagnostics state: ' + JSON.stringify(diagnosticState)
+  );
+
+  await page.evaluate(() => {
+    window.monaco.editor.getEditors()[0].setValue('local =');
+  });
+  await page.waitForFunction(() => {
+    const instance = window.monaco.editor.getEditors()[0];
+    return window.monaco.editor.getModelMarkers({ resource: instance.getModel().uri })
+      .some(marker => marker.severity === window.monaco.MarkerSeverity.Error);
+  }, null, { timeout: 45000 });
+
+  expectNoPageErrors(pageErrors, 'Monaco flow');
+  await context.close();
+}
+
+const serverReady = new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(PORT, HOST, resolve);
+});
+
+let browser;
+try {
+  await serverReady;
+  browser = await chromium.launch({ headless: true });
+  await runFallbackFlow(browser);
+  await runMonacoFlow(browser);
+  process.stdout.write('Editor UI smoke tests passed: fallback, pairing, menus, syntax picker, sidebar, Input/Output, obfuscate SSE, Monaco syntax highlighting and live diagnostics.\n');
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+}
