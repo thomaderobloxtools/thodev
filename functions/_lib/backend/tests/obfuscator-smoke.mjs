@@ -184,6 +184,10 @@ assert.ok(!obfuscatorSource.includes('encodeNumericPayload'), 'the retired decim
 assert.ok(!obfuscatorSource.includes('__acc=__acc..__char(value)') &&
   !obfuscatorSource.includes('__acc=__acc..__C(value)'),
   'large payload decoders must not concatenate one byte at a time');
+assert.ok(obfuscatorSource.includes('local __regionXor=function(a,b)return __u32(__XOR(a,b))end') &&
+  !obfuscatorSource.includes('__regionXorLut') &&
+  !obfuscatorSource.includes('__rXL'),
+  'HMAC must reuse the bootstrap XOR helper instead of allocating a second 65,536-entry XOR lookup table');
 assert.ok(obfuscatorSource.includes('__chunkCount>=1024') &&
   obfuscatorSource.includes('__TAB.concat(__chunk)') &&
   obfuscatorSource.includes('__TABLE.concat(__chunk)') &&
