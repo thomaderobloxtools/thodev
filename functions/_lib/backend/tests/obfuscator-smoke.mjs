@@ -1315,8 +1315,13 @@ try {
   }).trim();
   assert.equal(menuExecution, menuExpected,
     'game-style service and GUI instance initialization must survive Luau obfuscation');
-  assert.ok(!menuOutput.slice(0, 4096).includes('4,3,6,12,10,11,1,8,9,7,5,2'),
-    'stable leading permutation signature must not be emitted in the runtime header');
+  assert.ok(!menuOutput.includes('4,3,6,12,10,11,1,8,9,7,5,2'),
+    'stable leading permutation signature must not be emitted anywhere in the runtime output');
+  assert.ok(!menuOutput.includes('THODEV_MENU_BOOT_OK') &&
+    !menuOutput.includes('ScreenGui') &&
+    !menuOutput.includes('TextButton') &&
+    !menuOutput.includes('CoreGui'),
+    'menu marker, GUI class names and service name must not be trivially recoverable from output');
   process.stdout.write('PASS roblox-menu-bootstrap-smoke | ' + menuExecution + '\n');
 
   const randomizedSource = [
