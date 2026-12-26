@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodeNumericPayload } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -23,25 +23,44 @@ import {
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
 
-const numericProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255]);
-const numericProbe = encodeNumericPayload(numericProbeBytes, { salt: 71, step: 37, mix: 119 });
-assert.equal(numericProbe.text.length, numericProbeBytes.length * 3,
-  'numeric payload must use exactly three decimal digits per byte');
-assert.match(numericProbe.text, /^\d+$/,
-  'numeric payload must not contain a Base64/Base94-style alphabet');
-const numericProbeDecoded = Uint8Array.from(numericProbeBytes, (_, index) => {
+const transportProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255, 3, 88]);
+const transportProbe = encodePayloadBase94(transportProbeBytes);
+assert.equal(transportProbe.text.length, Math.ceil(transportProbeBytes.length / 4) * 5,
+  'transport envelope must pack four bytes into exactly five printable characters');
+assert.match(transportProbe.text, /^[!-~]+$/,
+  'transport envelope must mix the whole printable 94-character alphabet, not one digit run');
+assert.doesNotMatch(transportProbe.text, /^\d+$/,
+  'transport envelope must not fall back to the retired decimal-digit format');
+assert.equal(transportProbe.alphabet.length, 94,
+  'transport alphabet must contain exactly 94 unique printable characters');
+assert.equal(new Set(transportProbe.alphabet).size, 94,
+  'transport alphabet characters must be unique per build');
+const maskProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255]);
+const maskSalt = 71, maskStep = 37, maskMix = 119;
+const maskRoundTrip = Uint8Array.from(maskProbeBytes, (byte, index) => {
   const position = (index % 65535) + 1;
-  const square = ((position % 251) * (position % 251)) % 256;
-  const mask = (numericProbe.salt + (position * numericProbe.step) % 256 +
-    (square * numericProbe.mix) % 256) % 256;
-  const token = Number(numericProbe.text.slice(index * 3, index * 3 + 3));
-  assert.ok(Number.isInteger(token) && token >= 0 && token <= 255,
-    'numeric payload tokens must be valid byte values');
-  return (token - mask + 256) % 256;
+  const masked = (byte + transportPositionMask(maskSalt, maskStep, maskMix, position)) % 256;
+  return (masked - transportPositionMask(maskSalt, maskStep, maskMix, position) + 256) % 256;
 });
-assert.deepEqual(numericProbeDecoded, numericProbeBytes,
-  'numeric payload masking must round-trip every byte exactly');
-process.stdout.write('PASS decimal-payload-format | bytes=' + numericProbeBytes.length + '\\n');
+assert.deepEqual(maskRoundTrip, maskProbeBytes,
+  'position diffusion masking must round-trip every byte exactly');
+const transportDecoded = decodePayloadBase94(
+  transportProbe.text, transportProbe.seeds, transportProbe.alphabet,
+  transportProbe.length, transportProbe.salt, transportProbe.step, transportProbe.mix
+);
+assert.deepEqual(Array.from(transportDecoded), Array.from(transportProbeBytes),
+  'transport envelope must decode back to the exact input bytes');
+assert.throws(() => decodePayloadBase94(
+  String.fromCharCode(32) + transportProbe.text.slice(1), transportProbe.seeds, transportProbe.alphabet,
+  transportProbe.length, transportProbe.salt, transportProbe.step, transportProbe.mix
+), /alphabet/, 'a character outside the transport alphabet must fail closed');
+assert.throws(() => decodePayloadBase94(
+  transportProbe.text.slice(0, -1), transportProbe.seeds, transportProbe.alphabet,
+  transportProbe.length, transportProbe.salt, transportProbe.step, transportProbe.mix
+), /length mismatch/, 'a truncated transport text must fail closed');
+process.stdout.write('PASS base94-transport | bytes=' + transportProbeBytes.length +
+  ' chars=' + transportProbe.text.length + ' ratio=' +
+  (transportProbe.text.length / transportProbeBytes.length).toFixed(2) + '\n');
 
 function makePrototype(opcodes = ['HALT']) {
   const length = opcodes.length;
@@ -160,7 +179,13 @@ assert.ok(!obfuscatorSource.includes("'local __CCK={' + chachaKeyWords.map(chach
 assert.ok(!obfuscatorSource.includes("'local __CCN={' + chachaNonceWords.map(chachaLuaNumber).join(',') + '}'"), 'raw ChaCha nonce words must not be emitted as one ordered array');
 assert.ok(obfuscatorSource.includes('__raw=__CCX(__raw)'), 'Lua runtime must decrypt ChaCha20 before parsing VM prototypes');
 assert.ok(obfuscatorSource.includes('calculatePayloadChecksum(encryptedPacked, keys)'), 'payload checksum must cover the ChaCha20 ciphertext before runtime decryption');
-assert.ok(obfuscatorSource.includes('encodeNumericPayload(encryptedPacked)'), 'runtime payload must use the decimal-token envelope rather than the legacy Base94 encoder');
+assert.ok(obfuscatorSource.includes('encodePayloadBase94(encryptedPacked)'), 'runtime payload must use the 1.0.1 printable-94 ARX transport envelope');
+assert.ok(!obfuscatorSource.includes('encodeNumericPayload'), 'the retired decimal-token envelope must be fully removed from the runtime core');
+assert.ok(obfuscatorSource.includes('local __CT=__BDEC(__PAYL,'), 'the runtime must decode the transport envelope through the proven bootstrap ARX decoder');
+assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants must be decoded once and memoized in the constant slot');
+assert.ok(obfuscatorSource.includes('local __OPS6,__OPS7,__OPS8,__OPS9,__OPS10=__p[6],__p[7],__p[8],__p[9],__p[10]'), 'the VM hot loop must cache its five per-instruction operand arrays in locals');
+assert.ok(obfuscatorSource.includes('local __fg0,__fg1,__fg2,__fg3,__fg4,__fg5,__fg6,__fg7,__fg8=__FG['), 'self-guard must hoist the flow-guard table into locals before the instruction loop');
+assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
 assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
@@ -250,7 +275,7 @@ const fence = String.fromCharCode(96).repeat(3);
 assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + LF + fence), 'print("ok")', 'outer Markdown code fences should be removed');
 
 
-const regionProbePayload = 'R'.repeat(70000);
+const regionProbePayload = 'R'.repeat(150000);
 const regionProbeKeys = {
   bytecodeKey: 23, operandKey: 31, payloadFirstKey: 47, payloadSecondKey: 53,
   firstKey: 11, secondKey: 17, flowKeyA: 59, flowKeyB: 61,
@@ -260,7 +285,7 @@ const regionProbeKeys = {
   }
 };
 const regionProbe = createPayloadRegionAuthentication(regionProbePayload, regionProbeKeys);
-assert.ok(regionProbe.regionSize >= 16384 && regionProbe.regionSize <= 65536 && regionProbe.regionSize % 8192 === 0,
+assert.ok(regionProbe.regionSize >= 32768 && regionProbe.regionSize <= 131072 && regionProbe.regionSize % 16384 === 0,
   'region authentication must randomize its bounded region size');
 assert.equal(regionProbe.tags.length, Math.ceil(regionProbePayload.length / regionProbe.regionSize),
   'region authentication must create a tag for every payload region');
@@ -881,7 +906,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.0.0'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 1.0.1'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -1028,9 +1053,9 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
-    assert.ok(output.startsWith('--// Obfuscator by thodev 1.0.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
+    assert.ok(output.startsWith('--// Obfuscator by thodev 1.0.1 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0.0 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 1.0.1 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
@@ -1230,7 +1255,10 @@ try {
   const largePayloadStartedAt = process.hrtime.bigint();
   const largePayloadOutput = await obfuscateLua(largePayloadSource, { language: 'lua51', runtimeProtection: true });
   const largePayloadElapsedMs = Number(process.hrtime.bigint() - largePayloadStartedAt) / 1000000;
-  assert.ok(largePayloadOutput.length > largePayloadBytes * 1.4,
+  // 1.0.1 ships the printable-94 envelope: 4 bytes -> 5 chars (~1.25x) instead of
+  // the decimal 3 chars/byte envelope, so the expected output floor drops from
+  // 1.4x to 1.2x while still guarding against a collapsed output.
+  assert.ok(largePayloadOutput.length > largePayloadBytes * 1.2,
     'large string payload must remain substantially encoded, not collapse to a tiny output');
   const largePayloadPath = join(temporaryDirectory, 'large-payload-performance.lua');
   await writeFile(largePayloadPath, largePayloadOutput, 'utf8');
