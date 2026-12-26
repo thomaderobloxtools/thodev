@@ -41,7 +41,7 @@ assert.deepEqual(clamped, { line: 1, column: 1, endColumn: 2 });
 
 const runtimeSource = [
   '-- while true do',
-  'local text = "for i = 1, 1000000 do"',
+  'print("for i = 1, 1000000 do")',
   'while true do',
   '  task.wait()',
   'end',
