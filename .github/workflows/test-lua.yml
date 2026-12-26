@@ -134,3 +134,20 @@ jobs:
         run: |
           npm run build:native
           node functions/_lib/backend/tests/native-encoder-smoke.mjs functions/_lib/backend/build/tdev-payload-encoder
+
+  editor-ui-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install browser test dependencies
+        run: npm install --no-save --ignore-scripts playwright monaco-editor@0.52.2 omnilua@0.7.6 luau-web@1.5.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run editor interaction tests
+        run: node tests/editor-ui-smoke.mjs
