@@ -3732,7 +3732,7 @@ function buildWeightedDispatchTree(entries, fallback) {
     const dispatchId = entry.dispatchId;
     const left = build(lo, pivot - 1);
     const right = build(pivot + 1, hi);
-    return `if __dispatchKey==${dispatchId} then ${entry.body} elseif __dispatchKey<${dispatchId} then ${left} else ${right} end`;
+    return `if __op==${dispatchId} then ${entry.body} elseif __op<${dispatchId} then ${left} else ${right} end`;
   };
 
   return build(0, sorted.length - 1);
@@ -4263,8 +4263,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus, dispatchIdMap);
   const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus, dispatchIdMap);
   const routeRecords = [];
-  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeRecords.push([num, keys.buckets.OPAL[name]]);
-  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeRecords.push([num, keys.buckets.ONYX[name]]);
+  for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeRecords.push([dispatchIdMap.get(num), keys.buckets.OPAL[name]]);
+  for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeRecords.push([dispatchIdMap.get(num), keys.buckets.ONYX[name]]);
   for (let i = routeRecords.length - 1; i > 0; i--) {
     const j = randomInteger(0, i);
     [routeRecords[i], routeRecords[j]] = [routeRecords[j], routeRecords[i]];
@@ -4469,6 +4469,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'for i=1,#p[12] do __selfGuard(p[12][i],d,p[2],#p[5]) end',
     'end',
     '__selfGuard(__PROGRAM)',
+    'local function __remapDispatch(p)for i=1,#p[6] do local mapped=__dispatchId[p[6][i]];if not mapped then ' + luaErrBytes('Dispatch map mismatch') + ' end;p[6][i]=mapped end;for i=1,#p[12] do __remapDispatch(p[12][i]) end end;__remapDispatch(__PROGRAM);__dispatchId=nil',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
     '__routeReady=true',
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
@@ -4480,7 +4481,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'while true do',
     'local __pcIdx=__pc;local __opRaw=__OPS6[__pcIdx];if not __opRaw then return end;__pc=__pc+1',
     'local __op=__opRaw;local __a=__OPS7[__pcIdx] or 0;local __b=__OPS8[__pcIdx] or 0;local __c=__OPS9[__pcIdx] or 0;local __d=__OPS10[__pcIdx] or 0',
-    'local __bk=__route[__op];local __dispatchKey=__dispatchId[__op]',
+    'local __bk=__route[__op]',
     `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
     `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,

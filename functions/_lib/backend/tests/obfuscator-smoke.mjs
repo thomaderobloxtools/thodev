@@ -200,7 +200,7 @@ assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants mus
 assert.ok(obfuscatorSource.includes('local __OPS6,__OPS7,__OPS8,__OPS9,__OPS10=__p[6],__p[7],__p[8],__p[9],__p[10]'), 'the VM hot loop must cache its five per-instruction operand arrays in locals');
 assert.ok(obfuscatorSource.includes('local __fg0,__fg1,__fg2,__fg3,__fg4,__fg5,__fg6,__fg7,__fg8=__FG['), 'self-guard must hoist the flow-guard table into locals before the instruction loop');
 assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
-assert.ok(obfuscatorSource.includes('dispatchIdMap.get(opcodeMap[n])') && obfuscatorSource.includes('luaDecimalByteString(dispatchIdBytes)'), 'VM dispatch must resolve true opcodes through a randomized, escaped per-build ID map');
+assert.ok(obfuscatorSource.includes('dispatchIdMap.get(opcodeMap[n])') && obfuscatorSource.includes('__remapDispatch(__PROGRAM)') && obfuscatorSource.includes('luaDecimalByteString(dispatchIdBytes)'), 'VM bytecode must be remapped once through a randomized, escaped per-build ID map before dispatch');
 assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
 assert.ok(obfuscatorSource.includes('luaDecimalByteString(sealVectorBytes)'), 'prefix seal number arrays must be serialized as Lua 5.1-compatible escaped bytes');
 assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
@@ -1043,7 +1043,7 @@ try {
     assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
       testCase.name + ': runtime type-check literals must be fragmented');
     assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==\d+\s+then/.test(output),
-      testCase.name + ': VM dispatch must compare randomized per-build IDs rather than raw opcode values');
+      testCase.name + ': VM dispatch must compare randomized per-build IDs after the one-time remap');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
       assert.ok(!output.includes(oldRoundConstant),
         testCase.name + ': fixed ARX round constant leaked into generated output');
