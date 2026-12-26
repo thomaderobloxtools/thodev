@@ -3709,7 +3709,7 @@ function assignOpcodeBuckets(opcodeMap) {
   return buckets;
 }
 
-function buildWeightedDispatchTree(entries, fallback) {
+function buildWeightedDispatchTree(entries, fallback, opcodeSlots) {
   const sorted = entries.slice().sort((a, b) => a.num - b.num);
 
   const build = (lo, hi) => {
@@ -3730,17 +3730,18 @@ function buildWeightedDispatchTree(entries, fallback) {
     else if (pivot < hi && randomInteger(0, 1) === 1) pivot++;
 
     const entry = sorted[pivot];
-    const encodedNumber = encodeOpaqueInteger(entry.num);
+    const opcodeSlot = opcodeSlots.get(entry.num);
+    if (!opcodeSlot) throw new Error('Missing randomized dispatch opcode slot.');
     const left = build(lo, pivot - 1);
     const right = build(pivot + 1, hi);
-    return `if __op==${encodedNumber} then ${entry.body} elseif __op<${encodedNumber} then ${left} else ${right} end`;
+    return `if __op==__opcodeValues[${opcodeSlot}] then ${entry.body} elseif __op<__opcodeValues[${opcodeSlot}] then ${left} else ${right} end`;
   };
 
   return build(0, sorted.length - 1);
 }
 
 // ---------- biến thể thân lệnh (VM mutation) ----------
-function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
+function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus, opcodeSlots) {
   let tmpCounter = 0;
   const tmp = () => '__t' + (++tmpCounter) + 'q';
   const junk = () => {
@@ -3916,7 +3917,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
   const chains = {};
   for (const bk of [1, 2, 3]) {
     const entries = byBucket[bk].map(n => ({ n, num: opcodeMap[n], body: handlerOf[n], w: FREQ[n] || 20 }));
-    chains[bk] = buildWeightedDispatchTree(entries, '__invalidOpcode()');
+    chains[bk] = buildWeightedDispatchTree(entries, '__invalidOpcode()', opcodeSlots);
   }
   return chains;
 }
@@ -4190,6 +4191,19 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % keys.puzzles.checksumModulus;
 
+  const dispatchOpcodeValues = [...new Set([
+    ...Object.values(opcodeMaps.OPAL),
+    ...Object.values(opcodeMaps.ONYX)
+  ])];
+  if (dispatchOpcodeValues.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
+    throw new RangeError('Dispatch opcodes must fit in the protected byte table.');
+  }
+  for (let index = dispatchOpcodeValues.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [dispatchOpcodeValues[index], dispatchOpcodeValues[other]] = [dispatchOpcodeValues[other], dispatchOpcodeValues[index]];
+  }
+  const dispatchOpcodeSlots = new Map(dispatchOpcodeValues.map((value, index) => [value, index + 1]));
+  const dispatchOpcodeBytes = Uint8Array.from(dispatchOpcodeValues);
   const sealCount = 12;
   const sealOrder = Array.from({ length: sealCount }, (_, index) => index + 1);
   for (let index = sealOrder.length - 1; index > 0; index--) {
@@ -4227,6 +4241,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
     'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
+    'local __opcodeValues,__opcodeBytes',
+    '__opcodeBytes=' + luaDecimalByteString(dispatchOpcodeBytes),
     'local __sealOrderBytes=' + luaDecimalByteString(sealOrderBytes),
     'local __sealVectorBytes=' + luaDecimalByteString(sealVectorBytes),
     'local __sealWeightBytes=' + luaDecimalByteString(sealWeightBytes),
@@ -4239,11 +4255,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__sealVector=__sealDecode(__sealVectorBytes,' + encodeOpaqueInteger(sealCount) + ',3)',
     '__sealWeights=__sealDecode(__sealWeightBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
     '__sealText=__sealTextBytes;__sealBase=__sealSalt;for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end',
-    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil'
+    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil',
+    '__opcodeValues={};for __opcodeIndex=1,#__opcodeBytes do __opcodeValues[__opcodeIndex]=__byte(__opcodeBytes,__opcodeIndex) end;__opcodeBytes=nil'
   ].join(';');
 
-  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
-  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
+  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus, dispatchOpcodeSlots);
+  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus, dispatchOpcodeSlots);
   const routeRecords = [];
   for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeRecords.push([num, keys.buckets.OPAL[name]]);
   for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeRecords.push([num, keys.buckets.ONYX[name]]);

@@ -200,7 +200,7 @@ assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants mus
 assert.ok(obfuscatorSource.includes('local __OPS6,__OPS7,__OPS8,__OPS9,__OPS10=__p[6],__p[7],__p[8],__p[9],__p[10]'), 'the VM hot loop must cache its five per-instruction operand arrays in locals');
 assert.ok(obfuscatorSource.includes('local __fg0,__fg1,__fg2,__fg3,__fg4,__fg5,__fg6,__fg7,__fg8=__FG['), 'self-guard must hoist the flow-guard table into locals before the instruction loop');
 assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
-assert.ok(obfuscatorSource.includes('encodeOpaqueInteger(entry.num)'), 'VM dispatch opcode values must use constant-foldable masked arithmetic');
+assert.ok(obfuscatorSource.includes('opcodeSlots.get(entry.num)') && obfuscatorSource.includes('__opcodeValues[${opcodeSlot}]'), 'VM dispatch opcode values must resolve through a randomized byte table');
 assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
 assert.ok(obfuscatorSource.includes('luaDecimalByteString(sealVectorBytes)'), 'prefix seal number arrays must be serialized as Lua 5.1-compatible escaped bytes');
 assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
@@ -1017,13 +1017,14 @@ try {
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealByteRun = output.match(/"((?:\\[0-9]{3}){12})"/);
-      assert.ok(sealByteRun, 'prefix seal order must use Lua 5.1-compatible escaped bytes');
-      const firstByte = sealByteRun[1].match(/^\\([0-9]{3})/);
-      assert.ok(firstByte, 'prefix seal must begin with a fixed-width decimal byte escape');
+      const sealByteRuns = [...output.matchAll(/"((?:\\[0-9]{3}){12})"/g)];
+      assert.ok(sealByteRuns.length >= 3, 'prefix seal must contain separate escaped order, weights and text bytes');
+      const sealTextRun = sealByteRuns[2];
+      const firstByte = sealTextRun[1].match(/^\\([0-9]{3})/);
+      assert.ok(firstByte, 'prefix seal text must use fixed-width decimal byte escapes');
       const changedByte = (Number(firstByte[1]) + 1) % 256;
-      const changedRun = sealByteRun[1].replace(/^\\[0-9]{3}/, '\\' + String(changedByte).padStart(3, '0'));
-      const tamperedSealOutput = output.replace(sealByteRun[0], '"' + changedRun + '"');
+      const changedRun = sealTextRun[1].replace(/^\\[0-9]{3}/, '\\' + String(changedByte).padStart(3, '0'));
+      const tamperedSealOutput = output.replace(sealTextRun[0], '"' + changedRun + '"');
       const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
       await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
       let sealTamperRejected = false;
@@ -1037,12 +1038,13 @@ try {
     }
 
     const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
-    assert.equal(countDecimalEscapesInLuaStrings(output), 72,
-      testCase.name + ': only the bounded 72-byte prefix seal may use Lua 5.1 decimal escapes');
+    const decimalEscapeCount = countDecimalEscapesInLuaStrings(output);
+    assert.ok(decimalEscapeCount >= 72 && decimalEscapeCount <= 512,
+      testCase.name + ': protected seal and dispatch byte tables must stay within a bounded escape budget');
     assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
       testCase.name + ': runtime type-check literals must be fragmented');
-    assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==\(\d+-\d+\+\d+-\d+\)\s+then/.test(output),
-      testCase.name + ': VM dispatch opcode comparisons must use masked constant expressions');
+    assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==[A-Za-z_][A-Za-z0-9_]*\[\d+\]\s+then/.test(output),
+      testCase.name + ': VM dispatch opcode comparisons must use randomized byte-table selectors');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
       assert.ok(!output.includes(oldRoundConstant),
         testCase.name + ': fixed ARX round constant leaked into generated output');
