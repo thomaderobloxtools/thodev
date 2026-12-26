@@ -4220,13 +4220,11 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
       dispatchOpcodeValues.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
     throw new RangeError('Dispatch opcode map must contain unique byte values.');
   }
-  const dispatchIds = Array.from({ length: dispatchOpcodeValues.length }, (_, index) => index + 1);
-  for (let index = dispatchIds.length - 1; index > 0; index--) {
-    const other = randomInteger(0, index);
-    [dispatchIds[index], dispatchIds[other]] = [dispatchIds[other], dispatchIds[index]];
-  }
-  const dispatchIdMap = new Map(dispatchOpcodeValues.map((opcode, index) => [opcode, dispatchIds[index]]));
-  const dispatchIdBytes = Uint8Array.from(dispatchOpcodeValues.flatMap((opcode, index) => [opcode, dispatchIds[index]]));
+  // An odd multiplier is invertible modulo 256, so this is a per-build byte permutation.
+  const dispatchMultiplier = randomInteger(0, 127) * 2 + 1;
+  const dispatchOffset = randomInteger(0, 255);
+  const encodeDispatchOpcode = opcode => (opcode * dispatchMultiplier + dispatchOffset) % 256;
+  const dispatchIdMap = new Map(dispatchOpcodeValues.map(opcode => [opcode, encodeDispatchOpcode(opcode)]));
   const sealRotation = randomInteger(7, 241);
   const sealSalt = randomInteger(1000, 50000);
   const sealModulus = randomInteger(1000003, 2000000000);
@@ -4242,8 +4240,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
     'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
-    'local __dispatchId,__dispatchIdBytes',
-    '__dispatchIdBytes=' + luaDecimalByteString(dispatchIdBytes),
+    'local __dispatchMul=' + encodeOpaqueInteger(dispatchMultiplier),
+    'local __dispatchAdd=' + encodeOpaqueInteger(dispatchOffset),
     'local __sealOrderBytes=' + luaDecimalByteString(sealOrderBytes),
     'local __sealVectorBytes=' + luaDecimalByteString(sealVectorBytes),
     'local __sealWeightBytes=' + luaDecimalByteString(sealWeightBytes),
@@ -4256,8 +4254,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__sealVector=__sealDecode(__sealVectorBytes,' + encodeOpaqueInteger(sealCount) + ',3)',
     '__sealWeights=__sealDecode(__sealWeightBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
     '__sealText=__sealTextBytes;__sealBase=__sealSalt;for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end',
-    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil',
-    '__dispatchId={};for __dispatchIndex=1,#__dispatchIdBytes,2 do __dispatchId[__byte(__dispatchIdBytes,__dispatchIndex)]=__byte(__dispatchIdBytes,__dispatchIndex+1) end;__dispatchIdBytes=nil'
+    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil'
   ].join(';');
 
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus, dispatchIdMap);
@@ -4469,7 +4466,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'for i=1,#p[12] do __selfGuard(p[12][i],d,p[2],#p[5]) end',
     'end',
     '__selfGuard(__PROGRAM)',
-    'local function __remapDispatch(p)for i=1,#p[6] do local mapped=__dispatchId[p[6][i]];if not mapped then ' + luaErrBytes('Dispatch map mismatch') + ' end;p[6][i]=mapped end;for i=1,#p[12] do __remapDispatch(p[12][i]) end end;__remapDispatch(__PROGRAM);__dispatchId=nil',
+    'local function __remapDispatch(p)for i=1,#p[6] do p[6][i]=(p[6][i]*__dispatchMul+__dispatchAdd)%256 end;for i=1,#p[12] do __remapDispatch(p[12][i]) end end;__remapDispatch(__PROGRAM);__dispatchMul=nil;__dispatchAdd=nil',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
     '__routeReady=true',
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
