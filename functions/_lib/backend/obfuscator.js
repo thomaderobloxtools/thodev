@@ -4226,13 +4226,20 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
-    "local __sealByte=('st'..'ring')['by'..'te']",
-    'local function __sealDecode(__s,__n,__w)local __r={};for __i=1,__n do local __v=0;for __j=__w-1,0,-1 do __v=__v*256+__sealByte(__s,(__i-1)*__w+__j+1) end;__r[__i]=__v end;return __r end',
-    'local __sealOrder=__sealDecode(' + luaDecimalByteString(sealOrderBytes) + ',' + encodeOpaqueInteger(sealCount) + ',1)',
-    'local __sealVector=__sealDecode(' + luaDecimalByteString(sealVectorBytes) + ',' + encodeOpaqueInteger(sealCount) + ',3)',
-    'local __sealWeights=__sealDecode(' + luaDecimalByteString(sealWeightBytes) + ',' + encodeOpaqueInteger(sealCount) + ',1)',
-    'local __sealText=' + luaDecimalByteString(sealTextBytes),
-    'local __sealBase=' + encodeOpaqueInteger(sealSalt) + ';for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end'
+    'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
+    'local __sealOrderBytes=' + luaDecimalByteString(sealOrderBytes),
+    'local __sealVectorBytes=' + luaDecimalByteString(sealVectorBytes),
+    'local __sealWeightBytes=' + luaDecimalByteString(sealWeightBytes),
+    'local __sealTextBytes=' + luaDecimalByteString(sealTextBytes),
+    'local __sealSalt=' + encodeOpaqueInteger(sealSalt)
+  ].join(';');
+  const sealDecodeRuntime = [
+    'local function __sealDecode(__s,__n,__w)local __r={};for __i=1,__n do local __v=0;for __j=__w-1,0,-1 do __v=__v*256+__byte(__s,(__i-1)*__w+__j+1) end;__r[__i]=__v end;return __r end',
+    '__sealOrder=__sealDecode(__sealOrderBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
+    '__sealVector=__sealDecode(__sealVectorBytes,' + encodeOpaqueInteger(sealCount) + ',3)',
+    '__sealWeights=__sealDecode(__sealWeightBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
+    '__sealText=__sealTextBytes;__sealBase=__sealSalt;for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end',
+    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil'
   ].join(';');
 
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
@@ -4308,7 +4315,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const layer0 = [
     // Bootstrap chỉ tiếp tục khi lấy được environment hợp lệ; không tự tạo bảng _G rỗng.
-    'local __OUTER=function(__BOOT,...) if not __BOOT then return end;local __byte,__char,__sub,__getfenv,__loadstring,__load,__error,__typer,__tonumber,__TAB,__concat,__select,__pairs,__next,__getmeta,__unpack,__to=__BOOT[1],__BOOT[2],__BOOT[3],__BOOT[4],__BOOT[5],__BOOT[6],__BOOT[7],__BOOT[8],__BOOT[9],__BOOT[10],__BOOT[11],__BOOT[12],__BOOT[13],__BOOT[14],__BOOT[15],__BOOT[16],__BOOT[17];local ' + u32Name + ',' + u32FloatName + ',' + u32MaxName + ',' + u32MaxFloatName + '=__BOOT[18],__BOOT[19],__BOOT[20],__BOOT[21];local __XOR=__BOOT[22];__BOOT=nil',
+    'local __OUTER=function(__BOOT,...) if not __BOOT then return end;local __byte,__char,__sub,__getfenv,__loadstring,__load,__error,__typer,__tonumber,__TAB,__concat,__select,__pairs,__next,__getmeta,__unpack,__to=__BOOT[1],__BOOT[2],__BOOT[3],__BOOT[4],__BOOT[5],__BOOT[6],__BOOT[7],__BOOT[8],__BOOT[9],__BOOT[10],__BOOT[11],__BOOT[12],__BOOT[13],__BOOT[14],__BOOT[15],__BOOT[16],__BOOT[17];local ' + u32Name + ',' + u32FloatName + ',' + u32MaxName + ',' + u32MaxFloatName + '=__BOOT[18],__BOOT[19],__BOOT[20],__BOOT[21];local __XOR=__BOOT[22];__BOOT=nil;' + sealDecodeRuntime,
     `local __BDEC=function(s,a,b,c,d,n,f,r1,r2,r3,r4)local __floor=function(v)return v-(v%1) end;local __BITS=32;local __xor=__XOR;local function __rot(x,k)local p=2^(__BITS-k);local h=__floor(x/p);local l=x%p;return (l*2^k+h)%4294967296 end;local function __stream(i)local w0,w1,w2,w3=a,b,(c+i*65579)%4294967296,d;w0=(w0+w1+r1)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r2)%4294967296;w1=__rot(__xor(w1,w2),12);w0=(w0+w1+r3)%4294967296;w3=__rot(__xor(w3,w0),16);w2=(w2+w3+r4)%4294967296;w1=__rot(__xor(w1,w2),12);return {w0%256,__floor(w0/256)%256,__floor(w0/65536)%256,__floor(w0/16777216)%256,w1%256,__floor(w1/256)%256,__floor(w1/65536)%256,__floor(w1/16777216)%256,w2%256,__floor(w2/256)%256,__floor(w2/65536)%256,__floor(w2/16777216)%256,w3%256,__floor(w3/256)%256,__floor(w3/65536)%256,__floor(w3/16777216)%256}end;local __index={};for z=1,#f do __index[__byte(f,z)]=z-1 end;local __groups=__floor((n+3)/4);if #f~=94 or #s~=__groups*5 then __error(${luaQuotedStringLiteral(getBootstrapErrorCodes().E1)},0) end;local __cipher={};for g=0,__groups-1 do local v=0;for z=1,5 do local digit=__index[__byte(s,g*5+z)];if digit==nil then __error(${luaQuotedStringLiteral(getBootstrapErrorCodes().E2)},0) end;v=v*94+digit end;if v>4294967295 then __error(${luaQuotedStringLiteral(getBootstrapErrorCodes().E3)},0) end;local p=g*4;__cipher[p+1]=__floor(v/16777216)%256;__cipher[p+2]=__floor(v/65536)%256;__cipher[p+3]=__floor(v/256)%256;__cipher[p+4]=v%256 end;local __parts={};local __chunk={};local __chunkCount=0;local __cache=-1;local __ks;for p=0,n-1 do local block=__floor(p/16);if block~=__cache then __ks=__stream(block);__cache=block end;local value=(__cipher[p+1]-__ks[p%16+1])%256;__chunkCount=__chunkCount+1;__chunk[__chunkCount]=__char(value);if __chunkCount>=1024 then __parts[#__parts+1]=__TAB.concat(__chunk);__chunk={};__chunkCount=0 end end;if __chunkCount>0 then __parts[#__parts+1]=__TAB.concat(__chunk) end;return __TAB.concat(__parts) end`,
     `local __GETFENV=__getfenv;local __G=nil;if __GETFENV then __G=__GETFENV(1) end;if not __G then __G=_ENV or _G end;if not __G then local __EVAL=__loadstring or __load;if __EVAL then local __f=__EVAL(${encodeBootstrapLiteral('return _ENV or _G')});if __f then __G=__f() end end end;if not __G or __typer(__G)~='table' then return end`,
     'local __BLOB={}',
