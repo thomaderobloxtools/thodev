@@ -165,6 +165,10 @@ async function runFallbackFlow(browser) {
 
   expectNoPageErrors(pageErrors, 'editor startup before any interaction');
   const fallback = page.locator('#editor-fallback');
+  const defaultSample = await fallback.inputValue();
+  assert.ok(!defaultSample.includes('function Stream:__call'), 'Default sample should not include the __call example.');
+  assert.ok(!defaultSample.includes('-- Gọi đối tượng như một hàm qua __call'), 'Default sample should not include the removed __call comment.');
+  assert.ok(defaultSample.includes('coroutine.yield(table.concat(pipeline.buffer, " "))'), 'Default sample should still produce its completed pipeline text.');
   const fallbackState = await fallback.evaluate(element => ({
     hidden: element.hidden,
     readOnly: element.readOnly
@@ -240,6 +244,23 @@ async function runMonacoFlow(browser) {
   const page = await context.newPage();
   await page.goto(`${ORIGIN}/editor/`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.monaco-editor .view-lines', { timeout: 60000 });
+  const gutterInset = await page.evaluate(() => {
+    const lineNumber = document.querySelector('#editor-container .monaco-editor .margin-view-overlays .line-numbers');
+    const margin = document.querySelector('#editor-container .monaco-editor .margin');
+    if (!lineNumber || !margin) return null;
+    const lineRect = lineNumber.getBoundingClientRect();
+    const marginRect = margin.getBoundingClientRect();
+    const transform = getComputedStyle(lineNumber).transform;
+    return { inset: lineRect.left - marginRect.left, transform };
+  });
+  assert.ok(gutterInset && gutterInset.inset >= 2, 'Line numbers should be inset from the editor frame edge. ' + JSON.stringify(gutterInset));
+  assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 4, 0\)/, 'Gutter should apply the requested 4px inset.');
+  const activeStylesheet = await page.evaluate(() => {
+    const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(item => item.href.includes('/assets/css/editor/styles.'));
+    if (!link) return null;
+    return { href: link.getAttribute('href'), ruleCount: link.sheet?.cssRules?.length || 0 };
+  });
+  assert.ok(activeStylesheet && activeStylesheet.ruleCount > 100, 'Minified editor stylesheet should remain parseable. ' + JSON.stringify(activeStylesheet));
 
   await page.evaluate(() => {
     const instance = window.monaco.editor.getEditors()[0];
