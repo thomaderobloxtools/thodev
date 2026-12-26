@@ -200,6 +200,10 @@ assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants mus
 assert.ok(obfuscatorSource.includes('local __OPS6,__OPS7,__OPS8,__OPS9,__OPS10=__p[6],__p[7],__p[8],__p[9],__p[10]'), 'the VM hot loop must cache its five per-instruction operand arrays in locals');
 assert.ok(obfuscatorSource.includes('local __fg0,__fg1,__fg2,__fg3,__fg4,__fg5,__fg6,__fg7,__fg8=__FG['), 'self-guard must hoist the flow-guard table into locals before the instruction loop');
 assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
+assert.ok(obfuscatorSource.includes('encodeDispatchOpcode') && obfuscatorSource.includes('dispatchMultiplier') && obfuscatorSource.includes('__remapDispatch(__PROGRAM)'), 'VM bytecode must be remapped once through a randomized affine byte permutation before dispatch');
+assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
+assert.ok(obfuscatorSource.includes('luaDecimalByteString(sealVectorBytes)'), 'prefix seal number arrays must be serialized as Lua 5.1-compatible escaped bytes');
+assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
 assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
@@ -920,7 +924,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 2.0.0'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 2.0.1'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -1013,12 +1017,14 @@ try {
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealVectorMatch = output.match(/\blocal [A-Za-z_][A-Za-z0-9_]*=\{[0-9,]+\};local [A-Za-z_][A-Za-z0-9_]*=\{(\d+)/);
-      assert.ok(sealVectorMatch, 'output must include a randomized prefix vector linked to the VM tail');
-      const sealMatchStart = output.indexOf(sealVectorMatch[0]);
-      const sealValueStart = sealMatchStart + sealVectorMatch[0].lastIndexOf(sealVectorMatch[1]);
-      const tamperedValue = String(Number(sealVectorMatch[1]) + 1);
-      const tamperedSealOutput = output.slice(0, sealValueStart) + tamperedValue + output.slice(sealValueStart + sealVectorMatch[1].length);
+      const sealByteRuns = [...output.matchAll(/"((?:\\[0-9]{3}){12})"/g)];
+      assert.ok(sealByteRuns.length >= 3, 'prefix seal must contain separate escaped order, weights and text bytes');
+      const sealTextRun = sealByteRuns[2];
+      const firstByte = sealTextRun[1].match(/^\\([0-9]{3})/);
+      assert.ok(firstByte, 'prefix seal text must use fixed-width decimal byte escapes');
+      const changedByte = (Number(firstByte[1]) + 1) % 256;
+      const changedRun = sealTextRun[1].replace(/^\\[0-9]{3}/, '\\' + String(changedByte).padStart(3, '0'));
+      const tamperedSealOutput = output.replace(sealTextRun[0], '"' + changedRun + '"');
       const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
       await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
       let sealTamperRejected = false;
@@ -1027,13 +1033,17 @@ try {
       } catch {
         sealTamperRejected = true;
       }
-      assert.ok(sealTamperRejected, 'changing a prefix seal value must be rejected by the closing VM integrity check');
+      assert.ok(sealTamperRejected, 'changing a prefix seal byte must be rejected by the closing VM integrity check');
       process.stdout.write('PASS runtime-build-seal-tamper\n');
     }
 
     const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
-    assert.equal(countDecimalEscapesInLuaStrings(output), 0,
-      testCase.name + ': decimal byte escapes must not be emitted in Lua string literals');
+    assert.equal(countDecimalEscapesInLuaStrings(output), 72,
+      testCase.name + ': only the bounded 72-byte prefix seal may use Lua 5.1 decimal escapes');
+    assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
+      testCase.name + ': runtime type-check literals must be fragmented');
+    assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==\d+\s+then/.test(output),
+      testCase.name + ': VM dispatch must compare randomized per-build IDs after the one-time remap');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
       assert.ok(!output.includes(oldRoundConstant),
         testCase.name + ': fixed ARX round constant leaked into generated output');
@@ -1067,9 +1077,9 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
-    assert.ok(output.startsWith('--// Obfuscator by thodev 2.0.0 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
+    assert.ok(output.startsWith('--// Obfuscator by thodev 2.0.1 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 2.0.0 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 2.0.1 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
