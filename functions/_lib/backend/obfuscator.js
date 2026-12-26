@@ -4226,7 +4226,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
-    "local __sealByte=(_ENV or _G)['st'..'ring']['by'..'te']",
+    "local __sealByte=('st'..'ring')['by'..'te']",
     'local function __sealDecode(__s,__n,__w)local __r={};for __i=1,__n do local __v=0;for __j=__w-1,0,-1 do __v=__v*256+__sealByte(__s,(__i-1)*__w+__j+1) end;__r[__i]=__v end;return __r end',
     'local __sealOrder=__sealDecode(' + luaDecimalByteString(sealOrderBytes) + ',' + encodeOpaqueInteger(sealCount) + ',1)',
     'local __sealVector=__sealDecode(' + luaDecimalByteString(sealVectorBytes) + ',' + encodeOpaqueInteger(sealCount) + ',3)',
