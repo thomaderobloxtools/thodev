@@ -147,7 +147,10 @@ async function mapMonacoPackage(context) {
 async function runFallbackFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const pageErrors = [];
-  context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
+  context.on('page', page => page.on('pageerror', error => {
+    pageErrors.push(error.stack || error.message);
+    process.stderr.write('[pageerror] ' + (error.stack || error.message) + '\\n');
+  }));
   await context.route(
     'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**',
     route => route.abort()
@@ -161,10 +164,17 @@ async function runFallbackFlow(browser) {
   });
 
   const fallback = page.locator('#editor-fallback');
+  const fallbackState = await fallback.evaluate(element => ({
+    hidden: element.hidden,
+    readOnly: element.readOnly
+  }));
+  assert.equal(fallbackState.hidden, false, 'Fallback textarea is not visible.');
+  assert.equal(fallbackState.readOnly, false, 'Fallback textarea should be editable in Input mode.');
   await fallback.fill('');
   await fallback.focus();
   await page.keyboard.type('(');
-  assert.equal(await fallback.inputValue(), '()');
+  const pairedValue = await fallback.inputValue();
+  assert.equal(pairedValue, '()', 'Fallback auto-pair did not insert a closing parenthesis.');
 
   for (const name of ['file', 'tools', 'reset']) {
     await page.locator(`[data-menu-trigger="${name}"]`).click();
