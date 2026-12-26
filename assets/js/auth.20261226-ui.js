@@ -27,7 +27,7 @@
   }
 
   function closeLogin() {
-    if (!modal || requiresLogin) return;
+    if (!modal) return;
     modal.hidden = true;
     document.body.classList.remove('login-open');
   }
