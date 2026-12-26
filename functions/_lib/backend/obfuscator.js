@@ -4220,10 +4220,11 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
       dispatchOpcodeValues.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
     throw new RangeError('Dispatch opcode map must contain unique byte values.');
   }
-  // An odd multiplier is invertible modulo 256, so this is a per-build byte permutation.
-  const dispatchMultiplier = randomInteger(0, 127) * 2 + 1;
-  const dispatchOffset = randomInteger(0, 255);
-  const encodeDispatchOpcode = opcode => (opcode * dispatchMultiplier + dispatchOffset) % 256;
+  // Positive affine mapping changes visible selector values while preserving opcode order.
+  // The weighted dispatch tree therefore keeps the same hot/cold branch ordering per build.
+  const dispatchMultiplier = randomInteger(313, 997);
+  const dispatchOffset = randomInteger(100000, 999999);
+  const encodeDispatchOpcode = opcode => opcode * dispatchMultiplier + dispatchOffset;
   const dispatchIdMap = new Map(dispatchOpcodeValues.map(opcode => [opcode, encodeDispatchOpcode(opcode)]));
   const sealRotation = randomInteger(7, 241);
   const sealSalt = randomInteger(1000, 50000);
@@ -4466,7 +4467,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'for i=1,#p[12] do __selfGuard(p[12][i],d,p[2],#p[5]) end',
     'end',
     '__selfGuard(__PROGRAM)',
-    'local function __remapDispatch(p)for i=1,#p[6] do p[6][i]=(p[6][i]*__dispatchMul+__dispatchAdd)%256 end;for i=1,#p[12] do __remapDispatch(p[12][i]) end end;__remapDispatch(__PROGRAM);__dispatchMul=nil;__dispatchAdd=nil',
+    'local function __remapDispatch(p)for i=1,#p[6] do p[6][i]=p[6][i]*__dispatchMul+__dispatchAdd end;for i=1,#p[12] do __remapDispatch(p[12][i]) end end;__remapDispatch(__PROGRAM);__dispatchMul=nil;__dispatchAdd=nil',
     '__rv=nil;__rb=nil;__rp=nil;__raw=nil;__cur=nil',
     '__routeReady=true',
     `local __invalidOpcode=function()${luaErrBytes('Invalid virtual instruction')} end`,
