@@ -30,6 +30,15 @@ for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   });
 
   const result = lua.tryExec(output);
+  if (!result.ok) {
+    const errorText = String(result.error || lua.lastTrip() || 'execution failed');
+    const symbol = errorText.match(/global '([^']+)'/)?.[1];
+    const symbolIndex = symbol ? output.indexOf(symbol) : -1;
+    const symbolContext = symbolIndex >= 0
+      ? output.slice(Math.max(0, symbolIndex - 420), Math.min(output.length, symbolIndex + 420))
+      : output.slice(0, 2400);
+    process.stderr.write('BOOTSTRAP_SYMBOL_CONTEXT ' + version + ': ' + symbolContext + '\\n');
+  }
   assert.equal(result.ok, true, version + ': ' + (result.error || lua.lastTrip() || 'execution failed'));
   const text = stdout.join('');
   assert.ok(text.includes(marker), version + ': output marker missing');
