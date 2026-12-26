@@ -163,6 +163,7 @@ async function runFallbackFlow(browser) {
     return editor && !editor.hidden && editor.value.includes('Basic example for testing');
   });
 
+  expectNoPageErrors(pageErrors, 'editor startup before any interaction');
   const fallback = page.locator('#editor-fallback');
   const fallbackState = await fallback.evaluate(element => ({
     hidden: element.hidden,
