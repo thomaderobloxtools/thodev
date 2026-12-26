@@ -1042,8 +1042,8 @@ try {
       testCase.name + ': only the bounded 72-byte prefix seal may use Lua 5.1 decimal escapes');
     assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
       testCase.name + ': runtime type-check literals must be fragmented');
-    assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==\(\d+-\d+\)\s+then/.test(output),
-      testCase.name + ': VM dispatch opcode comparisons must use one-step masked integer selectors');
+    assert.ok(/local\s+[A-Za-z_][A-Za-z0-9_]*=[A-Za-z_][A-Za-z0-9_]*-\(\d+-\d+\);if\s+[A-Za-z_][A-Za-z0-9_]*<0\s+then/.test(output),
+      testCase.name + ': VM dispatch opcode selectors must reuse one masked difference per branch');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
       assert.ok(!output.includes(oldRoundConstant),
         testCase.name + ': fixed ARX round constant leaked into generated output');

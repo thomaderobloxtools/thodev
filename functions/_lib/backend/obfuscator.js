@@ -3732,7 +3732,7 @@ function buildWeightedDispatchTree(entries, fallback) {
     const encodedNumber = encodeOpaqueInteger(entry.num);
     const left = build(lo, pivot - 1);
     const right = build(pivot + 1, hi);
-    return `if __op==${encodedNumber} then ${entry.body} elseif __op<${encodedNumber} then ${left} else ${right} end`;
+    return `local __dispatchDiff=__op-${encodedNumber};if __dispatchDiff<0 then ${left} elseif __dispatchDiff>0 then ${right} else ${entry.body} end`;
   };
 
   return build(0, sorted.length - 1);
