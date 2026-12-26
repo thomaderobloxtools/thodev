@@ -2689,6 +2689,34 @@ function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
+function luaDecimalByteString(value) {
+  const bytes = Array.from(value || [], byte => Number(byte) & 255);
+  return '"' + bytes.map(byte => '\\' + String(byte).padStart(3, '0')).join('') + '"';
+}
+
+function encodeOpaqueInteger(value) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 0x7fffffff) {
+    throw new RangeError('Opaque runtime integer is outside the supported range.');
+  }
+  const leftMask = randomInteger(100000, 999999);
+  const rightMask = randomInteger(100000, 999999);
+  return '(' + (leftMask + value) + '-' + leftMask + '+' + rightMask + '-' + rightMask + ')';
+}
+
+function luaFragmentedStringExpression(value) {
+  const text = String(value);
+  const parts = [];
+  let offset = 0;
+  while (offset < text.length) {
+    const remaining = text.length - offset;
+    const size = remaining <= 3 ? remaining : randomInteger(1, Math.min(3, remaining - 1));
+    parts.push(luaQuotedStringLiteral(text.slice(offset, offset + size)));
+    offset += size;
+  }
+  if (parts.length < 2) throw new Error('A protected type literal must contain multiple fragments.');
+  return '(' + parts.join('..') + ')';
+}
+
 function luaFragmentedKey(value) {
   const text = String(value);
   const parts = [];
@@ -3702,9 +3730,10 @@ function buildWeightedDispatchTree(entries, fallback) {
     else if (pivot < hi && randomInteger(0, 1) === 1) pivot++;
 
     const entry = sorted[pivot];
+    const encodedNumber = encodeOpaqueInteger(entry.num);
     const left = build(lo, pivot - 1);
     const right = build(pivot + 1, hi);
-    return `if __op==${entry.num} then ${entry.body} elseif __op<${entry.num} then ${left} else ${right} end`;
+    return `if __op==${encodedNumber} then ${entry.body} elseif __op<${encodedNumber} then ${left} else ${right} end`;
   };
 
   return build(0, sorted.length - 1);
@@ -4175,6 +4204,14 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let sealText = '';
   for (let i = 0; i < sealCount; i++) sealText += sealTextPool[randomInteger(0, sealTextPool.length - 1)];
   const sealBytes = Array.from(sealText, ch => ch.charCodeAt(0));
+  const sealOrderBytes = Uint8Array.from(sealOrder);
+  const sealVectorBytes = Uint8Array.from(sealEntries.flatMap(entry => [
+    entry.value & 255,
+    (entry.value >>> 8) & 255,
+    (entry.value >>> 16) & 255
+  ]));
+  const sealWeightBytes = Uint8Array.from(sealEntries.map(entry => entry.weight));
+  const sealTextBytes = Uint8Array.from(sealBytes);
   const sealRotation = randomInteger(7, 241);
   const sealSalt = randomInteger(1000, 50000);
   const sealModulus = randomInteger(1000003, 2000000000);
@@ -4189,11 +4226,13 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
-    'local __sealOrder={' + sealOrder.join(',') + '}',
-    'local __sealVector={' + sealEntries.map(entry => entry.value).join(',') + '}',
-    'local __sealWeights={' + sealEntries.map(entry => entry.weight).join(',') + '}',
-    'local __sealText=' + JSON.stringify(sealText),
-    'local __sealBase=' + sealSalt + ';for __sealFrontIndex=1,' + sealCount + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end'
+    "local __sealByte=(_ENV or _G)['st'..'ring']['by'..'te']",
+    'local function __sealDecode(__s,__n,__w)local __r={};for __i=1,__n do local __v=0;for __j=__w-1,0,-1 do __v=__v*256+__sealByte(__s,(__i-1)*__w+__j+1) end;__r[__i]=__v end;return __r end',
+    'local __sealOrder=__sealDecode(' + luaDecimalByteString(sealOrderBytes) + ',' + encodeOpaqueInteger(sealCount) + ',1)',
+    'local __sealVector=__sealDecode(' + luaDecimalByteString(sealVectorBytes) + ',' + encodeOpaqueInteger(sealCount) + ',3)',
+    'local __sealWeights=__sealDecode(' + luaDecimalByteString(sealWeightBytes) + ',' + encodeOpaqueInteger(sealCount) + ',1)',
+    'local __sealText=' + luaDecimalByteString(sealTextBytes),
+    'local __sealBase=' + encodeOpaqueInteger(sealSalt) + ';for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end'
   ].join(';');
 
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
@@ -4265,7 +4304,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const symbolStep = randomInteger(7, 127);
   const wordTextPacket = ['4294967296', '4294967296.0', '4294967295', '4294967295.0'].join('|');
   const symbolPacket = Array.from(new TextEncoder().encode(wordTextPacket), (value, index) => { const mixed = (value + symbolSalt + (index + 1) * symbolStep) % 256; return symbolAlphabet[(mixed >>> 4) & 15] + symbolAlphabet[mixed & 15]; }).join('');
-  const bootstrapWordPrelude = 'local __wdAlpha=' + luaQuotedStringLiteral(symbolAlphabet) + ';local __wdPacket=' + luaQuotedStringLiteral(symbolPacket) + ';local __wdSalt=' + symbolSalt + ';local __wdStep=' + symbolStep + ';local __wdIndex={};for __wdI=1,#__wdAlpha do __wdIndex[__B(__wdAlpha,__wdI)]=__wdI-1 end;local __wdText="";for __wdI=1,#__wdPacket,2 do local __wdHi=__wdIndex[__B(__wdPacket,__wdI)];local __wdLo=__wdIndex[__B(__wdPacket,__wdI+1)];if __wdHi==nil or __wdLo==nil then return nil end;local __wdValue=(__wdHi*16+__wdLo-__wdSalt-((__wdI+1)/2)*__wdStep)%256;__wdText=__wdText..__C(__wdValue) end;local __wdParts={};local __wdStart=1;for __wdI=1,#__wdText+1 do if __wdI>#__wdText or __B(__wdText,__wdI)==124 then __wdParts[#__wdParts+1]=__NUM(__SUB(__wdText,__wdStart,__wdI-1));__wdStart=__wdI+1 end end;local ' + u32Name + ',' + u32FloatName + ',' + u32MaxName + ',' + u32MaxFloatName + '=__wdParts[1],__wdParts[2],__wdParts[3],__wdParts[4];if not ' + u32Name + ' or not ' + u32FloatName + ' or not ' + u32MaxName + ' or not ' + u32MaxFloatName + ' then return nil end;__wdAlpha=nil;__wdPacket=nil;__wdIndex=nil;__wdText=nil;__wdParts=nil';
+  const bootstrapWordPrelude = 'local __wdAlpha=' + luaQuotedStringLiteral(symbolAlphabet) + ';local __wdPacket=' + luaQuotedStringLiteral(symbolPacket) + ';local __wdSalt=' + encodeOpaqueInteger(symbolSalt) + ';local __wdStep=' + encodeOpaqueInteger(symbolStep) + ';local __wdIndex={};for __wdI=1,#__wdAlpha do __wdIndex[__B(__wdAlpha,__wdI)]=__wdI-1 end;local __wdText="";for __wdI=1,#__wdPacket,2 do local __wdHi=__wdIndex[__B(__wdPacket,__wdI)];local __wdLo=__wdIndex[__B(__wdPacket,__wdI+1)];if __wdHi==nil or __wdLo==nil then return nil end;local __wdValue=(__wdHi*16+__wdLo-__wdSalt-((__wdI+1)/2)*__wdStep)%256;__wdText=__wdText..__C(__wdValue) end;local __wdParts={};local __wdStart=1;for __wdI=1,#__wdText+1 do if __wdI>#__wdText or __B(__wdText,__wdI)==124 then __wdParts[#__wdParts+1]=__NUM(__SUB(__wdText,__wdStart,__wdI-1));__wdStart=__wdI+1 end end;local ' + u32Name + ',' + u32FloatName + ',' + u32MaxName + ',' + u32MaxFloatName + '=__wdParts[1],__wdParts[2],__wdParts[3],__wdParts[4];if not ' + u32Name + ' or not ' + u32FloatName + ' or not ' + u32MaxName + ' or not ' + u32MaxFloatName + ' then return nil end;__wdAlpha=nil;__wdPacket=nil;__wdIndex=nil;__wdText=nil;__wdParts=nil';
 
   const layer0 = [
     // Bootstrap chỉ tiếp tục khi lấy được environment hợp lệ; không tự tạo bảng _G rỗng.
@@ -4298,7 +4337,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __fb=function(mode,a,b)a=__u32(a);b=__u32(b);local r,p=0,1;for i=1,32 do local x=a%2;local y=b%2;local z;if mode==1 then z=x~=y elseif mode==2 then z=x==1 and y==1 else z=x==1 or y==1 end;if z then r=r+p end;a=__floor(a/2);b=__floor(b/2);p=p*2 end;return r end',
     'local __bxor=__bitlib and __bitlib.bxor;local __bandf=__bitlib and __bitlib.band;local __borf=__bitlib and __bitlib.bor;local __lshift=__bitlib and __bitlib.lshift;local __rshift=__bitlib and __bitlib.rshift',
     'local __x32=function(a,b)if __bxor then return __u32(__bxor(__u32(a),__u32(b))) end;return __fb(1,a,b) end',
-    `local __RASH=${encodeNumberExpression(runtimeAlphabetShift, runtimeProtection)};local __RAST=${encodeNumberExpression(runtimeAlphabetStep, runtimeProtection)};local __AE={${runtimeAlphabetEncoded.join(',')}};local __AC={};for __i=1,#__AE do __AC[__i]=__char((__AE[__i]-__RASH-__i*__RAST)%256) end;local __ALPHA=__concat(__AC);__AE=nil;__AC=nil;__RASH=nil;__RAST=nil`,
+    `local __RASH=${encodeNumberExpression(runtimeAlphabetShift, runtimeProtection)};local __RAST=${encodeNumberExpression(runtimeAlphabetStep, runtimeProtection)};local __AE=${luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))};local __AC={};for __i=1,#__AE do __AC[__i]=__char((__byte(__AE,__i)-__RASH-__i*__RAST)%256) end;local __ALPHA=__concat(__AC);__AE=nil;__AC=nil;__RASH=nil;__RAST=nil`,
     'local __K=function(t)local z={}for i=1,#t do z[i]=__sub(__ALPHA,t[i],t[i])end return __concat(z) end',
     'local __fail=__error',
     'local __band=function(a,b)if __bandf then return __u32(__bandf(__u32(a),__u32(b))) end;return __fb(2,a,b) end',
@@ -4419,7 +4458,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __bk=__route[__op]',
     `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
-    `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${sealCount} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
+    `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
     `return __VM(__PROGRAM,{}, {}, ...)`
   ];
   if (runtimeProtection) {
@@ -4460,8 +4499,9 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967296', u32Name);
   runtimeWithAliases = replaceLuaNumericLiteral(runtimeWithAliases, '4294967295', u32MaxName);
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
-  const renamedRuntime = renameSymbols(typeFixedSrc);
-  const finalOutput = '--// Obfuscator by thodev 2.0.0 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
+  const protectedTypeLiterals = replaceRuntimeTypeLiterals(typeFixedSrc);
+  const renamedRuntime = renameSymbols(protectedTypeLiterals);
+  const finalOutput = '--// Obfuscator by thodev 2.0.1 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -4537,6 +4577,70 @@ function replaceTypeCalls(src) {
     pos += 1;
   }
   return out.join('');
+}
+
+function replaceRuntimeTypeLiterals(source) {
+  const protectedValues = new Set(['function', 'number', 'table', 'string', 'boolean']);
+  let output = '';
+  let position = 0;
+
+  const longBracketEnd = start => {
+    const opening = source.slice(start).match(/^\[(=*)\[/);
+    if (!opening) return -1;
+    const closing = ']' + opening[1] + ']';
+    const closeAt = source.indexOf(closing, start + opening[0].length);
+    return closeAt < 0 ? source.length : closeAt + closing.length;
+  };
+
+  while (position < source.length) {
+    const character = source[position];
+
+    if (character === '-' && source[position + 1] === '-') {
+      const longEnd = source[position + 2] === '[' ? longBracketEnd(position + 2) : -1;
+      const end = longEnd >= 0
+        ? longEnd
+        : (() => { const newline = source.indexOf('\n', position); return newline < 0 ? source.length : newline; })();
+      output += source.slice(position, end);
+      position = end;
+      continue;
+    }
+
+    if (character === '[') {
+      const end = longBracketEnd(position);
+      if (end >= 0) {
+        output += source.slice(position, end);
+        position = end;
+        continue;
+      }
+    }
+
+    if (character === "'" || character === '"') {
+      const start = position;
+      const quote = character;
+      position++;
+      while (position < source.length) {
+        const current = source[position++];
+        if (current === '\\' && position < source.length) {
+          position++;
+          continue;
+        }
+        if (current === quote) break;
+      }
+      const raw = source.slice(start, position);
+      const complete = raw.length >= 2 && raw[raw.length - 1] === quote;
+      const value = complete ? raw.slice(1, -1) : '';
+      if (complete && !value.includes('\\') && protectedValues.has(value)) {
+        output += luaFragmentedStringExpression(value);
+      } else {
+        output += raw;
+      }
+      continue;
+    }
+
+    output += character;
+    position++;
+  }
+  return output;
 }
 
 function renameSymbols(src) {
