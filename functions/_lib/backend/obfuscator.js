@@ -4189,7 +4189,6 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   let canSum = 0;
   for (let i = 1; i <= canaryStr.length; i++) canSum = (canSum + canaryStr.charCodeAt(i - 1) * i) % keys.puzzles.checksumModulus;
 
-  const dispatchOpcodeBytes = Uint8Array.from(dispatchOpcodeValues);
   const sealCount = 12;
   const sealOrder = Array.from({ length: sealCount }, (_, index) => index + 1);
   for (let index = sealOrder.length - 1; index > 0; index--) {
