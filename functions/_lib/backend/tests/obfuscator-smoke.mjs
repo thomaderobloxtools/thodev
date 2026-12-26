@@ -200,7 +200,7 @@ assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants mus
 assert.ok(obfuscatorSource.includes('local __OPS6,__OPS7,__OPS8,__OPS9,__OPS10=__p[6],__p[7],__p[8],__p[9],__p[10]'), 'the VM hot loop must cache its five per-instruction operand arrays in locals');
 assert.ok(obfuscatorSource.includes('local __fg0,__fg1,__fg2,__fg3,__fg4,__fg5,__fg6,__fg7,__fg8=__FG['), 'self-guard must hoist the flow-guard table into locals before the instruction loop');
 assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
-assert.ok(obfuscatorSource.includes('opcodeSlots.get(entry.num)') && obfuscatorSource.includes('__opcodeValues[${opcodeSlot}]'), 'VM dispatch opcode values must resolve through a randomized byte table');
+assert.ok(obfuscatorSource.includes('opcodeAliases.get(entry.num)') && obfuscatorSource.includes('dispatchOpcodeLocalInit'), 'VM dispatch opcode values must use randomized local aliases loaded from an escaped byte table');
 assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
 assert.ok(obfuscatorSource.includes('luaDecimalByteString(sealVectorBytes)'), 'prefix seal number arrays must be serialized as Lua 5.1-compatible escaped bytes');
 assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
@@ -1043,8 +1043,8 @@ try {
       testCase.name + ': protected seal and dispatch byte tables must stay within a bounded escape budget');
     assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
       testCase.name + ': runtime type-check literals must be fragmented');
-    assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==[A-Za-z_][A-Za-z0-9_]*\[\d+\]\s+then/.test(output),
-      testCase.name + ': VM dispatch opcode comparisons must use randomized byte-table selectors');
+    assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==[A-Za-z_][A-Za-z0-9_]*\s+then/.test(output),
+      testCase.name + ': VM dispatch opcode comparisons must use randomized local aliases');
     for (const oldRoundConstant of ['2654435769', '2246822519', '3040145981', '2722418392']) {
       assert.ok(!output.includes(oldRoundConstant),
         testCase.name + ': fixed ARX round constant leaked into generated output');
