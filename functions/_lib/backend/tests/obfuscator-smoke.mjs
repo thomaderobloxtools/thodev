@@ -299,8 +299,8 @@ const regionProbeKeys = {
   }
 };
 const regionProbe = createPayloadRegionAuthentication(regionProbePayload, regionProbeKeys);
-assert.ok(regionProbe.regionSize >= 32768 && regionProbe.regionSize <= 131072 && regionProbe.regionSize % 16384 === 0,
-  'region authentication must randomize its bounded region size');
+assert.ok(regionProbe.regionSize >= 98304 && regionProbe.regionSize <= 131072 && regionProbe.regionSize % 16384 === 0,
+  'region authentication must randomize between 96 and 128 KiB to bound Lua 5.1 startup work');
 assert.equal(regionProbe.tags.length, Math.ceil(regionProbePayload.length / regionProbe.regionSize),
   'region authentication must create a tag for every payload region');
 assert.equal(regionProbe.key.length, 32, 'region authentication key must be 256 bits');
