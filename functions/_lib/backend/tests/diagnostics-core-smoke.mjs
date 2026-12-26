@@ -3,7 +3,7 @@ import {
   findStaticLuaWarnings,
   getDiagnosticPosition,
   maskLuaNonCode
-} from '../../../../assets/js/editor/diagnostics-core.0070c6d75dcb.js';
+} from '../../../../assets/js/editor/diagnostics-core.20261226-runtime-audit.js';
 
 const source = [
   'local unused = 1',
@@ -38,5 +38,28 @@ const position = getDiagnosticPosition('thodev.lua:12:9: unexpected symbol', 'on
 assert.deepEqual(position, { line: 3, column: 6, endColumn: 6 });
 const clamped = getDiagnosticPosition('syntax error', 'print(1)');
 assert.deepEqual(clamped, { line: 1, column: 1, endColumn: 2 });
+
+const runtimeSource = [
+  '-- while true do',
+  'print("for i = 1, 1000000 do")',
+  'while true do',
+  '  task.wait()',
+  'end',
+  'for i = 1, 1000000 do',
+  '  print(i)',
+  'end',
+  'for i = 10, 1, -1 do',
+  '  print(i)',
+  'end'
+].join('\n');
+const runtimeWarnings = findStaticLuaWarnings(runtimeSource);
+assert.deepEqual(
+  runtimeWarnings.map(item => [item.line, item.message]),
+  [
+    [3, 'Unconditional while loop detected. Verify that it reaches an exit or yields regularly; static analysis cannot prove termination.'],
+    [6, 'Numeric loop has about 1,000,000 iterations from literal bounds. Review its runtime budget and whether it blocks the calling thread.']
+  ],
+  'Runtime warnings must ignore comments and strings, identify unconditional loops and large literal numeric loops, and preserve descending small loops.'
+);
 
 process.stdout.write('PASS static Lua warnings, string/comment masking and parser error positions\n');

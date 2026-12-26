@@ -301,7 +301,7 @@ print(finalResult)`;
 
   function ensureDiagnosticsWorker() {
     if (state.diagnosticsWorker) return state.diagnosticsWorker;
-    const worker = new Worker('/assets/js/editor/diagnostics-worker.34ba295d7a13.js', {
+    const worker = new Worker('/assets/js/editor/diagnostics-worker.20261226-runtime-audit.js', {
       type: 'module',
       name: 'thodev-syntax-checker'
     });
