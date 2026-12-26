@@ -186,7 +186,10 @@ assert.ok(!obfuscatorSource.includes('__acc=__acc..__char(value)') &&
   'large payload decoders must not concatenate one byte at a time');
 assert.ok(obfuscatorSource.includes('__chunkCount>=1024') &&
   obfuscatorSource.includes('__TAB.concat(__chunk)') &&
-  obfuscatorSource.includes('__TABLE.concat(__chunk)'),
+  obfuscatorSource.includes('__TABLE.concat(__chunk)') &&
+  obfuscatorSource.includes('__XOR=__BOOT[22]') &&
+  obfuscatorSource.includes('__XORBYTE') &&
+  obfuscatorSource.includes('__BXOR=__BITLIB'),
   'both payload decoders must use bounded chunk concatenation');
 assert.ok(obfuscatorSource.includes('local __CT=__BDEC(__PAYL,'), 'the runtime must decode the transport envelope through the proven bootstrap ARX decoder');
 assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants must be decoded once and memoized in the constant slot');
@@ -1276,7 +1279,7 @@ try {
   assert.equal(largePayloadExecution.trim(), String(largePayloadBytes),
     'large payload must decode and execute with the original semantics');
   assert.ok(largeExecutionElapsedMs < 12000,
-    'large payload startup exceeded the 12-second runtime budget');
+    'large payload startup exceeded the 12-second runtime budget: ' + largeExecutionElapsedMs.toFixed(1) + ' ms');
   process.stdout.write('PASS large-payload-startup | input=' + largePayloadBytes +
     'B | output=' + Buffer.byteLength(largePayloadOutput, 'utf8') +
     'B | generation=' + largePayloadElapsedMs.toFixed(1) +
@@ -1296,7 +1299,7 @@ try {
     'button:Activate()',
     'screen.Enabled = true',
     'print("THODEV_MENU_BOOT_OK", created, screen.Enabled, button.Activated, screen.Parent.Name)'
-  ].join('\\n');
+  ].join('\n');
   const menuSourcePath = join(temporaryDirectory, 'menu-source.lua');
   await writeFile(menuSourcePath, menuSource, 'utf8');
   const menuExpected = execFileSync(luaBin, [menuSourcePath], {
