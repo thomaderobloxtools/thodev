@@ -3709,7 +3709,7 @@ function assignOpcodeBuckets(opcodeMap) {
 }
 
 function buildWeightedDispatchTree(entries, fallback) {
-  const sorted = entries.slice().sort((a, b) => a.num - b.num);
+  const sorted = entries.slice().sort((a, b) => a.dispatchId - b.dispatchId);
 
   const build = (lo, hi) => {
     if (lo > hi) return fallback;
@@ -3729,17 +3729,17 @@ function buildWeightedDispatchTree(entries, fallback) {
     else if (pivot < hi && randomInteger(0, 1) === 1) pivot++;
 
     const entry = sorted[pivot];
-    const encodedNumber = encodeOpaqueInteger(entry.num);
+    const dispatchId = entry.dispatchId;
     const left = build(lo, pivot - 1);
     const right = build(pivot + 1, hi);
-    return `local __dispatchDiff=__op-${encodedNumber};if __dispatchDiff<0 then ${left} elseif __dispatchDiff>0 then ${right} else ${entry.body} end`;
+    return `if __dispatchKey==${dispatchId} then ${entry.body} elseif __dispatchKey<${dispatchId} then ${left} else ${right} end`;
   };
 
   return build(0, sorted.length - 1);
 }
 
 // ---------- biến thể thân lệnh (VM mutation) ----------
-function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
+function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus, dispatchIdMap) {
   let tmpCounter = 0;
   const tmp = () => '__t' + (++tmpCounter) + 'q';
   const junk = () => {
@@ -3914,7 +3914,7 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus) {
   for (const name of VM_OPCODE_NAMES) byBucket[buckets[name]].push(name);
   const chains = {};
   for (const bk of [1, 2, 3]) {
-    const entries = byBucket[bk].map(n => ({ n, num: opcodeMap[n], body: handlerOf[n], w: FREQ[n] || 20 }));
+    const entries = byBucket[bk].map(n => ({ n, num: opcodeMap[n], dispatchId: dispatchIdMap.get(opcodeMap[n]), body: handlerOf[n], w: FREQ[n] || 20 }));
     chains[bk] = buildWeightedDispatchTree(entries, '__invalidOpcode()');
   }
   return chains;
@@ -4211,6 +4211,22 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   ]));
   const sealWeightBytes = Uint8Array.from(sealEntries.map(entry => entry.weight));
   const sealTextBytes = Uint8Array.from(sealBytes);
+
+  const dispatchOpcodeValues = [
+    ...Object.values(opcodeMaps.OPAL),
+    ...Object.values(opcodeMaps.ONYX)
+  ];
+  if (new Set(dispatchOpcodeValues).size !== dispatchOpcodeValues.length ||
+      dispatchOpcodeValues.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
+    throw new RangeError('Dispatch opcode map must contain unique byte values.');
+  }
+  const dispatchIds = Array.from({ length: dispatchOpcodeValues.length }, (_, index) => index + 1);
+  for (let index = dispatchIds.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [dispatchIds[index], dispatchIds[other]] = [dispatchIds[other], dispatchIds[index]];
+  }
+  const dispatchIdMap = new Map(dispatchOpcodeValues.map((opcode, index) => [opcode, dispatchIds[index]]));
+  const dispatchIdBytes = Uint8Array.from(dispatchOpcodeValues.flatMap((opcode, index) => [opcode, dispatchIds[index]]));
   const sealRotation = randomInteger(7, 241);
   const sealSalt = randomInteger(1000, 50000);
   const sealModulus = randomInteger(1000003, 2000000000);
@@ -4226,6 +4242,8 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
     'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
+    'local __dispatchId,__dispatchIdBytes',
+    '__dispatchIdBytes=' + luaDecimalByteString(dispatchIdBytes),
     'local __sealOrderBytes=' + luaDecimalByteString(sealOrderBytes),
     'local __sealVectorBytes=' + luaDecimalByteString(sealVectorBytes),
     'local __sealWeightBytes=' + luaDecimalByteString(sealWeightBytes),
@@ -4238,11 +4256,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__sealVector=__sealDecode(__sealVectorBytes,' + encodeOpaqueInteger(sealCount) + ',3)',
     '__sealWeights=__sealDecode(__sealWeightBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
     '__sealText=__sealTextBytes;__sealBase=__sealSalt;for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end',
-    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil'
+    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil',
+    '__dispatchId={};for __dispatchIndex=1,#__dispatchIdBytes,2 do __dispatchId[__byte(__dispatchIdBytes,__dispatchIndex)]=__byte(__dispatchIdBytes,__dispatchIndex+1) end;__dispatchIdBytes=nil'
   ].join(';');
 
-  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus);
-  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus);
+  const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus, dispatchIdMap);
+  const chainsONYX = buildDispatchBodies(prototype.maxRegister, keys.buckets.ONYX, opcodeMaps.ONYX, keys.flowGuard.modulus, dispatchIdMap);
   const routeRecords = [];
   for (const [name, num] of Object.entries(opcodeMaps.OPAL)) routeRecords.push([num, keys.buckets.OPAL[name]]);
   for (const [name, num] of Object.entries(opcodeMaps.ONYX)) routeRecords.push([num, keys.buckets.ONYX[name]]);
@@ -4461,7 +4480,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'while true do',
     'local __pcIdx=__pc;local __opRaw=__OPS6[__pcIdx];if not __opRaw then return end;__pc=__pc+1',
     'local __op=__opRaw;local __a=__OPS7[__pcIdx] or 0;local __b=__OPS8[__pcIdx] or 0;local __c=__OPS9[__pcIdx] or 0;local __d=__OPS10[__pcIdx] or 0',
-    'local __bk=__route[__op]',
+    'local __bk=__route[__op];local __dispatchKey=__dispatchId[__op]',
     `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
     `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
