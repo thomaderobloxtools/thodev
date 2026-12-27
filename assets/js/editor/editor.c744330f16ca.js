@@ -74,7 +74,7 @@ print(finalResult)`;
     diagnostics: [],
     diagnosticDecorations: []
   };
-  state.activeId = state.files[0].id;
+  state.activeId = null;
 
   const elements = {
     fileTabs: $('file-tabs'),
