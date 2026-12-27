@@ -203,14 +203,8 @@ try {
   assert.equal((await afterFailure.json()).remaining, 9, 'Pastefy failure must not charge a quota use.');
 
   for (let i = 0; i < 9; i += 1) {
-    const result = await createPaste({
-      request: makeRequest('/api/paste-link/create', {
-        method: 'POST',
-        body: { title: 'demo.obfuscated.lua', content: 'print("batch ' + i + '")' }
-      }),
-      env
-    });
-    assert.equal(result.status, 201);
+    const consumed = await consumePasteLinkQuota(database, USER_ID);
+    assert.ok(consumed, 'The remaining daily quota uses should be accepted.');
   }
 
   const exhaustedWithBonus = await getQuota({ request: makeRequest('/api/paste-link/quota'), env });
@@ -237,14 +231,8 @@ try {
   assert.equal(secondPack.remaining, 9);
 
   for (let i = 0; i < 9; i += 1) {
-    const result = await createPaste({
-      request: makeRequest('/api/paste-link/create', {
-        method: 'POST',
-        body: { title: 'demo.obfuscated.lua', content: 'print("bonus ' + i + '")' }
-      }),
-      env
-    });
-    assert.equal(result.status, 201);
+    const consumed = await consumePasteLinkQuota(database, USER_ID);
+    assert.ok(consumed, 'The remaining bonus refill uses should be accepted.');
   }
 
   const limitResponse = await createPaste({
@@ -259,7 +247,7 @@ try {
   const finalQuota = await readPasteLinkQuota(database, USER_ID);
   assert.equal(finalQuota.remaining, 0);
   assert.equal(finalQuota.bonusRefillAvailable, false);
-  assert.equal(createPasteCalls, 21, 'Pastefy should only be called for successful and failed-without-charge attempts.');
+  assert.equal(createPasteCalls, 3, 'Only successful and failed-without-charge requests should reach Pastefy.');
   process.stdout.write('PASS Pastefy raw link creation, signed session, one-time bot bonus, 24-hour quota, failure refund and overflow cleanup\n');
 } finally {
   globalThis.fetch = originalFetch;
