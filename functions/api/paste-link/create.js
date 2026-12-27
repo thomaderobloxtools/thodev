@@ -2,7 +2,8 @@ import { getDiscordSession } from '../../_lib/discord-auth.js';
 import {
   consumePasteLinkQuota,
   quotaSnapshot,
-  readPasteLinkQuota
+  readPasteLinkQuota,
+  ensurePasteLinkHistorySchema
 } from '../../_lib/paste-link-quota.js';
 import {
   TURNSTILE_RAW_LINK_ACTION,
@@ -87,12 +88,13 @@ export async function onRequestPost({ request, env = {} }) {
   let previous;
   let currentQuota;
   try {
+    await ensurePasteLinkHistorySchema(env.PASTE_QUOTA_DB);
     previous = await env.PASTE_QUOTA_DB.prepare(
       'SELECT title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 AND content_sha256 = ?2 ORDER BY created_at DESC LIMIT 1'
     ).bind(session.user.id, contentHash).first();
     currentQuota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
   } catch {
-    return json({ error: 'Could not load raw-link storage. Apply the raw-link history database migration.' }, 503);
+    return json({ error: 'Could not initialize raw-link history in D1. Check that PASTE_QUOTA_DB is bound to the existing quota database.' }, 503);
   }
 
   if (previous && request.headers.get('X-Allow-Duplicate') !== 'true') {
