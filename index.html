@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/css/home/styles.5c31de35215c.css">
+  <link rel="stylesheet" href="/assets/css/home/styles.5c31de35215c.css?v=20261227">
 </head>
 <body>
   <header class="site-header">
@@ -42,11 +42,21 @@
       <h1>Protect your script with<br><span>Lua Obfuscation</span></h1>
       <p class="hero-description">A focused workspace for transforming Lua and Luau source code.</p>
       <a class="start-button" href="/editor/">Started Free <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3.5 10h12M10 4.5l5.5 5.5-5.5 5.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+      <p class="start-feedback" id="start-feedback" role="status" aria-live="polite" hidden></p>
     </div>
   </main>
+  <section class="preview-section" aria-labelledby="preview-title"><div class="preview-inner">
+    <div class="preview-heading"><p>THODEV OBF / CAPABILITIES</p><h2 id="preview-title">Preview</h2></div>
+    <div class="preview-grid">
+      <article class="preview-card"><div class="preview-card-heading"><span class="preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 4.5 3.8 8l3.2 3.5M17 4.5 20.2 8 17 11.5M14.5 3l-5 10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 16h14v4H5z" stroke="currentColor" stroke-width="1.5"/></svg></span><h3>Obfuscate Lua</h3></div><p>Transform Lua and Luau source into protected output with multiple layers of code transformation and runtime integrity checks.</p></article>
+      <article class="preview-card"><div class="preview-card-heading"><span class="preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m13.2 2.8-8 10.1h5.7l-.8 8.3 8.7-11h-5.9l.3-7.4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span><h3>High-Efficiency Obfuscation</h3></div><p>Designed to balance protection and practical runtime performance, keeping script startup and execution overhead in mind.</p></article>
+      <article class="preview-card"><div class="preview-card-heading"><span class="preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 9h17M8 13h3m-3 3h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><h3>Easy To Use</h3></div><p>Work in a straightforward editor with familiar file controls, clear output details and built-in runtime options.</p></article>
+      <article class="preview-card"><div class="preview-card-heading"><span class="preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M19.5 8A8 8 0 0 0 5.4 5.4L3.5 7.5M3.5 7.5V3.8m0 3.7h3.8M4.5 16A8 8 0 0 0 18.6 18.6l1.9-2.1m0 0v3.7m0-3.7h-3.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h3>Continuously Updated</h3></div><p>Compatibility fixes, refinements and regression checks help the project improve as the tool evolves.</p></article>
+    </div>
+  </div></section>
   <footer class="site-footer">
     <span>© 2026 thodev OBF. All rights reserved.</span>
-    <span>Lua · Luau</span>
+    <a class="privacy-link" href="/privacy">Privacy</a>
   </footer>
   <div class="login-modal" id="login-modal" hidden>
     <button class="login-backdrop" type="button" data-login-close aria-label="Close login"></button>
@@ -64,6 +74,6 @@
       <p class="login-footnote">Discord authorization only requests your basic profile.</p>
     </section>
   </div>
-  <script src="/assets/js/auth.20261226-ui.js" defer></script>
+  <script src="/assets/js/auth.20261226-ui.js?v=20261227" defer></script>
 </body>
 </html>

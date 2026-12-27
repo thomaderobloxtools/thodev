@@ -2691,7 +2691,26 @@ function luaQuotedStringLiteral(value) {
 
 function luaDecimalByteString(value) {
   const bytes = Array.from(value || [], byte => Number(byte) & 255);
-  return '"' + bytes.map(byte => '\\' + String(byte).padStart(3, '0')).join('') + '"';
+  if (!bytes.length) return '""';
+  const parts = [];
+  let offset = 0;
+  let useHex = true;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    if (useHex && remaining >= 2) {
+      const size = randomInteger(2, Math.min(4, remaining));
+      const values = bytes.slice(offset, offset + size).map(byte => '0x' + byte.toString(16).padStart(2, '0'));
+      parts.push('string.char(' + values.join(',') + ')');
+      offset += size;
+    } else {
+      const size = Math.min(remaining, randomInteger(1, Math.min(3, remaining)));
+      const valueBytes = bytes.slice(offset, offset + size);
+      parts.push('"' + valueBytes.map(byte => '\\' + String(byte).padStart(3, '0')).join('') + '"');
+      offset += size;
+    }
+    useHex = !useHex;
+  }
+  return parts.length === 1 ? parts[0] : '(' + parts.join('..') + ')';
 }
 
 function encodeOpaqueInteger(value) {

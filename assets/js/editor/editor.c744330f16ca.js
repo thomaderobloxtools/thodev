@@ -97,6 +97,7 @@ print(finalResult)`;
     renameModal: $('rename-modal'),
     renameForm: $('rename-form'),
     renameInput: $('rename-input'),
+    renameExtension: $('rename-extension'),
     renameError: $('rename-error'),
     progressOverlay: $('progress-overlay'),
     progressStage: $('progress-stage'),
@@ -525,18 +526,34 @@ print(finalResult)`;
     state.contextFileId = null;
   }
 
-  function openRenameDialog() {
-    const file = state.files.find(item => item.id === state.contextFileId);
+  function showFileNameDialog(file, title) {
     if (!file) return;
     state.renameFileId = file.id;
     closeContextMenu();
-    elements.renameInput.value = file.name;
+    const extension = file.name.match(/\.(lua|luau|txt)$/i);
+    elements.renameInput.value = file.name.replace(/\.(lua|luau|txt)$/i, '');
+    elements.renameExtension.value = extension ? extension[0].toLowerCase() : '.lua';
+    $('rename-title').textContent = title;
     elements.renameError.hidden = true;
     elements.renameModal.hidden = false;
     window.setTimeout(() => {
       elements.renameInput.focus();
       elements.renameInput.select();
     }, 0);
+  }
+
+  function openRenameDialog() {
+    const file = state.files.find(item => item.id === state.contextFileId);
+    showFileNameDialog(file, 'Rename file');
+  }
+
+  function openNameFileDialog() {
+    const file = activeFile();
+    if (!file) {
+      showToast('Create or open a file first.', true);
+      return;
+    }
+    showFileNameDialog(file, 'Name file');
   }
 
   function closeRenameDialog() {
@@ -548,7 +565,7 @@ print(finalResult)`;
     let name = String(value || '').trim();
     if (!name) return null;
     if (/[\\/<>:"|?*]/.test(name) || name === '.' || name === '..') return null;
-    if (!/\.(lua|luau)$/i.test(name)) name += '.lua';
+    if (!/\.(lua|luau|txt)$/i.test(name)) name += '.lua';
     if (name.length > 64) return null;
     return name;
   }
@@ -558,7 +575,7 @@ print(finalResult)`;
     if (!file) return false;
     const name = normalizeFileName(value);
     if (!name) {
-      elements.renameError.textContent = 'Invalid file name. Only .lua and .luau files are supported.';
+      elements.renameError.textContent = 'Invalid file name. Only .lua, .txt and .luau files are supported.';
       elements.renameError.hidden = false;
       return false;
     }
@@ -662,7 +679,7 @@ print(finalResult)`;
       showToast('The file is empty.', true);
       return;
     }
-    const base = file.name.replace(/\.(lua|luau)$/i, '');
+    const base = file.name.replace(/\.(lua|luau|txt)$/i, '');
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -690,8 +707,8 @@ print(finalResult)`;
       const source = await picked.text();
       let name = normalizeFileName(picked.name) || 'Untitled.lua';
       if (state.files.some(file => file.name.toLowerCase() === name.toLowerCase())) {
-        const base = name.replace(/\.(lua|luau)$/i, '');
-        const extension = /\.luau$/i.test(name) ? '.luau' : '.lua';
+        const base = name.replace(/\.(lua|luau|txt)$/i, '');
+        const extension = (name.match(/\.(lua|luau|txt)$/i) || ['.lua'])[0].toLowerCase();
         let index = 2;
         while (state.files.some(file => file.name.toLowerCase() === `${base} ${index}${extension}`.toLowerCase())) index += 1;
         name = `${base} ${index}${extension}`;
@@ -756,6 +773,7 @@ print(finalResult)`;
     closeMenus();
     if (action === 'new-file') createFile();
     else if (action === 'open-file') elements.openFileInput.click();
+    else if (action === 'name-file') openNameFileDialog();
     else if (action === 'save-file') await saveWorkspace();
     else if (action === 'download-file') downloadCurrentFile();
     else if (action === 'copy-output') await copyOutput();
@@ -1174,7 +1192,10 @@ print(finalResult)`;
             minimap: { enabled: false },
             glyphMargin: true,
             scrollBeyondLastLine: false,
-            smoothScrolling: false,
+            smoothScrolling: true,
+            mouseWheelScrollSensitivity: 1.25,
+            fastScrollSensitivity: 4,
+            scrollbar: { useShadows: false, verticalScrollbarSize: 9, horizontalScrollbarSize: 9, alwaysConsumeMouseWheel: false },
             cursorBlinking: 'blink',
             cursorSmoothCaretAnimation: 'off',
             renderLineHighlight: 'none',
@@ -1423,7 +1444,8 @@ print(finalResult)`;
   $('rename-cancel').addEventListener('click', closeRenameDialog);
   elements.renameForm.addEventListener('submit', event => {
     event.preventDefault();
-    renameActiveContextFile(elements.renameInput.value);
+    const baseName = elements.renameInput.value.trim().replace(/\.(lua|luau|txt)$/i, '');
+    renameActiveContextFile(baseName + elements.renameExtension.value);
   });
   elements.contextMenu.addEventListener('click', event => event.stopPropagation());
   elements.renameModal.addEventListener('click', event => {

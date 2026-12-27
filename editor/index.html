@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css">
+    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css?v=20261227"
   </head>
   <body>
     <div class="app-shell">
@@ -31,7 +31,7 @@
         <div class="menu-item">
           <button class="menu-trigger" type="button" data-menu-trigger="file" aria-expanded="false">File<span>▾</span></button>
           <div class="menu-dropdown" id="menu-file" hidden>
-            <button class="menu-command" type="button" data-action="new-file"><span>New File</span><kbd>Ctrl</kbd><kbd>N</kbd></button><button class="menu-command" type="button" data-action="open-file"><span>Open File</span><kbd>Ctrl</kbd><kbd>O</kbd></button><button class="menu-command menu-command-sub" type="button" data-action="open-recent"><span>Open Recent</span><span class="menu-arrow">›</span></button>
+            <button class="menu-command" type="button" data-action="new-file"><span>New File</span><kbd>Ctrl</kbd><kbd>N</kbd></button><button class="menu-command" type="button" data-action="open-file"><span>Open File</span><kbd>Ctrl</kbd><kbd>O</kbd></button><button class="menu-command" type="button" data-action="name-file"><span>Name File</span></button><button class="menu-command menu-command-sub" type="button" data-action="open-recent"><span>Open Recent</span><span class="menu-arrow">›</span></button>
             <div class="recent-files-menu" id="recent-files-menu" hidden>
             </div>
             <div class="menu-divider">
@@ -91,7 +91,7 @@
           <span class="diagnostics-status" id="diagnostics-status">Syntax check</span>
         </div>
       </nav>
-      <input id="open-file-input" type="file" accept=".lua,.luau,text/plain" hidden>
+      <input id="open-file-input" type="file" accept=".lua,.luau,.txt,text/plain" hidden>
       <div class="app-layout">
         <aside class="sidebar">
           <button class="obfuscate-button" id="obfuscate-button" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Obfuscate</span></button>
@@ -221,10 +221,10 @@ print(finalResult)</textarea>
     <div class="modal-backdrop" id="rename-modal" hidden>
       <form class="rename-dialog" id="rename-form">
         <div class="dialog-heading">
-          <strong>Rename file</strong><button id="rename-close" type="button" aria-label="Close">×</button>
+          <strong id="rename-title">Rename file</strong><button id="rename-close" type="button" aria-label="Close">×</button>
         </div>
         <label for="rename-input">File name</label>
-        <input id="rename-input" name="filename" maxlength="64" autocomplete="off" required>
+        <div class="file-name-fields"><input id="rename-input" name="filename" maxlength="64" autocomplete="off" required><select id="rename-extension" aria-label="File extension"><option value=".lua" selected>.lua</option><option value=".txt">.txt</option><option value=".luau">.luau</option></select></div>
         <p class="dialog-error" id="rename-error" hidden>
         </p>
         <div class="dialog-actions">
@@ -262,7 +262,20 @@ print(finalResult)</textarea>
           <button class="compiler-close" type="button" data-compiler-close aria-label="Close compiler">×</button>
         </header>
         <div class="compiler-controls">
-          <label for="compiler-runtime">Runtime</label><select id="compiler-runtime"><option value="5.1">Lua 5.1</option><option value="5.2">Lua 5.2</option><option value="5.3">Lua 5.3</option><option value="5.4" selected>Lua 5.4</option><option value="5.5">Lua 5.5</option><option value="luau">Luau</option><option value="luajit" disabled>LuaJIT (not available in browser)</option></select><button class="compiler-run" id="compiler-run" type="button">▶ Run</button><button class="compiler-stop" id="compiler-stop" type="button" disabled>■ Stop</button>
+          <label for="compiler-runtime-trigger">Runtime</label>
+          <div class="compiler-picker" id="compiler-picker">
+            <button class="compiler-picker-trigger" id="compiler-runtime-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="compiler-runtime-menu"><span id="compiler-runtime-current">Lua 5.4</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+            <div class="compiler-picker-menu" id="compiler-runtime-menu" role="listbox" aria-label="Compiler runtime" hidden>
+              <button class="compiler-runtime-option" type="button" role="option" data-compiler-runtime-option="5.1" aria-selected="false"><span><strong>Lua 5.1</strong><small>Legacy Lua runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="compiler-runtime-option" type="button" role="option" data-compiler-runtime-option="5.2" aria-selected="false"><span><strong>Lua 5.2</strong><small>Lua runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="compiler-runtime-option" type="button" role="option" data-compiler-runtime-option="5.3" aria-selected="false"><span><strong>Lua 5.3</strong><small>Integer and bitwise syntax</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="compiler-runtime-option selected" type="button" role="option" data-compiler-runtime-option="5.4" aria-selected="true"><span><strong>Lua 5.4</strong><small>Modern Lua runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="compiler-runtime-option" type="button" role="option" data-compiler-runtime-option="5.5" aria-selected="false"><span><strong>Lua 5.5</strong><small>Latest Lua syntax</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="compiler-runtime-option" type="button" role="option" data-compiler-runtime-option="luau" aria-selected="false"><span><strong>Luau</strong><small>Roblox Luau runtime</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+              <button class="compiler-runtime-option" type="button" role="option" data-compiler-runtime-option="luajit" aria-selected="false" disabled><span><strong>LuaJIT</strong><small>Not available in browser</small></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg></button>
+            </div>
+          </div>
+          <select class="compiler-native-select" id="compiler-runtime" aria-hidden="true" tabindex="-1"><option value="5.1">Lua 5.1</option><option value="5.2">Lua 5.2</option><option value="5.3">Lua 5.3</option><option value="5.4" selected>Lua 5.4</option><option value="5.5">Lua 5.5</option><option value="luau">Luau</option><option value="luajit" disabled>LuaJIT (not available in browser)</option></select><button class="compiler-run" id="compiler-run" type="button">▶ Run</button><button class="compiler-stop" id="compiler-stop" type="button" disabled>■ Stop</button>
         </div>
         <div class="compiler-terminal" id="compiler-terminal">
           <div class="terminal-heading">
@@ -293,8 +306,9 @@ print(finalResult)</textarea>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="/assets/js/editor/editor.c744330f16ca.js" defer></script>
-    <script src="/assets/js/auth.20261226-ui.js" defer></script>
-    <script src="/assets/js/editor/compiler.7ed6bb8af470.js" defer></script>
+    <script src="/assets/js/editor/editor.c744330f16ca.js?v=20261227" defer></script>
+    <script src="/assets/js/auth.20261226-ui.js?v=20261227" defer></script>
+    <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261227" defer></script>
+    <script src="/assets/js/editor/editor-enhancements.20261227.js" defer></script>
   </body>
 </html>

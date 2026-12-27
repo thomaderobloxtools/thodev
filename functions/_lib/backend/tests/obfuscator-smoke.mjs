@@ -1016,15 +1016,38 @@ try {
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
+    const sealFields = ['Order', 'Vector', 'Weights', 'Text'];
+    const sealExpressions = new Map();
+    let representedSealBytes = 0;
+    let decimalSealBytes = 0;
+    let hexSealBytes = 0;
+    for (const field of sealFields) {
+      const match = output.match(new RegExp('local __seal' + field + 'Bytes=([^;]+);'));
+      assert.ok(match, testCase.name + ': prefix seal ' + field + ' bytes are missing');
+      sealExpressions.set(field, match[1]);
+      const decimalCount = [...match[1].matchAll(/\\\\[0-9]{3}/g)].length;
+      const hexCount = [...match[1].matchAll(/0x[0-9a-f]{2}/gi)].length;
+      representedSealBytes += decimalCount + hexCount;
+      decimalSealBytes += decimalCount;
+      hexSealBytes += hexCount;
+      assert.ok(decimalCount > 0 && hexCount > 0,
+        testCase.name + ': every prefix seal field must mix decimal escapes and hexadecimal byte values');
+    }
+    assert.equal(representedSealBytes, 72, testCase.name + ': prefix seal must still represent exactly 72 bytes');
+    assert.ok(decimalSealBytes > 0 && hexSealBytes > 0, testCase.name + ': prefix seal must include both byte forms');
+    assert.equal(countDecimalEscapesInLuaStrings(output), decimalSealBytes,
+      testCase.name + ': decimal escapes must remain limited to the prefix seal');
+
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealByteRuns = [...output.matchAll(/"((?:\\[0-9]{3}){12})"/g)];
-      assert.ok(sealByteRuns.length >= 3, 'prefix seal must contain separate escaped order, weights and text bytes');
-      const sealTextRun = sealByteRuns[2];
-      const firstByte = sealTextRun[1].match(/^\\([0-9]{3})/);
-      assert.ok(firstByte, 'prefix seal text must use fixed-width decimal byte escapes');
-      const changedByte = (Number(firstByte[1]) + 1) % 256;
-      const changedRun = sealTextRun[1].replace(/^\\[0-9]{3}/, '\\' + String(changedByte).padStart(3, '0'));
-      const tamperedSealOutput = output.replace(sealTextRun[0], '"' + changedRun + '"');
+      const sealTextExpression = sealExpressions.get('Text');
+      const firstHexByte = sealTextExpression.match(/0x([0-9a-f]{2})/i);
+      assert.ok(firstHexByte, 'prefix seal text must contain a hexadecimal byte value');
+      const changedByte = (Number.parseInt(firstHexByte[1], 16) + 1) % 256;
+      const changedExpression = sealTextExpression.replace(firstHexByte[0], '0x' + changedByte.toString(16).padStart(2, '0'));
+      const tamperedSealOutput = output.replace(
+        'local __sealTextBytes=' + sealTextExpression + ';',
+        'local __sealTextBytes=' + changedExpression + ';'
+      );
       const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
       await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
       let sealTamperRejected = false;
@@ -1034,12 +1057,10 @@ try {
         sealTamperRejected = true;
       }
       assert.ok(sealTamperRejected, 'changing a prefix seal byte must be rejected by the closing VM integrity check');
-      process.stdout.write('PASS runtime-build-seal-tamper\n');
+      process.stdout.write('PASS runtime-build-seal-tamper\\n');
     }
 
     const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
-    assert.equal(countDecimalEscapesInLuaStrings(output), 72,
-      testCase.name + ': only the bounded 72-byte prefix seal may use Lua 5.1 decimal escapes');
     assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
       testCase.name + ': runtime type-check literals must be fragmented');
     assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==\d+\s+then/.test(output),

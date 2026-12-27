@@ -10,6 +10,8 @@
   const modal = document.getElementById('login-modal');
   const error = document.getElementById('login-error');
   const discordButton = document.querySelector('[data-login-discord]');
+  const startButton = document.querySelector('.start-button');
+  const startFeedback = document.getElementById('start-feedback');
   const params = new URLSearchParams(location.search);
   const requiresLogin = params.get('login') === 'required';
 
@@ -73,6 +75,38 @@
   }
 
   loginButtons.forEach(button => button.addEventListener('click', () => openLogin()));
+  startButton?.addEventListener('click', async event => {
+    event.preventDefault();
+    if (startButton.dataset.checking === 'true') return;
+    startButton.dataset.checking = 'true';
+    startButton.setAttribute('aria-busy', 'true');
+    if (startFeedback) {
+      startFeedback.hidden = true;
+      startFeedback.textContent = '';
+    }
+    try {
+      const response = await fetch('/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) throw new Error('Session check failed.');
+      const data = await response.json();
+      if (data.authenticated === true) {
+        location.assign('/editor/');
+        return;
+      }
+      if (startFeedback) {
+        startFeedback.textContent = 'Sign in with Discord to access the editor.';
+        startFeedback.hidden = false;
+      }
+    } catch {
+      if (startFeedback) {
+        startFeedback.textContent = 'Sign in with Discord to access the editor.';
+        startFeedback.hidden = false;
+      }
+    } finally {
+      delete startButton.dataset.checking;
+      startButton.removeAttribute('aria-busy');
+    }
+  });
+
   document.querySelectorAll('[data-login-close]').forEach(button => {
     button.addEventListener('click', closeLogin);
   });

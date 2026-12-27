@@ -45,10 +45,11 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (pathname === '/auth/session') {
+    const unauthenticated = (request.headers.cookie || '').includes('thodev-test-unauth=1');
     sendJson(response, 200, {
-      authenticated: true,
+      authenticated: !unauthenticated,
       loginEnabled: true,
-      user: { username: 'Editor UI Test', globalName: 'Editor UI Test' }
+      user: unauthenticated ? null : { username: 'Editor UI Test', globalName: 'Editor UI Test' }
     });
     return;
   }
@@ -79,7 +80,9 @@ const server = createServer(async (request, response) => {
 
   const relative = pathname === '/editor' || pathname === '/editor/'
     ? 'editor/index.html'
-    : pathname.replace(/^\/+/, '');
+    : pathname === '/privacy' || pathname === '/privacy/'
+      ? 'privacy/index.html'
+      : pathname.replace(/^\/+/, '');
   const filePath = path.resolve(ROOT, relative);
   if (!filePath.startsWith(ROOT + path.sep)) {
     response.writeHead(403);
@@ -144,6 +147,32 @@ async function mapMonacoPackage(context) {
   });
 }
 
+
+async function runLandingAuthFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
+  await context.addCookies([{ name: 'thodev-test-unauth', value: '1', domain: HOST, path: '/' }]);
+  const errors = [];
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.stack || error.message));
+  await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#auth-controls')?.dataset.authReady === 'true');
+  await page.locator('.start-button').click();
+  await page.waitForFunction(() => {
+    const notice = document.querySelector('#start-feedback');
+    return notice && !notice.hidden && notice.textContent.includes('Sign in with Discord');
+  });
+  assert.equal(page.url(), ORIGIN + '/', 'unauthenticated Started Free must keep the clean home URL');
+  await page.locator('[data-auth-login]').click();
+  assert.equal(await page.locator('#login-modal').isVisible(), true, 'Login button should still open the login modal');
+  await page.locator('[data-login-close]').first().click();
+  assert.equal(await page.locator('#login-modal').isVisible(), false, 'login modal should close normally');
+  await page.goto(ORIGIN + '/privacy', { waitUntil: 'domcontentloaded' });
+  assert.match(await page.locator('h1').innerText(), /Privacy Policy/);
+  assert.ok((await page.locator('body').innerText()).includes('Storage in your browser'));
+  assert.deepEqual(errors, [], 'home and privacy routes must not produce page errors');
+  await context.close();
+}
+
 async function runFallbackFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const pageErrors = [];
@@ -187,6 +216,19 @@ async function runFallbackFlow(browser) {
     await page.locator(`[data-menu-trigger="${name}"]`).click();
   }
 
+  await page.locator('[data-menu-trigger="file"]').click();
+  await page.locator('[data-action="name-file"]').click();
+  assert.equal(await page.locator('#rename-modal').isVisible(), true, 'Name File should open the filename dialog');
+  assert.equal(await page.locator('#rename-title').innerText(), 'Name file');
+  assert.equal(await page.locator('#rename-extension').inputValue(), '.lua', 'Name File should default to .lua');
+  assert.ok(await page.locator('#rename-extension option[value=".txt"]').count());
+  assert.ok(await page.locator('#rename-extension option[value=".luau"]').count());
+  await page.locator('#rename-input').fill('EditorSmoke');
+  await page.locator('#rename-extension').selectOption('.luau');
+  await page.locator('.dialog-confirm').click();
+  assert.equal(await page.locator('#workspace-title').innerText(), 'EditorSmoke.luau');
+  assert.ok((await page.locator('#open-file-input').getAttribute('accept')).includes('.txt'));
+
   await page.locator('[data-syntax-trigger]').click();
   assert.equal(await page.locator('#syntax-picker-menu').isVisible(), true);
   await page.locator('[data-syntax-option="5.4"]').click();
@@ -208,10 +250,37 @@ async function runFallbackFlow(browser) {
   await page.locator('#obfuscate-button').click();
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
+  await page.locator('#compiler-output').click();
+  await page.locator('#compiler-runtime-trigger').click();
+  await page.locator('[data-compiler-runtime-option="luau"]').click();
+  assert.equal(await page.locator('#compiler-runtime').inputValue(), 'luau');
+  await page.locator('#compiler-runtime-trigger').click();
+  await page.locator('[data-compiler-runtime-option="5.4"]').click();
+  assert.equal(await page.locator('#compiler-runtime').inputValue(), '5.4');
+  await page.locator('.compiler-close').click();
   await page.locator('#input-tab').click();
   assert.equal(await fallback.inputValue(), 'print("flow test")');
 
-  expectNoPageErrors(pageErrors, 'fallback flow');
+  await page.locator('[data-diagnostic-toggle="warning"]').click();
+  await page.locator('[data-diagnostic-toggle="error"]').click();
+  await page.locator('[data-menu-trigger="tools"]').click();
+  await page.locator('[data-action="toggle-wrap"]').click();
+  await page.locator('#sidebar-toggle').click();
+  await page.waitForTimeout(30);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => {
+    const syntax = document.querySelector('#syntax-mode');
+    const warning = document.querySelector('[data-diagnostic-toggle="warning"]');
+    const error = document.querySelector('[data-diagnostic-toggle="error"]');
+    const wrap = document.querySelector('#word-wrap-check');
+    const sidebar = document.querySelector('#sidebar-toggle');
+    return syntax?.value === '5.4' &&
+      warning?.getAttribute('aria-pressed') === 'false' &&
+      error?.getAttribute('aria-pressed') === 'false' &&
+      wrap?.classList.contains('active') &&
+      sidebar?.dataset.collapsed === 'true';
+  }, null, { timeout: 5000 });
+  expectNoPageErrors(pageErrors, 'fallback flow and saved preferences');
   await context.close();
 }
 
@@ -332,9 +401,10 @@ let browser;
 try {
   await serverReady;
   browser = await chromium.launch({ headless: true });
+  await runLandingAuthFlow(browser);
   await runFallbackFlow(browser);
   await runMonacoFlow(browser);
-  process.stdout.write('Editor UI smoke tests passed: fallback, pairing, menus, syntax picker, sidebar, Input/Output, obfuscate SSE, Monaco syntax highlighting and live diagnostics.\n');
+  process.stdout.write('Editor UI smoke tests passed: landing auth, privacy page, filename extensions, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
