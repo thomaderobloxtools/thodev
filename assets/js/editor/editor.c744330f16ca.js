@@ -1272,11 +1272,11 @@ print(finalResult)`;
       const response = await fetch('/api/paste-link/create', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: baseName + '.obfuscated.lua',
-          content: file.output
-        })
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+          'X-Paste-Title': encodeURIComponent(baseName + '.obfuscated.lua')
+        },
+        body: file.output
       });
       let payload = {};
       try { payload = await response.json(); } catch {}
