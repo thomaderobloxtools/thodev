@@ -693,9 +693,14 @@ print(finalResult)`;
         state.activeId = null;
       }
       state.view = 'input';
+      if (!saved) {
+        // Persist the first-run sample before enabling file actions, so a fast
+        // delete/rename cannot race the initial IndexedDB write.
+        render();
+        await saveWorkspace(false);
+      }
       state.workspaceReady = true;
       render();
-      if (!saved) await saveWorkspace(false);
     } catch {
       // Storage can be unavailable in private/restricted browser contexts.
       if (!state.workspaceReady) {
