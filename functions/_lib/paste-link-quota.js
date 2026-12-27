@@ -66,3 +66,52 @@ export async function consumePasteLinkQuota(database, discordUserId, now = Date.
     RETURNING discord_user_id, period_started_at, used_count
   `).bind(String(discordUserId), now).first();
 }
+
+
+// Create the history table automatically on first use. This keeps a normal Pages
+// deployment self-initializing and avoids requiring a manual D1 Console command.
+const pasteLinkHistorySchemaReady = new WeakMap();
+
+export async function ensurePasteLinkHistorySchema(database) {
+  if (!database || typeof database.prepare !== 'function') {
+    throw new TypeError('A valid D1 database is required to initialize raw-link history.');
+  }
+
+  let initialization = pasteLinkHistorySchemaReady.get(database);
+  if (!initialization) {
+    initialization = (async () => {
+      const statements = [
+        `CREATE TABLE IF NOT EXISTS paste_link_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          discord_user_id TEXT NOT NULL
+            CHECK (length(discord_user_id) BETWEEN 17 AND 20),
+          paste_id TEXT NOT NULL,
+          raw_url TEXT NOT NULL,
+          title TEXT NOT NULL,
+          content_sha256 TEXT NOT NULL
+            CHECK (length(content_sha256) = 64),
+          created_at INTEGER NOT NULL,
+          UNIQUE (discord_user_id, paste_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_paste_link_history_user_created
+          ON paste_link_history(discord_user_id, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_paste_link_history_user_hash
+          ON paste_link_history(discord_user_id, content_sha256, created_at DESC)`
+      ];
+
+      for (const sql of statements) {
+        await database.prepare(sql).run();
+      }
+      return true;
+    })();
+    pasteLinkHistorySchemaReady.set(database, initialization);
+  }
+
+  try {
+    return await initialization;
+  } catch (error) {
+    // Let a later request retry after transient D1 errors.
+    pasteLinkHistorySchemaReady.delete(database);
+    throw error;
+  }
+}
