@@ -6,6 +6,12 @@ GitHub is the source repository and Cloudflare Pages is the build and runtime pl
 
 The public browser downloads only the landing page, editor UI, CSS, JavaScript, and normal static assets. The compiler, VM, bytecode transforms, payload encoder, cipher, and build-key generation remain in the private Pages Functions bundle under `functions/_lib/backend/`. The browser calls only the same-origin `/api/obfuscate` route and receives progress events plus the completed output; it does not receive the compiler source as a static file.
 
+## Lua source-protection boundary
+
+The generated Lua must execute in the user's own runtime, so its runtime data and decoding operations can ultimately be inspected by a determined analyst. Per-build VM layout changes and indirect dispatch make fixed-format extractors less reliable; they are a deterrence layer, not a guarantee that client-side code can never be recovered.
+
+Do not place API keys, payment decisions, account credentials, authorization secrets, or other high-value server rules inside a Lua script that is distributed to users. Keep those checks behind a server-controlled API and validate requests server-side. Obfuscation must not be treated as encryption for secrets.
+
 ## Cloudflare Pages settings
 
 In Workers & Pages → Pages → the Thodev project → Settings → Builds & deployments:
