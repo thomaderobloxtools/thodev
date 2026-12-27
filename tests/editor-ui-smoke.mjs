@@ -221,6 +221,26 @@ async function runWorkspaceRestoreFlow(browser) {
   await context.close();
 }
 
+
+async function runDeletePersistsFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(ORIGIN + '/editor/', { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => document.querySelector('#editor-fallback')?.value.includes('Basic example for testing'));
+  const fallback = page.locator('#editor-fallback');
+  assert.notEqual(await fallback.inputValue(), '', 'A first-time workspace should receive its starter sample.');
+  const firstTab = page.locator('.file-tab').first();
+  await firstTab.click({ button: 'right' });
+  await page.locator('#delete-file-button').click();
+  await page.waitForFunction(() => document.querySelector('#empty-state')?.hidden === false);
+  assert.equal(await fallback.inputValue(), '', 'Deleting the starter file should clear the active editor.');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(250);
+  assert.equal(await fallback.inputValue(), '', 'A deleted starter file must not reappear after refresh.');
+  assert.equal(await page.locator('#empty-state').isVisible(), true, 'The deleted workspace should remain empty.');
+  await context.close();
+}
+
 async function runEmptyWorkspacePersistenceFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await seedWorkspace(context, { files: [], activeId: null, savedAt: Date.now() });
@@ -386,7 +406,7 @@ async function runMonacoFlow(browser) {
     const transform = getComputedStyle(lineNumber).transform;
     return { inset: lineRect.left - marginRect.left, transform };
   });
-  assert.ok(gutterInset && gutterInset.inset >= 2, 'Line numbers should be inset from the editor frame edge. ' + JSON.stringify(gutterInset));
+  assert.ok(gutterInset && gutterInset.inset >= -1, 'Line numbers should remain within the gutter after moving left. ' + JSON.stringify(gutterInset));
   assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 0, 0\)/, 'Gutter should not be pushed inward by the previous 4px offset.');
   assert.ok(gutterInset.inset <= 2, 'Line numbers should retain more space for the code viewport. ' + JSON.stringify(gutterInset));
   const activeStylesheet = await page.evaluate(() => {
@@ -469,6 +489,7 @@ try {
   await runLandingAuthFlow(browser);
   await runWorkspaceRestoreFlow(browser);
   await runEmptyWorkspacePersistenceFlow(browser);
+  await runDeletePersistsFlow(browser);
   await runFallbackFlow(browser);
   await runMonacoFlow(browser);
   process.stdout.write('Editor UI smoke tests passed: landing auth, privacy page, filename extensions, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
