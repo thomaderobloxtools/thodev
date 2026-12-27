@@ -45,8 +45,9 @@ end
 print(finalResult)`;
 
   const state = {
-    files: [{ id: makeId(), name: 'Untitled.lua', source: sampleCode, output: '', stats: null }],
+    files: [],
     activeId: null,
+    workspaceReady: false,
     view: 'input',
     editor: null,
     monaco: null,
@@ -73,7 +74,7 @@ print(finalResult)`;
     diagnostics: [],
     diagnosticDecorations: []
   };
-  state.activeId = state.files[0].id;
+  state.activeId = null;
 
   const elements = {
     fileTabs: $('file-tabs'),
@@ -130,6 +131,13 @@ print(finalResult)`;
 
   function activeFile() {
     return state.files.find(file => file.id === state.activeId) || null;
+  }
+
+  function createSampleWorkspaceFile() {
+    const file = { id: makeId(), name: 'Untitled.lua', source: sampleCode, output: '', stats: null };
+    state.files = [file];
+    state.activeId = file.id;
+    state.view = 'input';
   }
 
   function formatSize(value) {
@@ -447,7 +455,12 @@ print(finalResult)`;
     for (const staleTab of existing.values()) staleTab.remove();
 
     elements.fileTabs.append(elements.addFile);
-    elements.addFile.disabled = state.files.length >= 50 || state.busy;
+    elements.addFile.disabled = state.files.length >= 50 || state.busy || !state.workspaceReady;
+    const newFileCommand = document.querySelector('[data-action="new-file"]');
+    const openFileCommand = document.querySelector('[data-action="open-file"]');
+    if (newFileCommand) newFileCommand.disabled = !state.workspaceReady || state.files.length >= 50 || state.busy;
+    if (openFileCommand) openFileCommand.disabled = !state.workspaceReady || state.busy;
+    elements.openFileInput.disabled = !state.workspaceReady || state.busy;
   }
 
   function renderToolbar() {
@@ -463,7 +476,7 @@ print(finalResult)`;
     $('copy-output').disabled = !file || !file.output;
     $('download-output').disabled = !file || !file.output;
     $('reobfuscate-output').disabled = !file || !file.source.trim() || state.busy;
-    elements.obfuscate.disabled = state.busy || !file || !file.source.trim();
+    elements.obfuscate.disabled = !state.workspaceReady || state.busy || !file || !file.source.trim();
     const wrapCheck = $('word-wrap-check');
     if (wrapCheck) wrapCheck.classList.toggle('active', state.inputWordWrap);
     elements.syntaxTools.hidden = !inputMode;
@@ -497,6 +510,7 @@ print(finalResult)`;
   }
 
   function createFile() {
+    if (!state.workspaceReady) return;
     if (state.files.length >= 50) {
       showToast('You have reached the 50-file limit.', true);
       return;
@@ -532,13 +546,20 @@ print(finalResult)`;
     closeContextMenu();
     const extension = file.name.match(/\.(lua|luau|txt)$/i);
     elements.renameInput.value = file.name.replace(/\.(lua|luau|txt)$/i, '');
+    elements.renameInput.readOnly = title === 'Name file';
+    const nameLabel = elements.renameForm.querySelector('label[for="rename-input"]');
+    if (nameLabel) nameLabel.textContent = title === 'Name file' ? 'Current file name' : 'File name';
+    elements.renameModal.classList.toggle('extension-only', title === 'Name file');
     elements.renameExtension.value = extension ? extension[0].toLowerCase() : '.lua';
     $('rename-title').textContent = title;
     elements.renameError.hidden = true;
     elements.renameModal.hidden = false;
     window.setTimeout(() => {
-      elements.renameInput.focus();
-      elements.renameInput.select();
+      if (elements.renameInput.readOnly) elements.renameExtension.focus();
+      else {
+        elements.renameInput.focus();
+        elements.renameInput.select();
+      }
     }, 0);
   }
 
@@ -558,6 +579,10 @@ print(finalResult)`;
 
   function closeRenameDialog() {
     elements.renameModal.hidden = true;
+    elements.renameInput.readOnly = false;
+    elements.renameModal.classList.remove('extension-only');
+    const nameLabel = elements.renameForm.querySelector('label[for="rename-input"]');
+    if (nameLabel) nameLabel.textContent = 'File name';
     state.renameFileId = null;
   }
 
@@ -591,7 +616,7 @@ print(finalResult)`;
     return true;
   }
 
-  function deleteContextFile() {
+  async function deleteContextFile() {
     const fileId = state.contextFileId;
     const index = state.files.findIndex(item => item.id === fileId);
     if (index < 0) return;
@@ -602,6 +627,7 @@ print(finalResult)`;
       state.view = 'input';
     }
     closeContextMenu();
+    await saveWorkspace(false);
     render();
   }
 
@@ -640,28 +666,45 @@ print(finalResult)`;
 
   async function restoreWorkspace() {
     let database;
+    let saved = null;
     try {
       database = await openWorkspaceDatabase();
-      const saved = await new Promise((resolve, reject) => {
+      saved = await new Promise((resolve, reject) => {
         const transaction = database.transaction('sessions', 'readonly');
         const request = transaction.objectStore('sessions').get('current');
         request.onsuccess = () => resolve(request.result || null);
         request.onerror = () => reject(request.error || new Error('Could not read workspace.'));
       });
-      if (!saved || !Array.isArray(saved.files) || saved.files.length > 50) return;
-      const restored = saved.files.filter(file =>
-        file && typeof file.id === 'string' && typeof file.name === 'string' &&
-        file.name.length <= 64 && typeof file.source === 'string'
-      ).map(file => ({
-        id: file.id, name: file.name, source: file.source, output: '', stats: null
-      }));
-      state.files = restored;
-      state.activeId = restored.some(file => file.id === saved.activeId) ? saved.activeId : (restored[0]?.id || null);
+      if (saved && Array.isArray(saved.files) && saved.files.length <= 50) {
+        const restored = saved.files.filter(file =>
+          file && typeof file.id === 'string' && typeof file.name === 'string' &&
+          file.name.length <= 64 && typeof file.source === 'string'
+        ).map(file => ({
+          id: file.id, name: file.name, source: file.source, output: '', stats: null
+        }));
+        state.files = restored;
+        state.activeId = restored.some(file => file.id === saved.activeId) ? saved.activeId : (restored[0]?.id || null);
+      } else if (!saved) {
+        // A genuinely new browser workspace gets the example once. A saved empty
+        // workspace is intentional and must never be repopulated with this sample.
+        createSampleWorkspaceFile();
+      } else {
+        state.files = [];
+        state.activeId = null;
+      }
       state.view = 'input';
+      // Persist the first-run sample before showing it or enabling actions.
+      // This prevents a quick delete/rename from racing the initial write.
+      if (!saved) await saveWorkspace(false);
+      state.workspaceReady = true;
       render();
-      await saveWorkspace(false);
     } catch {
-      // Workspace restore is optional; the editor remains usable without browser storage.
+      // Storage can be unavailable in private/restricted browser contexts.
+      if (!state.workspaceReady) {
+        if (!state.files.length) createSampleWorkspaceFile();
+        state.workspaceReady = true;
+        render();
+      }
     } finally {
       database?.close();
     }
