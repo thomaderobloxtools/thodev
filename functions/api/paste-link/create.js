@@ -1,7 +1,6 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
 import {
   consumePasteLinkQuota,
-  PASTE_LINK_DAILY_LIMIT,
   quotaSnapshot,
   readPasteLinkQuota
 } from '../../_lib/paste-link-quota.js';
@@ -121,9 +120,7 @@ export async function onRequestPost({ request, env = {} }) {
     ok: true,
     url: rawUrl,
     pasteId: String(paste.id || ''),
-    quota,
-    bonusRefillUsed: consumed.bonus_refill_used_at !== null &&
-      Number(consumed.bonus_refill_used_at) === Number(consumed.updated_at)
+    quota
   }, 201);
 }
 
