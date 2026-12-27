@@ -55,9 +55,16 @@ This feature uses a D1 database so usage is persistent per Discord user and conc
 
 1. In Cloudflare Dashboard → Workers & Pages → D1, create a database named `thodev-paste-quota`.
 2. Open the D1 Console for that database and execute `migrations/0001_paste_link_quota.sql`.
-3. In Workers & Pages → Pages → Thodev → Settings → Functions → D1 database bindings, add a binding named `PASTE_QUOTA_DB` and select `thodev-paste-quota`. Add it to both Production and Preview environments if both need to work.
-4. In the Pages environment variables/secrets, add `KEY_PASTEFY` (the Pastefy API token) and `PASTE_QUOTA_GRANT_SECRET` (a random secret of at least 32 characters).
-5. Add the same `PASTE_QUOTA_GRANT_SECRET` to the Discord bot host's environment. Keep `TDEV_WEB_BASE_URL=https://thodev.site`.
+3. Get the database ID from the D1 dashboard. This repository contains a root `wrangler.toml`, so keep the D1 binding in that configuration file as well as the Pages project settings. Add the following block to `wrangler.toml`, replacing the placeholder with the actual UUID returned by Cloudflare:
+   ```toml
+   [[d1_databases]]
+   binding = "PASTE_QUOTA_DB"
+   database_name = "thodev-paste-quota"
+   database_id = "REPLACE_WITH_THE_REAL_D1_DATABASE_ID"
+   ```
+   Do not commit the placeholder value. Add the same binding to the Pages Preview environment if you want raw-link preview testing.
+4. In Workers & Pages → Pages → Thodev → Settings → Variables and Secrets, add `KEY_PASTEFY` (the Pastefy API token, if not already configured) and `PASTE_QUOTA_GRANT_SECRET` (a random secret of at least 32 characters). The Wrangler file remains the source of truth for bindings, so retain the D1 block there.
+5. Add the same `PASTE_QUOTA_GRANT_SECRET` to the separate Discord bot host's environment. Keep `TDEV_WEB_BASE_URL=https://thodev.site`.
 
 The Discord bot notifies the website when a user accepts the Terms for the first time and receives starter credits. The website stores one one-time 10-link refill for that Discord ID. Repeated login/logout or repeated webhook delivery cannot create another refill. The normal quota is 10 raw links per rolling 24-hour window. Once the current 10 uses are exhausted, an eligible new account's one-time refill starts another 10-use window; that bonus can only be used once.
 
