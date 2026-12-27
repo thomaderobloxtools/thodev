@@ -205,10 +205,6 @@ async function runWorkspaceRestoreFlow(browser) {
     activeId: 'saved-file-1',
     savedAt: Date.now()
   });
-  const page = await context.newPage();
-  await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
-  const fallback = page.locator('#editor-fallback');
-  const initialValues = [];
   await context.addInitScript(() => {
     window.__tdevFallbackValues = [];
     const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
@@ -220,6 +216,9 @@ async function runWorkspaceRestoreFlow(browser) {
       }
     });
   });
+  const page = await context.newPage();
+  await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
+  const fallback = page.locator('#editor-fallback');
   await page.waitForFunction(expected => {
     const editor = document.querySelector('#editor-fallback');
     return editor && editor.value === expected;
