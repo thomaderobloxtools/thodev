@@ -4502,8 +4502,32 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
     `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
-    `return __VM(__PROGRAM,{}, {}, ...)`
+    `local __entry={__VM,__PROGRAM};return __entry[1](__entry[2],{}, {}, ...)`
   ];
+
+  // Vị trí constant pool thay đổi theo từng build; p[11] chỉ còn là bảng mồi rỗng.
+  // Điểm khởi chạy VM dùng truy cập bảng gián tiếp để tránh mẫu hook return VM cố định.
+  const constantPoolSlot = randomInteger(19, 31);
+  for (let index = 0; index < layer2.length; index++) {
+    if (typeof layer2[index] === 'string') {
+      layer2[index] = layer2[index].replaceAll('p[11]', `p[${constantPoolSlot}]`);
+    }
+  }
+  const parserTableIndex = layer2.findIndex(line => line.startsWith('local p={__rv()'));
+  if (parserTableIndex < 0 || !layer2[parserTableIndex].includes('p[16]={}')) {
+    throw new Error('Unable to initialize the randomized constant-pool slot.');
+  }
+  layer2[parserTableIndex] = layer2[parserTableIndex].replace(
+    'p[16]={}',
+    `p[16]={};p[${constantPoolSlot}]={}`
+  );
+
+  const selfGuardArrayIndex = layer2.findIndex(line => line.startsWith('for j=5,13 do if type(p[j])'));
+  if (selfGuardArrayIndex < 0) {
+    throw new Error('Unable to validate the randomized constant-pool slot.');
+  }
+  layer2[selfGuardArrayIndex] += `;if type(p[${constantPoolSlot}])~=__typeTable then ${luaErrBytes('Runtime array check failed')} end`;
+
   if (runtimeProtection) {
     const payloadIndex = layer2.indexOf('local __PAYL=__concat(__BLOB);__BLOB=nil');
     if (payloadIndex < 0) throw new Error('Unable to install payload region authentication.');
