@@ -1278,9 +1278,7 @@ print(finalResult)`;
       elements.rawLinkSpinner.hidden = true;
       elements.rawLinkClose.hidden = false;
       elements.rawLinkTitle.textContent = 'Raw link created';
-      elements.rawLinkMessage.textContent = payload.bonusRefillUsed
-        ? 'Your one-time welcome refill was activated. This link contains the exact obfuscated output.'
-        : 'Your output is now available as a direct raw URL.';
+      elements.rawLinkMessage.textContent = 'Your output is now available as a direct raw URL.';
       showToast('Raw link created successfully.');
     } catch (error) {
       elements.rawLinkSpinner.hidden = true;
