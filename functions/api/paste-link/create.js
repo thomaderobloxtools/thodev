@@ -4,6 +4,11 @@ import {
   quotaSnapshot,
   readPasteLinkQuota
 } from '../../_lib/paste-link-quota.js';
+import {
+  TURNSTILE_RAW_LINK_ACTION,
+  isTurnstileConfigured,
+  verifyTurnstileToken
+} from '../../_lib/turnstile.js';
 
 const encoder = new TextEncoder();
 const PASTEFY_CREATE_URL = 'https://pastefy.app/api/v2/paste';
@@ -24,6 +29,27 @@ export async function onRequestPost({ request, env = {} }) {
   const apiKey = String(env.KEY_PASTEFY || '').trim();
   if (!apiKey) return json({ error: 'Pastefy API is not configured on the server.', code: 'pastefy_not_configured' }, 503);
   if (!env.PASTE_QUOTA_DB) return json({ error: 'Raw link quota storage is not configured.', code: 'quota_storage_unavailable' }, 503);
+  if (!isTurnstileConfigured(env)) return json({ error: 'Security verification is not configured on the server.' }, 503);
+
+  const token = String(request.headers.get('X-Turnstile-Token') || '');
+  if (!token || token.length > 2048) {
+    return json({ error: 'Complete the Cloudflare verification before creating a raw link.', code: 'verification_required' }, 403);
+  }
+  let verification;
+  try {
+    verification = await verifyTurnstileToken({
+      token,
+      secret: env.TURNSTILE_SECRET_KEY,
+      hostname: url.hostname,
+      remoteIp: request.headers.get('CF-Connecting-IP') || '',
+      action: TURNSTILE_RAW_LINK_ACTION
+    });
+  } catch {
+    return json({ error: 'Could not reach Cloudflare verification. Please try again.', code: 'verification_unavailable' }, 502);
+  }
+  if (!verification.ok) {
+    return json({ error: 'Cloudflare verification failed or expired. Please verify again.', code: 'verification_failed' }, 403);
+  }
 
   if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'text/plain') {
     return json({ error: 'Content-Type must be text/plain.' }, 415);
@@ -46,21 +72,46 @@ export async function onRequestPost({ request, env = {} }) {
     return json({ error: 'The raw link title header is invalid.' }, 400);
   }
   const title = normalizeTitle(requestedTitle);
+
   if (!consumeUserRateLimit(session.user.id)) {
     return json({ error: 'Too many raw link requests. Please try again in one minute.', code: 'rate_limited' }, 429);
   }
 
+  let contentHash;
+  try {
+    contentHash = await sha256Hex(content);
+  } catch {
+    return json({ error: 'Could not fingerprint the output safely.' }, 500);
+  }
+
+  let previous;
   let currentQuota;
   try {
+    previous = await env.PASTE_QUOTA_DB.prepare(
+      'SELECT title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 AND content_sha256 = ?2 ORDER BY created_at DESC LIMIT 1'
+    ).bind(session.user.id, contentHash).first();
     currentQuota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
   } catch {
-    return json({ error: 'Could not load your raw link quota.', code: 'quota_read_failed' }, 503);
+    return json({ error: 'Could not load raw-link storage. Apply the raw-link history database migration.' }, 503);
   }
+
+  if (previous && request.headers.get('X-Allow-Duplicate') !== 'true') {
+    return json({
+      error: 'A raw link already exists for this exact output.',
+      code: 'duplicate_output',
+      previous: {
+        title: String(previous.title || 'obfuscated.lua'),
+        url: String(previous.raw_url || ''),
+        createdAt: Number(previous.created_at) || 0
+      }
+    }, 409);
+  }
+
   if (!currentQuota.canGenerate) {
     return json({
       error: 'You have used all 10 raw links for this 24-hour period.',
       code: 'quota_exhausted',
-      quota: currentQuota
+      quota: publicQuota(currentQuota)
     }, 429);
   }
 
@@ -95,9 +146,10 @@ export async function onRequestPost({ request, env = {} }) {
   }
 
   const paste = pastePayload.paste;
-  const rawUrl = normalizeRawUrl(paste.raw_url, paste.id);
-  if (!rawUrl) {
-    const removed = await deletePaste(apiKey, paste.id);
+  const pasteId = String(paste.id || '');
+  const rawUrl = normalizeRawUrl(paste.raw_url, pasteId);
+  if (!/^[A-Za-z0-9_-]{4,80}$/.test(pasteId) || !rawUrl) {
+    const removed = await deletePaste(apiKey, pasteId);
     return json({
       error: removed
         ? 'Pastefy returned an invalid raw URL. The unusable paste was removed.'
@@ -106,11 +158,28 @@ export async function onRequestPost({ request, env = {} }) {
     }, 502);
   }
 
+  // Store the history record before charging quota. If either database write fails,
+  // remove the external paste and do not charge the user.
+  try {
+    await env.PASTE_QUOTA_DB.prepare(
+      'INSERT INTO paste_link_history (discord_user_id, paste_id, raw_url, title, content_sha256, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
+    ).bind(session.user.id, pasteId, rawUrl, title, contentHash, Date.now()).run();
+  } catch {
+    const removed = await deletePaste(apiKey, pasteId);
+    return json({
+      error: removed
+        ? 'Could not save raw-link history. The new paste was removed and your quota was not charged.'
+        : 'Could not save raw-link history. The paste may still exist; your quota was not charged.',
+      code: 'history_write_failed'
+    }, 503);
+  }
+
   let consumed;
   try {
     consumed = await consumePasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
   } catch {
-    const removed = await deletePaste(apiKey, paste.id);
+    await removeHistoryRecord(env.PASTE_QUOTA_DB, session.user.id, pasteId);
+    const removed = await deletePaste(apiKey, pasteId);
     return json({
       error: removed
         ? 'Could not save your quota usage. The new paste was removed and your quota was not charged.'
@@ -120,24 +189,45 @@ export async function onRequestPost({ request, env = {} }) {
   }
 
   if (!consumed) {
-    const removed = await deletePaste(apiKey, paste.id);
+    await removeHistoryRecord(env.PASTE_QUOTA_DB, session.user.id, pasteId);
+    const removed = await deletePaste(apiKey, pasteId);
     const refreshed = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id).catch(() => currentQuota);
     return json({
       error: removed
         ? 'Your raw link quota was used by another request. The extra paste was removed and no quota was charged.'
         : 'Your raw link quota was used by another request. The extra paste may still exist and no quota was charged.',
       code: 'quota_exhausted',
-      quota: refreshed
+      quota: publicQuota(refreshed)
     }, 429);
   }
 
-  const quota = quotaSnapshot(consumed);
   return json({
     ok: true,
     url: rawUrl,
-    pasteId: String(paste.id || ''),
-    quota
+    pasteId,
+    quota: publicQuota(quotaSnapshot(consumed))
   }, 201);
+}
+
+function publicQuota(quota) {
+  return {
+    limit: quota.limit,
+    remaining: quota.remaining,
+    resetAt: quota.resetAt
+  };
+}
+
+async function removeHistoryRecord(database, userId, pasteId) {
+  try {
+    await database.prepare(
+      'DELETE FROM paste_link_history WHERE discord_user_id = ?1 AND paste_id = ?2'
+    ).bind(String(userId), String(pasteId)).run();
+  } catch {}
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function consumeUserRateLimit(userId) {
