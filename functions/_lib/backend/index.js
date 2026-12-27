@@ -1625,11 +1625,8 @@ async function retryPendingPasteQuotaRegistrations() {
     .filter(([, record]) => record && record.webPasteQuotaBonusPending === true)
     .map(([userId]) => userId)
     .slice(0, 10);
-    let registered = 0;
-    for (const userId of pending) {
-      if (await notifyPasteQuotaRegistration(userId)) registered += 1;
-    }
-    return registered;
+    const results = await Promise.all(pending.map(userId => notifyPasteQuotaRegistration(userId)));
+    return results.filter(Boolean).length;
   } finally {
     pasteQuotaRetryRunning = false;
   }
@@ -1847,7 +1844,9 @@ async function start() {
   if (migratedUsers > 0) console.log('Existing verified users initialized with starter credits: ' + migratedUsers);
   const dailyGranted = await grantDueDailyCredits();
   if (dailyGranted > 0) console.log('Daily credits granted during startup: ' + dailyGranted);
-  await retryPendingPasteQuotaRegistrations().catch(error => console.error('Pending raw-link bonus sync failed:', error?.stack || error));
+  void retryPendingPasteQuotaRegistrations().then(total => {
+    if (total > 0) console.log('Pending raw-link bonuses synchronized: ' + total);
+  }).catch(error => console.error('Pending raw-link bonus sync failed:', error?.stack || error));
   setInterval(() => {
     grantDueDailyCredits().then(total => {
       if (total > 0) console.log('Daily credits granted: ' + total);
