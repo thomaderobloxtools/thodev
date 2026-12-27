@@ -502,6 +502,7 @@ async function runFallbackFlow(browser) {
     return status?.classList.contains('visible') && status.textContent.trim() === 'Copied';
   }, null, { timeout: 3000 });
   await page.waitForFunction(() => !document.querySelector('#raw-link-copy-status')?.classList.contains('visible'), null, { timeout: 4000 });
+  await page.locator('#raw-link-close').click();
 
   await page.locator('#raw-link-history-button').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-history-overlay')?.hidden === false);
