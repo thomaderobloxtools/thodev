@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createDiscordSessionCookie } from '../../_lib/discord-auth.js';
+import { createDiscordSessionCookie } from '../../discord-auth.js';
 import {
   consumePasteLinkQuota,
   grantPasteLinkBonusRefill,
@@ -255,11 +255,11 @@ try {
     env
   });
   assert.equal(limitResponse.status, 429);
-  assert.ok(deletePasteCalls >= 1, 'A Pastefy paste created during a concurrent quota race should be deleted.');
+  assert.equal(deletePasteCalls, 0, 'An exhausted quota should be rejected before creating another Pastefy paste.');
   const finalQuota = await readPasteLinkQuota(database, USER_ID);
   assert.equal(finalQuota.remaining, 0);
   assert.equal(finalQuota.bonusRefillAvailable, false);
-  assert.ok(createPasteCalls >= 22);
+  assert.equal(createPasteCalls, 21, 'Pastefy should only be called for successful and failed-without-charge attempts.');
   process.stdout.write('PASS Pastefy raw link creation, signed session, one-time bot bonus, 24-hour quota, failure refund and overflow cleanup\n');
 } finally {
   globalThis.fetch = originalFetch;
