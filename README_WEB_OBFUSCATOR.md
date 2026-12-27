@@ -51,11 +51,11 @@ The editor publishes the exact obfuscated output as an unlisted Pastefy raw URL.
 
 ### Required Cloudflare setup
 
-1. Use the existing D1 database configured as `PASTE_QUOTA_DB`.
-2. Run the updated `migrations/0001_paste_link_quota.sql` in the D1 Console. It is safe to run again: the quota table and indexes use `IF NOT EXISTS`; the updated script also creates the new `paste_link_history` table and its indexes.
+1. Keep the existing D1 database binding named `PASTE_QUOTA_DB`. It was already used for the 10-link quota table.
+2. No D1 Console SQL command is needed for this update. On first use of duplicate detection, history, or raw-link creation, the Pages Function automatically creates `paste_link_history` and its indexes with idempotent `CREATE ... IF NOT EXISTS` statements. The initialization runs once per active Pages isolate and can safely retry after transient D1 errors.
 3. Ensure `KEY_PASTEFY` is configured as a server-side Secret in the Pages project's **Settings → Variables and Secrets**.
 4. Ensure the existing `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. Raw-link creation uses a dedicated Turnstile action, `thodev_raw_link`, and sends each token to Cloudflare Siteverify. The raw-link token is not the 2-hour obfuscation verification cookie and is checked again for every creation.
-5. After changing the Pages source or variables, allow the new GitHub-connected Production deployment to finish.
+5. Future GitHub-connected deployments do not require a manual SQL rerun for this history table. Only a new schema feature that explicitly adds new tables/columns will need its own migration or automatic initializer.
 
 The history and duplicate-check APIs are authenticated with the current Discord web session and only return the signed-in user's records. Duplicate detection compares a SHA-256 fingerprint of the current output. If the same output was published before, the user is shown the previous raw URL and can cancel or choose to create another; a new Turnstile check is required before the new paste is sent to Pastefy.
 
