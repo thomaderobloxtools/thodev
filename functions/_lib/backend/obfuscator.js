@@ -4687,7 +4687,7 @@ function replaceRuntimeTypeLiterals(source) {
 
 function renameSymbols(src) {
   const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
-  const gl = new Set(['loadstring', 'load', 'getfenv', '_ENV', '_G']);
+  const gl = new Set(['loadstring', 'load', 'getfenv', 'string', '_ENV', '_G']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {

@@ -1015,6 +1015,8 @@ try {
     assert.ok(progressValues.every((value, index) => index === 0 || value >= progressValues[index - 1]), testCase.name + ': progress must be monotonic');
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
+    assert.ok(output.includes('string.char(0x'),
+      testCase.name + ': hexadecimal byte groups must call the standard string library');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
     const sealFields = ['Order', 'Vector', 'Weights', 'Text'];
     const sealExpressions = new Map();
