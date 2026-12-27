@@ -124,7 +124,14 @@ let creditState = null;
 let creditWriteChain = Promise.resolve();
 
 function createEmptyCreditRecord() {
-  return { balance: 0, starterGrantedAt: null, lastDailyGrantAt: null, reservations: {} };
+  return {
+    balance: 0,
+    starterGrantedAt: null,
+    lastDailyGrantAt: null,
+    reservations: {},
+    webPasteQuotaBonusPending: false,
+    webPasteQuotaBonusRegisteredAt: null
+  };
 }
 
 function getCreditRecord(state, userId) {
@@ -180,6 +187,10 @@ async function loadCreditState() {
         lastDailyGrantAt: typeof value.lastDailyGrantAt === 'string'
           ? value.lastDailyGrantAt
           : starterGrantedAt,
+        webPasteQuotaBonusPending: value.webPasteQuotaBonusPending === true,
+        webPasteQuotaBonusRegisteredAt: typeof value.webPasteQuotaBonusRegisteredAt === 'string'
+          ? value.webPasteQuotaBonusRegisteredAt
+          : null,
         reservations
       };
     }
@@ -242,6 +253,7 @@ async function grantStarterCredits(userId) {
     record.balance = Math.min(MAX_CREDIT_BALANCE, record.balance + STARTER_CREDITS);
     record.starterGrantedAt = now;
     record.lastDailyGrantAt = now;
+    record.webPasteQuotaBonusPending = true;
     return { granted: true, balance: getAvailableCreditBalance(record) };
   });
 }
@@ -1545,6 +1557,81 @@ async function handleStopButton(interaction) {
   return true;
 }
 
+async function notifyPasteQuotaRegistration(userId) {
+  const secret = String(process.env.PASTE_QUOTA_GRANT_SECRET || '');
+  if (secret.length < 32) return false;
+
+  const baseUrl = String(process.env.TDEV_WEB_BASE_URL || 'https://thodev.site').trim();
+  let endpoint;
+  try {
+    const base = new URL(baseUrl);
+    if (base.protocol !== 'https:' || !['thodev.site', 'www.thodev.site'].includes(base.hostname)) {
+      throw new Error('The web origin is not allowed.');
+    }
+    endpoint = new URL('/api/paste-link/register', base.origin).toString();
+  } catch {
+    console.error('Raw link bonus registration has an invalid TDEV_WEB_BASE_URL.');
+    return false;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + secret,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({ userId: String(userId) }),
+      signal: controller.signal
+    });
+    if (!response.ok) {
+      console.error('Raw link bonus registration failed with HTTP ' + response.status + '.');
+      return false;
+    }
+    await markPasteQuotaBonusRegistered(userId);
+    return true;
+  } catch (error) {
+    console.error('Raw link bonus registration failed:', error?.message || error);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function markPasteQuotaBonusRegistered(userId) {
+  return updateCreditState(state => {
+    const record = state.users[String(userId)];
+    if (!record || !record.webPasteQuotaBonusPending) return false;
+    record.webPasteQuotaBonusPending = false;
+    record.webPasteQuotaBonusRegisteredAt = new Date().toISOString();
+    return true;
+  });
+}
+
+let pasteQuotaRetryRunning = false;
+
+async function retryPendingPasteQuotaRegistrations() {
+  if (pasteQuotaRetryRunning) return 0;
+  pasteQuotaRetryRunning = true;
+  try {
+  const secret = String(process.env.PASTE_QUOTA_GRANT_SECRET || '');
+  if (secret.length < 32) return 0;
+  await creditWriteChain;
+  const state = await loadCreditState();
+  const pending = Object.entries(state.users)
+    .filter(([, record]) => record && record.webPasteQuotaBonusPending === true)
+    .map(([userId]) => userId)
+    .slice(0, 10);
+    const results = await Promise.all(pending.map(userId => notifyPasteQuotaRegistration(userId)));
+    return results.filter(Boolean).length;
+  } finally {
+    pasteQuotaRetryRunning = false;
+  }
+}
+
 async function handleTosButton(interaction) {
   if (!interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) return false;
   const [, action, ownerId] = interaction.customId.split(':');
@@ -1573,6 +1660,7 @@ async function handleTosButton(interaction) {
         )],
         components: []
       });
+      if (starter.granted) void notifyPasteQuotaRegistration(interaction.user.id);
     } catch (error) {
       console.error('ToS acceptance could not be saved:', error?.stack || error);
       await interaction.reply({
@@ -1756,10 +1844,16 @@ async function start() {
   if (migratedUsers > 0) console.log('Existing verified users initialized with starter credits: ' + migratedUsers);
   const dailyGranted = await grantDueDailyCredits();
   if (dailyGranted > 0) console.log('Daily credits granted during startup: ' + dailyGranted);
+  void retryPendingPasteQuotaRegistrations().then(total => {
+    if (total > 0) console.log('Pending raw-link bonuses synchronized: ' + total);
+  }).catch(error => console.error('Pending raw-link bonus sync failed:', error?.stack || error));
   setInterval(() => {
     grantDueDailyCredits().then(total => {
       if (total > 0) console.log('Daily credits granted: ' + total);
     }).catch(error => console.error('Daily credit grant failed:', error?.stack || error));
+    retryPendingPasteQuotaRegistrations().then(total => {
+      if (total > 0) console.log('Pending raw-link bonuses synchronized: ' + total);
+    }).catch(error => console.error('Pending raw-link bonus sync failed:', error?.stack || error));
   }, DAILY_CREDIT_CHECK_INTERVAL_MS).unref?.();
   await registerCommands();
   await client.login(DISCORD_TOKEN);

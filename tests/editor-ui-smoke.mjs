@@ -32,6 +32,9 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+const rawLinkQuota = { used: 0 };
+const rawLinkRequests = [];
+
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', ORIGIN);
   const pathname = decodeURIComponent(url.pathname);
@@ -53,6 +56,36 @@ const server = createServer(async (request, response) => {
     });
     return;
   }
+  if (pathname === '/api/paste-link/quota' && request.method === 'GET') {
+    sendJson(response, 200, {
+      limit: 10, used: rawLinkQuota.used, remaining: 10 - rawLinkQuota.used,
+      resetAt: null, bonusRefillAvailable: true, bonusRefillUsed: false,
+      canGenerate: true
+    });
+    return;
+  }
+  if (pathname === '/api/paste-link/create' && request.method === 'POST') {
+    let content = '';
+    for await (const chunk of request) content += chunk;
+    rawLinkRequests.push({
+      title: decodeURIComponent(String(request.headers['x-paste-title'] || '')),
+      content
+    });
+    rawLinkQuota.used += 1;
+    sendJson(response, 201, {
+      ok: true,
+      url: 'https://pastefy.app/UiTestRaw123/raw',
+      pasteId: 'UiTestRaw123',
+      quota: {
+        limit: 10, used: rawLinkQuota.used, remaining: 10 - rawLinkQuota.used,
+        resetAt: null, bonusRefillAvailable: true, bonusRefillUsed: false,
+        canGenerate: true
+      },
+      bonusRefillUsed: false
+    });
+    return;
+  }
+
   if (pathname === '/api/obfuscate' && request.method === 'POST') {
     let body = '';
     for await (const chunk of request) body += chunk;
@@ -102,8 +135,17 @@ const server = createServer(async (request, response) => {
     });
     response.end(content);
   } catch {
-    response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    response.end('Not found');
+    try {
+      const page = await readFile(path.join(ROOT, '404.html'));
+      response.writeHead(404, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      response.end(page);
+    } catch {
+      response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      response.end('Not found');
+    }
   }
 });
 
@@ -149,6 +191,26 @@ async function mapMonacoPackage(context) {
   });
 }
 
+
+async function runNotFoundFlow(browser) {
+  const page = await browser.newPage();
+  const response = await page.goto(ORIGIN + '/abcxyz', { waitUntil: 'domcontentloaded' });
+  assert.equal(response?.status(), 404, 'Unknown paths should return HTTP 404.');
+  assert.equal(new URL(page.url()).pathname, '/abcxyz', 'The original unknown path must remain unchanged.');
+  assert.equal(await page.locator('h1').innerText(), "This page doesn't exist.");
+  assert.equal(await page.locator('a[href="/"]').innerText(), 'Back Home');
+  assert.equal(await page.locator('a[href="/editor/"]').innerText(), 'Editor');
+  await page.locator('a[href="/editor/"]').click();
+  assert.equal(new URL(page.url()).pathname, '/editor/');
+  await page.close();
+
+  const homePage = await browser.newPage();
+  const homeResponse = await homePage.goto(ORIGIN + '/another-missing-page', { waitUntil: 'domcontentloaded' });
+  assert.equal(homeResponse?.status(), 404);
+  await homePage.locator('a[href="/"]').click();
+  assert.equal(new URL(homePage.url()).pathname, '/');
+  await homePage.close();
+}
 
 async function runLandingAuthFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
@@ -339,7 +401,10 @@ async function runFallbackFlow(browser) {
   assert.ok(await page.locator('#rename-extension option[value=".luau"]').count());
   assert.equal(await page.locator('#rename-input').getAttribute('readonly'), '');
   assert.equal(await page.locator('#rename-input').inputValue(), 'Untitled');
-  await page.locator('#rename-extension').selectOption('.luau');
+  await page.locator('#rename-extension-trigger').click();
+  await page.locator('[data-rename-extension=".luau"]').click();
+  assert.equal(await page.locator('#rename-extension').inputValue(), '.luau');
+  assert.equal(await page.locator('#rename-extension-current').innerText(), '.luau');
   await page.locator('.dialog-confirm').click();
   assert.equal(await page.locator('#workspace-title').innerText(), 'Untitled.luau');
   assert.ok((await page.locator('#open-file-input').getAttribute('accept')).includes('.txt'));
@@ -365,6 +430,20 @@ async function runFallbackFlow(browser) {
   await page.locator('#obfuscate-button').click();
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
+  assert.equal(await page.locator('#raw-link-count').innerText(), '10/10');
+  assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
+  await page.locator('#generate-raw-link').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
+  assert.equal(await page.locator('#raw-link-title').innerText(), 'Raw link created');
+  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw123/raw');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '9/10');
+  assert.equal(rawLinkRequests.length, 1);
+  assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
+  assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
+  await page.locator('#copy-raw-link').click();
+  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw123/raw');
+  await page.locator('#raw-link-close').click();
+  assert.equal(await page.locator('#raw-link-overlay').isVisible(), false);
   await page.locator('#compiler-output').click();
   await page.locator('#compiler-runtime-trigger').click();
   await page.locator('[data-compiler-runtime-option="luau"]').click();
@@ -517,13 +596,14 @@ let browser;
 try {
   await serverReady;
   browser = await chromium.launch({ headless: true });
+  await runNotFoundFlow(browser);
   await runLandingAuthFlow(browser);
   await runWorkspaceRestoreFlow(browser);
   await runEmptyWorkspacePersistenceFlow(browser);
   await runDeletePersistsFlow(browser);
   await runFallbackFlow(browser);
   await runMonacoFlow(browser);
-  process.stdout.write('Editor UI smoke tests passed: landing auth, privacy page, filename extensions, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
+  process.stdout.write('Editor UI smoke tests passed: custom 404, landing auth, privacy page, Pastefy raw links, filename extension picker, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

@@ -59,6 +59,12 @@ print(finalResult)`;
     toastTimer: 0,
     busy: false,
     inputWordWrap: false,
+    rawLinkQuota: null,
+    rawLinkQuotaLoading: true,
+    rawLinkQuotaError: '',
+    rawLinkQuotaTimer: null,
+    rawLinkCreating: false,
+    rawLinkUrl: '',
     verificationResolve: null,
     verificationSiteKey: '',
     turnstileWidget: null,
@@ -99,7 +105,24 @@ print(finalResult)`;
     renameForm: $('rename-form'),
     renameInput: $('rename-input'),
     renameExtension: $('rename-extension'),
+    renameExtensionPicker: $('rename-extension-picker'),
+    renameExtensionTrigger: $('rename-extension-trigger'),
+    renameExtensionCurrent: $('rename-extension-current'),
+    renameExtensionMenu: $('rename-extension-menu'),
     renameError: $('rename-error'),
+    generateRawLink: $('generate-raw-link'),
+    rawLinkCount: $('raw-link-count'),
+    rawLinkBonus: $('raw-link-bonus'),
+    rawLinkOverlay: $('raw-link-overlay'),
+    rawLinkModalMark: $('raw-link-modal-mark'),
+    rawLinkTitle: $('raw-link-title'),
+    rawLinkMessage: $('raw-link-message'),
+    rawLinkSpinner: $('raw-link-spinner'),
+    rawLinkResult: $('raw-link-result'),
+    rawLinkUrl: $('raw-link-url'),
+    openRawLink: $('open-raw-link'),
+    copyRawLink: $('copy-raw-link'),
+    rawLinkClose: $('raw-link-close'),
     progressOverlay: $('progress-overlay'),
     progressStage: $('progress-stage'),
     progressFill: $('progress-fill'),
@@ -482,6 +505,7 @@ print(finalResult)`;
     elements.syntaxTools.hidden = !inputMode;
     elements.compilerButton.hidden = inputMode || !file || !file.output;
     window.__tdevCurrentOutput = file && file.output ? file.output : '';
+    updateRawLinkControls();
   }
 
   function render() {
@@ -540,10 +564,28 @@ print(finalResult)`;
     state.contextFileId = null;
   }
 
+  function syncExtensionPicker() {
+    if (!elements.renameExtension || !elements.renameExtensionCurrent || !elements.renameExtensionMenu) return;
+    const selected = elements.renameExtension.value || '.lua';
+    elements.renameExtensionCurrent.textContent = selected;
+    elements.renameExtensionMenu.querySelectorAll('[data-rename-extension]').forEach(option => {
+      const active = option.dataset.renameExtension === selected;
+      option.classList.toggle('selected', active);
+      option.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  function closeExtensionPicker() {
+    if (!elements.renameExtensionMenu || !elements.renameExtensionTrigger) return;
+    elements.renameExtensionMenu.hidden = true;
+    elements.renameExtensionTrigger.setAttribute('aria-expanded', 'false');
+  }
+
   function showFileNameDialog(file, title) {
     if (!file) return;
     state.renameFileId = file.id;
     closeContextMenu();
+    closeExtensionPicker();
     const extension = file.name.match(/\.(lua|luau|txt)$/i);
     elements.renameInput.value = file.name.replace(/\.(lua|luau|txt)$/i, '');
     elements.renameInput.readOnly = title === 'Name file';
@@ -551,11 +593,12 @@ print(finalResult)`;
     if (nameLabel) nameLabel.textContent = title === 'Name file' ? 'Current file name' : 'File name';
     elements.renameModal.classList.toggle('extension-only', title === 'Name file');
     elements.renameExtension.value = extension ? extension[0].toLowerCase() : '.lua';
+    syncExtensionPicker();
     $('rename-title').textContent = title;
     elements.renameError.hidden = true;
     elements.renameModal.hidden = false;
     window.setTimeout(() => {
-      if (elements.renameInput.readOnly) elements.renameExtension.focus();
+      if (elements.renameInput.readOnly) elements.renameExtensionTrigger.focus();
       else {
         elements.renameInput.focus();
         elements.renameInput.select();
@@ -579,6 +622,7 @@ print(finalResult)`;
 
   function closeRenameDialog() {
     elements.renameModal.hidden = true;
+    closeExtensionPicker();
     elements.renameInput.readOnly = false;
     elements.renameModal.classList.remove('extension-only');
     const nameLabel = elements.renameForm.querySelector('label[for="rename-input"]');
@@ -1127,6 +1171,157 @@ print(finalResult)`;
     URL.revokeObjectURL(url);
   }
 
+  function updateRawLinkControls() {
+    const file = activeFile();
+    const quota = state.rawLinkQuota;
+    const hasOutput = state.view === 'output' && !!file && !!file.output;
+    if (elements.generateRawLink) {
+      elements.generateRawLink.disabled = state.rawLinkQuotaLoading || state.rawLinkCreating ||
+        !hasOutput || !quota || !quota.canGenerate;
+    }
+    if (elements.rawLinkCount) {
+      elements.rawLinkCount.textContent = quota
+        ? String(quota.remaining) + '/' + String(quota.limit || 10)
+        : (state.rawLinkQuotaLoading ? '…/10' : '—/10');
+    }
+    if (elements.rawLinkBonus) {
+      let note = state.rawLinkQuotaError;
+      if (!note && quota?.bonusRefillAvailable) note = 'One free 10-use welcome refill is ready when your daily quota runs out.';
+      else if (!note && quota?.bonusRefillUsed) note = 'Your one-time welcome refill has been used.';
+      elements.rawLinkBonus.textContent = note;
+      elements.rawLinkBonus.hidden = !note;
+      elements.rawLinkBonus.classList.toggle('error', !!state.rawLinkQuotaError);
+    }
+  }
+
+  async function loadRawLinkQuota() {
+    state.rawLinkQuotaLoading = true;
+    state.rawLinkQuotaError = '';
+    updateRawLinkControls();
+    try {
+      const response = await fetch('/api/paste-link/quota', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch {}
+      if (!response.ok) throw new Error(payload.error || 'Could not load your raw link quota.');
+      state.rawLinkQuota = payload;
+    } catch (error) {
+      state.rawLinkQuota = null;
+      state.rawLinkQuotaError = error?.message || 'Raw link quota is temporarily unavailable.';
+    } finally {
+      state.rawLinkQuotaLoading = false;
+      updateRawLinkControls();
+      scheduleRawLinkQuotaRefresh();
+    }
+  }
+
+  function scheduleRawLinkQuotaRefresh() {
+    window.clearTimeout(state.rawLinkQuotaTimer);
+    state.rawLinkQuotaTimer = null;
+    const resetAt = Number(state.rawLinkQuota?.resetAt);
+    if (!Number.isSafeInteger(resetAt) || resetAt <= Date.now()) return;
+    const delay = Math.min(Math.max(250, resetAt - Date.now() + 300), 2147483647);
+    state.rawLinkQuotaTimer = window.setTimeout(() => {
+      state.rawLinkQuotaTimer = null;
+      void loadRawLinkQuota();
+    }, delay);
+  }
+
+  function showRawLinkModal(mode, message = '') {
+    elements.rawLinkOverlay.hidden = false;
+    elements.rawLinkResult.hidden = true;
+    elements.rawLinkSpinner.hidden = mode !== 'loading';
+    elements.rawLinkClose.hidden = mode === 'loading';
+    elements.rawLinkModalMark?.classList.toggle('error', mode === 'error');
+    elements.rawLinkTitle.textContent = mode === 'loading'
+      ? 'Generating raw link...'
+      : mode === 'success'
+        ? 'Raw link created'
+        : 'Could not generate raw link';
+    elements.rawLinkMessage.textContent = message || (mode === 'loading'
+      ? 'Sending the exact obfuscated output to Pastefy.'
+      : mode === 'success'
+        ? 'Your output is now available as a direct raw URL.'
+        : 'The request could not be completed. Your quota was not used if Pastefy did not create a paste.');
+  }
+
+  function closeRawLinkModal() {
+    if (state.rawLinkCreating) return;
+    elements.rawLinkOverlay.hidden = true;
+  }
+
+  async function generateRawLink() {
+    const file = activeFile();
+    if (!file || !file.output || state.view !== 'output' || state.rawLinkCreating) return;
+    if (!state.rawLinkQuota || !state.rawLinkQuota.canGenerate) {
+      showToast('Your raw link quota is not available. Refreshing quota...', true);
+      await loadRawLinkQuota();
+      return;
+    }
+
+    state.rawLinkCreating = true;
+    state.rawLinkUrl = '';
+    showRawLinkModal('loading');
+    updateRawLinkControls();
+
+    try {
+      const baseName = file.name.replace(/\.(lua|luau|txt)$/i, '');
+      const response = await fetch('/api/paste-link/create', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+          'X-Paste-Title': encodeURIComponent(baseName + '.obfuscated.lua')
+        },
+        body: file.output
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch {}
+      if (payload.quota) state.rawLinkQuota = payload.quota;
+      if (!response.ok || !payload.ok || typeof payload.url !== 'string') {
+        throw new Error(payload.error || 'Pastefy did not return a raw link.');
+      }
+
+      state.rawLinkUrl = payload.url;
+      elements.rawLinkUrl.value = payload.url;
+      elements.openRawLink.href = payload.url;
+      elements.openRawLink.hidden = false;
+      elements.rawLinkResult.hidden = false;
+      elements.rawLinkSpinner.hidden = true;
+      elements.rawLinkClose.hidden = false;
+      elements.rawLinkTitle.textContent = 'Raw link created';
+      elements.rawLinkMessage.textContent = 'Your output is now available as a direct raw URL.';
+      showToast('Raw link created successfully.');
+    } catch (error) {
+      elements.rawLinkSpinner.hidden = true;
+      elements.rawLinkResult.hidden = true;
+      elements.rawLinkClose.hidden = false;
+      elements.rawLinkTitle.textContent = 'Could not generate raw link';
+      elements.rawLinkMessage.textContent = error?.message || 'The request failed. Please try again.';
+    } finally {
+      state.rawLinkCreating = false;
+      updateRawLinkControls();
+      scheduleRawLinkQuotaRefresh();
+    }
+  }
+
+  async function copyRawLink() {
+    const value = state.rawLinkUrl || elements.rawLinkUrl.value;
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      showToast('Raw link copied to clipboard.');
+    } catch {
+      elements.rawLinkUrl.focus();
+      elements.rawLinkUrl.select();
+      const copied = document.execCommand('copy');
+      showToast(copied ? 'Raw link copied to clipboard.' : 'Could not copy the raw link.', !copied);
+    }
+  }
+
   function registerLanguage(monaco, id, isLuau) {
     monaco.languages.register({ id });
     const keywords = ['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while'];
@@ -1457,6 +1652,48 @@ print(finalResult)`;
   });
 
   elements.openFileInput.addEventListener('change', openLocalFile);
+  elements.renameExtensionTrigger.addEventListener('click', () => {
+    const open = elements.renameExtensionMenu.hidden;
+    elements.renameExtensionMenu.hidden = !open;
+    elements.renameExtensionTrigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      syncExtensionPicker();
+      elements.renameExtensionMenu.querySelector('[aria-selected="true"]')?.focus();
+    }
+  });
+  elements.renameExtensionMenu.querySelectorAll('[data-rename-extension]').forEach(option => {
+    option.addEventListener('click', () => {
+      elements.renameExtension.value = option.dataset.renameExtension;
+      syncExtensionPicker();
+      closeExtensionPicker();
+      elements.renameExtensionTrigger.focus();
+    });
+    option.addEventListener('keydown', event => {
+      const options = [...elements.renameExtensionMenu.querySelectorAll('[data-rename-extension]')];
+      const index = options.indexOf(option);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const next = (index + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length;
+        options[next]?.focus();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeExtensionPicker();
+        elements.renameExtensionTrigger.focus();
+      }
+    });
+  });
+  elements.renameExtensionTrigger.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      elements.renameExtensionTrigger.click();
+    }
+  });
+  $('generate-raw-link').addEventListener('click', generateRawLink);
+  elements.rawLinkClose.addEventListener('click', closeRawLinkModal);
+  elements.copyRawLink.addEventListener('click', copyRawLink);
+  elements.rawLinkOverlay.addEventListener('click', event => {
+    if (event.target === elements.rawLinkOverlay) closeRawLinkModal();
+  });
   elements.verificationRetry.addEventListener('click', () => {
     if (state.turnstileWidget !== null && window.turnstile) {
       elements.verificationRetry.hidden = true;
@@ -1495,6 +1732,7 @@ print(finalResult)`;
     if (event.target === elements.renameModal) closeRenameDialog();
   });
   document.addEventListener('click', event => {
+    if (!elements.renameExtensionPicker.contains(event.target)) closeExtensionPicker();
     if (!elements.contextMenu.hidden && !elements.contextMenu.contains(event.target)) closeContextMenu();
     if (!elements.menuBar.contains(event.target)) {
       closeMenus();
@@ -1509,6 +1747,8 @@ print(finalResult)`;
       return;
     }
     if (event.key === 'Escape') {
+      if (!elements.rawLinkOverlay.hidden) closeRawLinkModal();
+      closeExtensionPicker();
       closeContextMenu();
       closeRenameDialog();
       closeMenus();
@@ -1533,6 +1773,7 @@ print(finalResult)`;
   window.addEventListener('resize', closeContextMenu);
   window.addEventListener('beforeunload', () => {
     window.clearTimeout(state.diagnosticsTimer);
+    window.clearTimeout(state.rawLinkQuotaTimer);
     state.diagnosticsWorker?.terminate();
   });
 
@@ -1551,6 +1792,14 @@ print(finalResult)`;
   setSidebarCollapsed(false);
   activateFallback();
   void restoreWorkspace();
+  void loadRawLinkQuota();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !state.rawLinkCreating) void loadRawLinkQuota();
+  });
+  window.addEventListener('focus', () => {
+    if (!document.hidden && !state.rawLinkCreating) void loadRawLinkQuota();
+  });
+  syncExtensionPicker();
   loadMonacoAsync();
   fetch('/api/health').then(response => response.ok ? response.json() : null).then(status => {
     if (!status || !status.ok) return;
