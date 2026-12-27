@@ -1098,9 +1098,9 @@ try {
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
     assert.ok(/end\)\(\.\.\.\)$/.test(outputLines[2]), testCase.name + ': outer return wrapper is not closed correctly');
-    assert.ok(!/\\w+\\[11\\]\\[\\w+\\]/.test(runtimeCodeWithoutStrings),
+    assert.ok(!/\w+\[11\]\[\w+\]/.test(runtimeCodeWithoutStrings),
       testCase.name + ': constant-pool storage must not use the legacy fixed p[11] lookup');
-    assert.ok(!/\\breturn\\s+\\w+\\(\\s*\\w+\\s*,\\s*\\{\\s*\\}\\s*,\\s*\\{\\s*\\}\\s*,/.test(runtimeCodeWithoutStrings),
+    assert.ok(!/\breturn\s+\w+\(\s*\w+\s*,\s*\{\s*\}\s*,\s*\{\s*\}\s*,/.test(runtimeCodeWithoutStrings),
       testCase.name + ': VM entry must not expose the legacy direct-return capture signature');
     const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[2]);
     assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
