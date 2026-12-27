@@ -175,6 +175,67 @@ async function runLandingAuthFlow(browser) {
   await context.close();
 }
 
+
+async function seedWorkspace(context, record) {
+  const page = await context.newPage();
+  await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
+  await page.evaluate(value => new Promise((resolve, reject) => {
+    const request = indexedDB.open('thodev-obf-workspace', 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('sessions')) request.result.createObjectStore('sessions');
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('sessions', 'readwrite');
+      transaction.objectStore('sessions').put(value, 'current');
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    };
+  }), record);
+  await page.close();
+}
+
+async function runWorkspaceRestoreFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const savedSource = 'print("saved workspace source")';
+  await seedWorkspace(context, {
+    files: [{ id: 'saved-file-1', name: 'Saved.lua', source: savedSource }],
+    activeId: 'saved-file-1',
+    savedAt: Date.now()
+  });
+  const page = await context.newPage();
+  await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
+  const fallback = page.locator('#editor-fallback');
+  assert.equal(await fallback.inputValue(), '', 'No embedded sample or transient source should be present while IndexedDB restores.');
+  await page.waitForFunction(expected => {
+    const editor = document.querySelector('#editor-fallback');
+    return editor && editor.value === expected;
+  }, savedSource, { timeout: 5000 });
+  assert.equal(await fallback.inputValue(), savedSource, 'Saved workspace source should replace the empty initial editor.');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  assert.equal(await fallback.inputValue(), '', 'Reload must not render a built-in sample before saved data is ready.');
+  await page.waitForFunction(expected => document.querySelector('#editor-fallback')?.value === expected, savedSource, { timeout: 5000 });
+  assert.equal(await fallback.inputValue(), savedSource, 'Saved source should restore after refresh.');
+  await context.close();
+}
+
+async function runEmptyWorkspacePersistenceFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await seedWorkspace(context, { files: [], activeId: null, savedAt: Date.now() });
+  const page = await context.newPage();
+  await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('#editor-fallback').inputValue(), '', 'An intentionally empty workspace must not receive the default sample.');
+  assert.equal(await page.locator('#empty-state').isVisible(), true, 'Empty workspace should show the empty state.');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('#editor-fallback').inputValue(), '', 'An empty workspace must remain empty after refresh.');
+  assert.equal(await page.locator('#empty-state').isVisible(), true, 'Empty workspace should remain in the empty state after refresh.');
+  await context.close();
+}
+
 async function runFallbackFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const pageErrors = [];
@@ -225,10 +286,11 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#rename-extension').inputValue(), '.lua', 'Name File should default to .lua');
   assert.ok(await page.locator('#rename-extension option[value=".txt"]').count());
   assert.ok(await page.locator('#rename-extension option[value=".luau"]').count());
-  await page.locator('#rename-input').fill('EditorSmoke');
+  assert.equal(await page.locator('#rename-input').getAttribute('readonly'), '');
+  assert.equal(await page.locator('#rename-input').inputValue(), 'Untitled');
   await page.locator('#rename-extension').selectOption('.luau');
   await page.locator('.dialog-confirm').click();
-  assert.equal(await page.locator('#workspace-title').innerText(), 'EditorSmoke.luau');
+  assert.equal(await page.locator('#workspace-title').innerText(), 'Untitled.luau');
   assert.ok((await page.locator('#open-file-input').getAttribute('accept')).includes('.txt'));
 
   await page.locator('[data-syntax-trigger]').click();
@@ -325,7 +387,8 @@ async function runMonacoFlow(browser) {
     return { inset: lineRect.left - marginRect.left, transform };
   });
   assert.ok(gutterInset && gutterInset.inset >= 2, 'Line numbers should be inset from the editor frame edge. ' + JSON.stringify(gutterInset));
-  assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 4, 0\)/, 'Gutter should apply the requested 4px inset.');
+  assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 0, 0\)/, 'Gutter should not be pushed inward by the previous 4px offset.');
+  assert.ok(gutterInset.inset <= 2, 'Line numbers should retain more space for the code viewport. ' + JSON.stringify(gutterInset));
   const activeStylesheet = await page.evaluate(() => {
     const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(item => item.href.includes('/assets/css/editor/styles.'));
     if (!link) return null;
@@ -404,6 +467,8 @@ try {
   await serverReady;
   browser = await chromium.launch({ headless: true });
   await runLandingAuthFlow(browser);
+  await runWorkspaceRestoreFlow(browser);
+  await runEmptyWorkspacePersistenceFlow(browser);
   await runFallbackFlow(browser);
   await runMonacoFlow(browser);
   process.stdout.write('Editor UI smoke tests passed: landing auth, privacy page, filename extensions, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
