@@ -1025,7 +1025,7 @@ try {
       const match = output.match(new RegExp('local __seal' + field + 'Bytes=([^;]+);'));
       assert.ok(match, testCase.name + ': prefix seal ' + field + ' bytes are missing');
       sealExpressions.set(field, match[1]);
-      const decimalCount = [...match[1].matchAll(/\\\\[0-9]{3}/g)].length;
+      const decimalCount = [...match[1].matchAll(new RegExp(String.fromCharCode(92) + '[0-9]{3}', 'g'))].length;
       const hexCount = [...match[1].matchAll(/0x[0-9a-f]{2}/gi)].length;
       representedSealBytes += decimalCount + hexCount;
       decimalSealBytes += decimalCount;
