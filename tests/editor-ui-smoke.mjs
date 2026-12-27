@@ -65,10 +65,12 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (pathname === '/api/paste-link/create' && request.method === 'POST') {
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    const payload = JSON.parse(body);
-    rawLinkRequests.push(payload);
+    let content = '';
+    for await (const chunk of request) content += chunk;
+    rawLinkRequests.push({
+      title: decodeURIComponent(String(request.headers['x-paste-title'] || '')),
+      content
+    });
     rawLinkQuota.used += 1;
     sendJson(response, 201, {
       ok: true,
