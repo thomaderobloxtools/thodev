@@ -25,23 +25,27 @@ export async function onRequestPost({ request, env = {} }) {
   if (!apiKey) return json({ error: 'Pastefy API is not configured on the server.', code: 'pastefy_not_configured' }, 503);
   if (!env.PASTE_QUOTA_DB) return json({ error: 'Raw link quota storage is not configured.', code: 'quota_storage_unavailable' }, 503);
 
-  if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
-    return json({ error: 'Content-Type must be application/json.' }, 415);
+  if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'text/plain') {
+    return json({ error: 'Content-Type must be text/plain.' }, 415);
   }
 
-  let body;
+  let content;
   try {
-    body = await readJsonBody(request, MAX_CONTENT_BYTES + 4096);
+    content = await readTextBody(request, MAX_CONTENT_BYTES);
   } catch (error) {
-    return json({ error: error.status === 413 ? error.message : 'The raw link request is invalid.' }, error.status || 400);
+    return json({ error: error.status === 413 ? error.message : 'The raw link request is invalid UTF-8.' }, error.status || 400);
   }
-
-  const content = body && body.content;
-  if (typeof content !== 'string' || !content.length) return json({ error: 'There is no obfuscated output to publish.' }, 400);
+  if (!content.length) return json({ error: 'There is no obfuscated output to publish.' }, 400);
   const contentBytes = encoder.encode(content).byteLength;
   if (contentBytes > MAX_CONTENT_BYTES) return json({ error: 'The output is too large for a Pastefy raw link.' }, 413);
 
-  const title = normalizeTitle(body.title);
+  let requestedTitle = request.headers.get('X-Paste-Title') || 'obfuscated.lua';
+  try {
+    requestedTitle = decodeURIComponent(requestedTitle);
+  } catch {
+    return json({ error: 'The raw link title header is invalid.' }, 400);
+  }
+  const title = normalizeTitle(requestedTitle);
   if (!consumeUserRateLimit(session.user.id)) {
     return json({ error: 'Too many raw link requests. Please try again in one minute.', code: 'rate_limited' }, 429);
   }
@@ -201,14 +205,14 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function readJsonBody(request, maximumBytes) {
+async function readTextBody(request, maximumBytes) {
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > maximumBytes) {
     const error = new Error('Request exceeds the size limit.');
     error.status = 413;
     throw error;
   }
-  if (!request.body) return {};
+  if (!request.body) return '';
   const reader = request.body.getReader();
   const chunks = [];
   let total = 0;
@@ -234,11 +238,7 @@ async function readJsonBody(request, maximumBytes) {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    throw new Error('The raw link request is invalid JSON.');
-  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 function json(data, status) {
