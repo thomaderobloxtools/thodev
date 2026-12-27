@@ -1,5 +1,5 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
-import { readPasteLinkQuota, isDiscordUserId } from '../../_lib/paste-link-quota.js';
+import { readPasteLinkQuota } from '../../_lib/paste-link-quota.js';
 
 const HISTORY_LIMIT = 100;
 
