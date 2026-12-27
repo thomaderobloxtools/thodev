@@ -65,6 +65,9 @@ print(finalResult)`;
     rawLinkQuotaTimer: null,
     rawLinkCreating: false,
     rawLinkUrl: '',
+    rawLinkPending: null,
+    rawLinkVerificationWidget: null,
+    rawLinkCopyTimer: 0,
     verificationResolve: null,
     verificationSiteKey: '',
     turnstileWidget: null,
@@ -112,6 +115,23 @@ print(finalResult)`;
     renameError: $('rename-error'),
     generateRawLink: $('generate-raw-link'),
     rawLinkCount: $('raw-link-count'),
+    rawLinkHistoryButton: $('raw-link-history-button'),
+    rawLinkHistoryOverlay: $('raw-link-history-overlay'),
+    rawLinkHistoryList: $('raw-link-history-list'),
+    rawLinkHistoryCount: $('raw-link-history-count'),
+    rawLinkHistoryRefresh: $('raw-link-history-refresh'),
+    rawLinkHistoryClose: $('raw-link-history-close'),
+    rawLinkDuplicateOverlay: $('raw-link-duplicate-overlay'),
+    rawLinkDuplicateUrl: $('raw-link-duplicate-url'),
+    rawLinkDuplicateOpen: $('raw-link-duplicate-open'),
+    rawLinkDuplicateDate: $('raw-link-duplicate-date'),
+    rawLinkDuplicateCancel: $('raw-link-duplicate-cancel'),
+    rawLinkDuplicateConfirm: $('raw-link-duplicate-confirm'),
+    rawLinkVerificationOverlay: $('raw-link-verification-overlay'),
+    rawLinkVerificationMessage: $('raw-link-verification-message'),
+    rawLinkTurnstileWidget: $('raw-link-turnstile-widget'),
+    rawLinkVerificationRetry: $('raw-link-verification-retry'),
+    rawLinkVerificationCancel: $('raw-link-verification-cancel'),
     rawLinkOverlay: $('raw-link-overlay'),
     rawLinkModalMark: $('raw-link-modal-mark'),
     rawLinkTitle: $('raw-link-title'),
@@ -119,6 +139,7 @@ print(finalResult)`;
     rawLinkSpinner: $('raw-link-spinner'),
     rawLinkResult: $('raw-link-result'),
     rawLinkUrl: $('raw-link-url'),
+    rawLinkCopyStatus: $('raw-link-copy-status'),
     openRawLink: $('open-raw-link'),
     copyRawLink: $('copy-raw-link'),
     rawLinkClose: $('raw-link-close'),
@@ -1176,7 +1197,7 @@ print(finalResult)`;
     const hasOutput = state.view === 'output' && !!file && !!file.output;
     if (elements.generateRawLink) {
       elements.generateRawLink.disabled = state.rawLinkQuotaLoading || state.rawLinkCreating ||
-        !hasOutput || !quota || !quota.canGenerate;
+        !hasOutput || !quota || Number(quota.remaining) <= 0;
     }
     if (elements.rawLinkCount) {
       elements.rawLinkCount.textContent = quota
@@ -1244,10 +1265,15 @@ print(finalResult)`;
     elements.rawLinkOverlay.hidden = true;
   }
 
+  async function fingerprintOutput(value) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value)));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
   async function generateRawLink() {
     const file = activeFile();
     if (!file || !file.output || state.view !== 'output' || state.rawLinkCreating) return;
-    if (!state.rawLinkQuota || !state.rawLinkQuota.canGenerate) {
+    if (!state.rawLinkQuota || Number(state.rawLinkQuota.remaining) <= 0) {
       showToast('Your raw link quota is not available. Refreshing quota...', true);
       await loadRawLinkQuota();
       return;
@@ -1255,28 +1281,168 @@ print(finalResult)`;
 
     state.rawLinkCreating = true;
     state.rawLinkUrl = '';
-    showRawLinkModal('loading');
+    state.rawLinkPending = {
+      fileId: file.id,
+      output: String(file.output),
+      title: file.name.replace(/\.(lua|luau|txt)$/i, '') + '.obfuscated.lua',
+      hash: '',
+      allowDuplicate: false
+    };
     updateRawLinkControls();
 
     try {
-      const baseName = file.name.replace(/\.(lua|luau|txt)$/i, '');
+      state.rawLinkPending.hash = await fingerprintOutput(state.rawLinkPending.output);
+      const response = await fetch('/api/paste-link/quota?hash=' + encodeURIComponent(state.rawLinkPending.hash), {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch {}
+      if (!response.ok) throw new Error(payload.error || 'Could not check your raw-link history.');
+      if (payload.duplicate) {
+        state.rawLinkCreating = false;
+        updateRawLinkControls();
+        showRawLinkDuplicate(payload.duplicate);
+        return;
+      }
+      await beginRawLinkVerification(false);
+    } catch (error) {
+      state.rawLinkCreating = false;
+      state.rawLinkPending = null;
+      updateRawLinkControls();
+      showToast(error?.message || 'Could not prepare the raw-link request.', true);
+    }
+  }
+
+  function isSafeRawLink(value) {
+    try {
+      const url = new URL(String(value || ''));
+      return url.protocol === 'https:' && url.hostname === 'pastefy.app' &&
+        !url.username && !url.password && !url.search && !url.hash && url.pathname.endsWith('/raw');
+    } catch {
+      return false;
+    }
+  }
+
+  function showRawLinkDuplicate(previous) {
+    if (!state.rawLinkPending || !previous || !isSafeRawLink(previous.url)) return;
+    elements.rawLinkDuplicateUrl.value = previous.url;
+    elements.rawLinkDuplicateOpen.href = previous.url;
+    elements.rawLinkDuplicateDate.textContent = Number(previous.createdAt)
+      ? 'Created: ' + new Date(Number(previous.createdAt)).toLocaleString()
+      : '';
+    elements.rawLinkDuplicateOverlay.hidden = false;
+  }
+
+  function closeRawLinkDuplicate() {
+    elements.rawLinkDuplicateOverlay.hidden = true;
+    state.rawLinkPending = null;
+  }
+
+  async function beginRawLinkVerification(allowDuplicate) {
+    if (!state.rawLinkPending) return;
+    state.rawLinkPending.allowDuplicate = allowDuplicate === true;
+    state.rawLinkCreating = true;
+    updateRawLinkControls();
+    elements.rawLinkVerificationOverlay.hidden = false;
+    elements.rawLinkVerificationMessage.textContent = 'Loading Cloudflare security verification...';
+    elements.rawLinkVerificationRetry.hidden = true;
+
+    try {
+      const response = await fetch('/api/turnstile-config', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      let config = {};
+      try { config = await response.json(); } catch {}
+      if (!response.ok || !config.enabled || !config.siteKey) {
+        throw new Error(config.error || 'Cloudflare security verification is not available.');
+      }
+
+      await loadTurnstileScript();
+      if (state.rawLinkVerificationWidget !== null && window.turnstile) {
+        window.turnstile.remove(state.rawLinkVerificationWidget);
+        state.rawLinkVerificationWidget = null;
+      }
+      elements.rawLinkTurnstileWidget.replaceChildren();
+      elements.rawLinkVerificationMessage.textContent =
+        'Complete this Cloudflare check to create your raw link. A new check is required for every link.';
+
+      state.rawLinkVerificationWidget = window.turnstile.render(elements.rawLinkTurnstileWidget, {
+        sitekey: config.siteKey,
+        action: 'thodev_raw_link',
+        theme: 'dark',
+        callback: token => {
+          const pending = state.rawLinkPending;
+          closeRawLinkVerification(false);
+          if (pending && token) void submitRawLink(pending, token);
+        },
+        'expired-callback': () => {
+          elements.rawLinkVerificationMessage.textContent = 'Verification expired. Complete the check again.';
+          elements.rawLinkVerificationRetry.hidden = false;
+        },
+        'error-callback': () => {
+          elements.rawLinkVerificationMessage.textContent = 'Verification could not be completed. Retry the check.';
+          elements.rawLinkVerificationRetry.hidden = false;
+          return true;
+        }
+      });
+    } catch (error) {
+      elements.rawLinkVerificationMessage.textContent = error?.message || 'Cloudflare verification is temporarily unavailable.';
+      elements.rawLinkVerificationRetry.hidden = false;
+    }
+  }
+
+  function closeRawLinkVerification(cancel = false) {
+    if (state.rawLinkVerificationWidget !== null && window.turnstile) {
+      try { window.turnstile.remove(state.rawLinkVerificationWidget); } catch {}
+    }
+    state.rawLinkVerificationWidget = null;
+    elements.rawLinkTurnstileWidget.replaceChildren();
+    elements.rawLinkVerificationOverlay.hidden = true;
+    if (cancel) {
+      state.rawLinkCreating = false;
+      state.rawLinkPending = null;
+      updateRawLinkControls();
+    }
+  }
+
+  async function submitRawLink(pending, token) {
+    showRawLinkModal('loading');
+    elements.rawLinkClose.hidden = true;
+
+    try {
       const response = await fetch('/api/paste-link/create', {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
-          'X-Paste-Title': encodeURIComponent(baseName + '.obfuscated.lua')
+          'X-Paste-Title': encodeURIComponent(pending.title),
+          'X-Turnstile-Token': token,
+          'X-Allow-Duplicate': pending.allowDuplicate ? 'true' : 'false'
         },
-        body: file.output
+        body: pending.output
       });
       let payload = {};
       try { payload = await response.json(); } catch {}
       if (payload.quota) state.rawLinkQuota = payload.quota;
-      if (!response.ok || !payload.ok || typeof payload.url !== 'string') {
-        throw new Error(payload.error || 'Pastefy did not return a raw link.');
+
+      if (response.status === 409 && payload.code === 'duplicate_output' && payload.previous) {
+        elements.rawLinkOverlay.hidden = true;
+        state.rawLinkCreating = false;
+        state.rawLinkPending = pending;
+        updateRawLinkControls();
+        showRawLinkDuplicate(payload.previous);
+        return;
+      }
+      if (!response.ok || !payload.ok || typeof payload.url !== 'string' || !isSafeRawLink(payload.url)) {
+        throw new Error(payload.error || 'Pastefy did not return a valid raw link.');
       }
 
       state.rawLinkUrl = payload.url;
+      state.rawLinkPending = null;
       elements.rawLinkUrl.value = payload.url;
       elements.openRawLink.href = payload.url;
       elements.openRawLink.hidden = false;
@@ -1299,18 +1465,96 @@ print(finalResult)`;
     }
   }
 
+  function showRawLinkCopyStatus(message, isError = false) {
+    elements.rawLinkCopyStatus.textContent = message;
+    elements.rawLinkCopyStatus.classList.toggle('error', isError);
+    elements.rawLinkCopyStatus.classList.add('visible');
+    window.clearTimeout(state.rawLinkCopyTimer);
+    state.rawLinkCopyTimer = window.setTimeout(() => {
+      elements.rawLinkCopyStatus.classList.remove('visible');
+      window.setTimeout(() => {
+        if (!elements.rawLinkCopyStatus.classList.contains('visible')) {
+          elements.rawLinkCopyStatus.textContent = '';
+        }
+      }, 260);
+    }, 2000);
+  }
+
   async function copyRawLink() {
     const value = state.rawLinkUrl || elements.rawLinkUrl.value;
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
-      showToast('Raw link copied to clipboard.');
+      showRawLinkCopyStatus('Copied');
     } catch {
       elements.rawLinkUrl.focus();
       elements.rawLinkUrl.select();
       const copied = document.execCommand('copy');
-      showToast(copied ? 'Raw link copied to clipboard.' : 'Could not copy the raw link.', !copied);
+      showRawLinkCopyStatus(copied ? 'Copied' : 'Copy failed', !copied);
     }
+  }
+
+  async function loadRawLinkHistory() {
+    elements.rawLinkHistoryCount.textContent = 'Loading history...';
+    elements.rawLinkHistoryList.replaceChildren();
+    try {
+      const response = await fetch('/api/paste-link/quota?history=1', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch {}
+      if (!response.ok || !Array.isArray(payload.items)) {
+        throw new Error(payload.error || 'Could not load raw-link history.');
+      }
+      const items = payload.items.filter(item => item && isSafeRawLink(item.url));
+      elements.rawLinkHistoryCount.textContent = items.length
+        ? String(items.length) + (items.length === 100 ? '+' : '') + ' saved links'
+        : 'No saved links yet';
+      if (!items.length) {
+        const empty = document.createElement('p');
+        empty.className = 'raw-link-history-empty';
+        empty.textContent = 'Raw links you create will appear here.';
+        elements.rawLinkHistoryList.appendChild(empty);
+        return;
+      }
+
+      for (const item of items) {
+        const row = document.createElement('article');
+        row.className = 'raw-link-history-item';
+        const meta = document.createElement('div');
+        meta.className = 'raw-link-history-meta';
+        const title = document.createElement('strong');
+        title.textContent = String(item.title || 'obfuscated.lua');
+        const date = document.createElement('span');
+        date.textContent = Number(item.createdAt) ? new Date(Number(item.createdAt)).toLocaleString() : '';
+        meta.append(title, date);
+        const link = document.createElement('a');
+        link.className = 'raw-link-history-open';
+        link.href = item.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Open raw ↗';
+        row.append(meta, link);
+        elements.rawLinkHistoryList.appendChild(row);
+      }
+    } catch (error) {
+      elements.rawLinkHistoryCount.textContent = 'History unavailable';
+      const notice = document.createElement('p');
+      notice.className = 'raw-link-history-empty error';
+      notice.textContent = error?.message || 'Could not load raw-link history.';
+      elements.rawLinkHistoryList.appendChild(notice);
+    }
+  }
+
+  function openRawLinkHistory() {
+    elements.rawLinkHistoryOverlay.hidden = false;
+    void loadRawLinkHistory();
+  }
+
+  function closeRawLinkHistory() {
+    elements.rawLinkHistoryOverlay.hidden = true;
   }
 
   function registerLanguage(monaco, id, isLuau) {
@@ -1680,6 +1924,27 @@ print(finalResult)`;
     }
   });
   $('generate-raw-link').addEventListener('click', generateRawLink);
+  elements.rawLinkHistoryButton.addEventListener('click', openRawLinkHistory);
+  elements.rawLinkHistoryRefresh.addEventListener('click', () => void loadRawLinkHistory());
+  elements.rawLinkHistoryClose.addEventListener('click', closeRawLinkHistory);
+  elements.rawLinkHistoryOverlay.addEventListener('click', event => {
+    if (event.target === elements.rawLinkHistoryOverlay) closeRawLinkHistory();
+  });
+  elements.rawLinkDuplicateCancel.addEventListener('click', closeRawLinkDuplicate);
+  elements.rawLinkDuplicateConfirm.addEventListener('click', () => {
+    elements.rawLinkDuplicateOverlay.hidden = true;
+    void beginRawLinkVerification(true);
+  });
+  elements.rawLinkDuplicateOverlay.addEventListener('click', event => {
+    if (event.target === elements.rawLinkDuplicateOverlay) closeRawLinkDuplicate();
+  });
+  elements.rawLinkVerificationRetry.addEventListener('click', () => {
+    void beginRawLinkVerification(state.rawLinkPending?.allowDuplicate === true);
+  });
+  elements.rawLinkVerificationCancel.addEventListener('click', () => closeRawLinkVerification(true));
+  elements.rawLinkVerificationOverlay.addEventListener('click', event => {
+    if (event.target === elements.rawLinkVerificationOverlay) closeRawLinkVerification(true);
+  });
   elements.rawLinkClose.addEventListener('click', closeRawLinkModal);
   elements.copyRawLink.addEventListener('click', copyRawLink);
   elements.rawLinkOverlay.addEventListener('click', event => {
@@ -1737,7 +2002,16 @@ print(finalResult)`;
       if (event.key === 'Escape') event.preventDefault();
       return;
     }
+    if (!elements.rawLinkVerificationOverlay.hidden) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRawLinkVerification(true);
+      }
+      return;
+    }
     if (event.key === 'Escape') {
+      if (!elements.rawLinkHistoryOverlay.hidden) closeRawLinkHistory();
+      if (!elements.rawLinkDuplicateOverlay.hidden) closeRawLinkDuplicate();
       if (!elements.rawLinkOverlay.hidden) closeRawLinkModal();
       closeExtensionPicker();
       closeContextMenu();
@@ -1765,6 +2039,7 @@ print(finalResult)`;
   window.addEventListener('beforeunload', () => {
     window.clearTimeout(state.diagnosticsTimer);
     window.clearTimeout(state.rawLinkQuotaTimer);
+    window.clearTimeout(state.rawLinkCopyTimer);
     state.diagnosticsWorker?.terminate();
   });
 
