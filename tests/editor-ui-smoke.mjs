@@ -436,7 +436,7 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw123/raw');
   assert.equal(await page.locator('#raw-link-count').innerText(), '9/10');
   assert.equal(rawLinkRequests.length, 1);
-  assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\\nprint("obfuscation flow works")');
+  assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
   assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
   await page.locator('#copy-raw-link').click();
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw123/raw');
