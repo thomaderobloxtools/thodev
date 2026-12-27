@@ -2700,8 +2700,7 @@ function luaDecimalByteString(value) {
     if (useHex && remaining >= 2) {
       const size = randomInteger(2, Math.min(4, remaining));
       const values = bytes.slice(offset, offset + size).map(byte => '0x' + byte.toString(16).padStart(2, '0'));
-      const stringLibrary = '((_ENV or _G)' + luaFragmentedKey('string') + ')';
-      parts.push(stringLibrary + luaFragmentedKey('char') + '(' + values.join(',') + ')');
+      parts.push('__sealStringChar(' + values.join(',') + ')');
       offset += size;
     } else {
       const size = Math.min(remaining, randomInteger(1, Math.min(3, remaining)));
@@ -4259,6 +4258,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
+    'local __SEAL_GETENV=getfenv;local __SEAL_ENV=(__SEAL_GETENV and __SEAL_GETENV(1)) or _ENV or _G;local __sealStringChar=(__SEAL_ENV' + luaFragmentedKey('string') + ')' + luaFragmentedKey('char'),
     'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
     'local __dispatchMul=' + encodeOpaqueInteger(dispatchMultiplier),
     'local __dispatchAdd=' + encodeOpaqueInteger(dispatchOffset),
@@ -4534,7 +4534,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     ...layer2,
     'end;return __INNER(...)',
     'end;return __MIDDLE(...)',
-    'end;return __OUTER(__CAPSULE(function(level) local __GETENV=getfenv;if __GETENV then return __GETENV(level) end end),...)'
+    'end;return __OUTER(__CAPSULE(function(level) return __SEAL_ENV end),...)'
   ].join(' ');
 
   let runtimeWithAliases = replaceLuaNumericLiteral(runtimeSrc, '4294967296.0', u32FloatName);

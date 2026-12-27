@@ -1018,19 +1018,22 @@ try {
     assert.ok(/0x[0-9a-f]{2}/i.test(output),
       testCase.name + ': hexadecimal byte groups must be present in the prefix seal');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
-    const hexSealBytes = [...output.matchAll(/0x[0-9a-f]{2}(?![0-9a-f])/gi)].length;
+    const sealCharCalls = [...output.matchAll(/__sealStringChar\\(([^)]*)\\)/g)].map(match => match[1]);
+    const hexSealBytes = sealCharCalls.reduce((total, call) =>
+      total + [...call.matchAll(/0x[0-9a-f]{2}(?![0-9a-f])/gi)].length, 0);
     const decimalSealBytes = countDecimalEscapesInLuaStrings(output);
-    assert.ok(hexSealBytes > 0 && decimalSealBytes > 0,
-      testCase.name + ': prefix seal must include hexadecimal bytes and fixed-width decimal escapes');
+    assert.ok(sealCharCalls.length >= 4 && hexSealBytes > 0 && decimalSealBytes > 0,
+      testCase.name + ': prefix seal must include fragmented hexadecimal groups and fixed-width decimal escapes');
     assert.equal(hexSealBytes + decimalSealBytes, 72,
       testCase.name + ': prefix seal must still represent exactly 72 bytes');
 
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const firstHexByte = output.match(/0x([0-9a-f]{2})(?![0-9a-f])/i);
-      assert.ok(firstHexByte, 'prefix seal must contain a hexadecimal byte value');
-      const changedByte = (Number.parseInt(firstHexByte[1], 16) + 1) % 256;
-      const changedCall = firstHexByte[0].replace(firstHexByte[0], '0x' + changedByte.toString(16).padStart(2, '0'));
-      const tamperedSealOutput = output.replace(firstHexByte[0], changedCall);
+      const sealTextCall = output.match(/__sealStringChar\\(([^)]*0x([0-9a-f]{2})(?![0-9a-f])[^)]*)\\)/i);
+      assert.ok(sealTextCall, 'prefix seal must contain a hexadecimal helper call');
+      const changedByte = (Number.parseInt(sealTextCall[2], 16) + 1) % 256;
+      const changedCall = sealTextCall[0].replace(/0x[0-9a-f]{2}(?![0-9a-f])/i,
+        '0x' + changedByte.toString(16).padStart(2, '0'));
+      const tamperedSealOutput = output.replace(sealTextCall[0], changedCall);
       const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
       await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
       let sealTamperRejected = false;
