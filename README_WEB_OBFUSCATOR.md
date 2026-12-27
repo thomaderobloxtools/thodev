@@ -47,28 +47,19 @@ Run `npm run check` to validate JavaScript syntax. The Lua regression workflows 
 
 ## Pastefy raw links and account quota
 
-The editor can publish an obfuscated output as an unlisted Pastefy paste and return its direct raw URL. The Pages Function reads `KEY_PASTEFY` from the server-side environment only; never add this key to editor JavaScript or public HTML.
+The editor can publish an obfuscated output as an unlisted Pastefy paste and return its direct raw URL. Each Discord-authenticated web account can create up to 10 raw links during a rolling 24-hour period. The quota resets automatically 24 hours after the first successful link in that period. There is no welcome refill, bonus refill, bot callback, or account-verification reward for raw links.
+
+The Pages Function reads `KEY_PASTEFY` from the server-side environment only; never add this key to editor JavaScript or public HTML. Discord login identifies the website account; the Discord bot is not required for raw-link quotas.
 
 ### Required Cloudflare setup
 
-This feature uses a D1 database so usage is persistent per Discord user and concurrent requests cannot exceed the limit.
+1. In Cloudflare Dashboard, open **Storage & databases → D1 SQL Database** and create `thodev-paste-quota`.
+2. Open that database's **Console** and execute `migrations/0001_paste_link_quota.sql`.
+3. Add the database's actual UUID to the `[[d1_databases]]` block in the root `wrangler.toml`, using binding `PASTE_QUOTA_DB`.
+4. In the Pages project **Settings → Variables and Secrets**, ensure `KEY_PASTEFY` is configured as a Secret. No `PASTE_QUOTA_GRANT_SECRET`, bot-side variable, or separate bot host is needed for raw-link quotas.
+5. After changing Pages variables or Wrangler bindings, trigger a new deployment so the running Pages Functions receive the updated configuration. Pushes to `main` trigger the production deployment.
 
-1. In Cloudflare Dashboard → Workers & Pages → D1, create a database named `thodev-paste-quota`.
-2. Open the D1 Console for that database and execute `migrations/0001_paste_link_quota.sql`.
-3. Copy its real database ID from the D1 overview. This repository's root `wrangler.toml` has `pages_build_output_dir`, so when the Pages project uses this Wrangler file it is the source of truth for bindings. Cloudflare recommends downloading the current Pages config first (`npx wrangler pages download config thodev`) and reviewing it before changing it. Merge this D1 block into the downloaded/current file, replacing the placeholder with the actual UUID:
-   ```toml
-   [[d1_databases]]
-   binding = "PASTE_QUOTA_DB"
-   database_name = "thodev-paste-quota"
-   database_id = "REPLACE_WITH_THE_REAL_D1_DATABASE_ID"
-   ```
-   Do not commit the placeholder value. If Preview deployments should also create raw links, create a separate Preview D1 database and configure its ID as `preview_database_id`; do not point test traffic at the production database.
-4. In Workers & Pages → Pages → Thodev → Settings → Variables and Secrets, add `KEY_PASTEFY` (the Pastefy API token, if not already configured) and `PASTE_QUOTA_GRANT_SECRET` (a random secret of at least 32 characters). Keep secrets out of `wrangler.toml`.
-5. Add the same `PASTE_QUOTA_GRANT_SECRET` to the separate Discord bot host's environment. Keep `TDEV_WEB_BASE_URL=https://thodev.site`. Redeploy Pages after changing its Wrangler bindings and redeploy the bot after changing its environment.
-
-The Discord bot notifies the website when a user accepts the Terms for the first time and receives starter credits. The website stores one one-time 10-link refill for that Discord ID. Repeated login/logout or repeated webhook delivery cannot create another refill. The normal quota is 10 raw links per rolling 24-hour window. Once the current 10 uses are exhausted, an eligible new account's one-time refill starts another 10-use window; that bonus can only be used once.
-
-Pastefy failures do not charge the user's quota. The browser receives only the generated raw URL and quota summary; the Pastefy API key remains on the server.
+Pastefy failures do not charge the user's quota. The quota is stored persistently by Discord user ID in D1; concurrent requests cannot exceed the 10-link limit. Existing databases created with the earlier quota schema may still contain unused `bonus_refill_*` columns; the application no longer reads or writes them and they do not grant any extra links.
 
 ### 404 routing
 
