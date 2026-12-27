@@ -166,7 +166,7 @@ async function runLandingAuthFlow(browser) {
   assert.equal(page.url(), ORIGIN + '/', 'unauthenticated Started Free must keep the clean home URL');
   await page.locator('[data-auth-login]').click();
   assert.equal(await page.locator('#login-modal').isVisible(), true, 'Login button should still open the login modal');
-  await page.locator('[data-login-close]').first().click();
+  await page.locator('.login-close').click();
   assert.equal(await page.locator('#login-modal').isVisible(), false, 'login modal should close normally');
   await page.goto(ORIGIN + '/privacy', { waitUntil: 'domcontentloaded' });
   assert.match(await page.locator('h1').innerText(), /Privacy Policy/);
