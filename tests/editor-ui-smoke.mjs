@@ -78,11 +78,13 @@ const server = createServer(async (request, response) => {
     return;
   }
 
-  const relative = pathname === '/editor' || pathname === '/editor/'
-    ? 'editor/index.html'
-    : pathname === '/privacy' || pathname === '/privacy/'
-      ? 'privacy/index.html'
-      : pathname.replace(/^\/+/, '');
+  const relative = pathname === '/' || pathname === ''
+    ? 'index.html'
+    : pathname === '/editor' || pathname === '/editor/'
+      ? 'editor/index.html'
+      : pathname === '/privacy' || pathname === '/privacy/'
+        ? 'privacy/index.html'
+        : pathname.replace(/^\/+/, '');
   const filePath = path.resolve(ROOT, relative);
   if (!filePath.startsWith(ROOT + path.sep)) {
     response.writeHead(403);
