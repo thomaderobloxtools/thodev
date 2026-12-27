@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css?v=20261229"
+    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css?v=20261230"
   </head>
   <body>
     <div class="app-shell">
@@ -114,11 +114,16 @@
               <span>Output File Size</span><strong id="stat-output-size">—</strong>
             </div>
             <div class="raw-link-panel">
-              <button class="raw-link-button" id="generate-raw-link" type="button" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 13.5 8.5 15a4 4 0 0 1-5.7-5.7l4-4a4 4 0 0 1 5.7 0"/><path d="m14 10.5 1.5-1.5a4 4 0 0 1 5.7 5.7l-4 4a4 4 0 0 1-5.7 0"/><path d="m8.5 15.5 7-7"/></svg>
-                <span>Generate Raw Link</span>
-                <strong id="raw-link-count">…/10</strong>
-              </button>
+              <div class="raw-link-actions">
+                <button class="raw-link-button" id="generate-raw-link" type="button" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 13.5 8.5 15a4 4 0 0 1-5.7-5.7l4-4a4 4 0 0 1 5.7 0"/><path d="m14 10.5 1.5-1.5a4 4 0 0 1 5.7 5.7l-4 4a4 4 0 0 1-5.7 0"/><path d="m8.5 15.5 7-7"/></svg>
+                  <span>Generate Raw Link</span>
+                  <strong id="raw-link-count">…/10</strong>
+                </button>
+                <button class="raw-link-history-button" id="raw-link-history-button" type="button" aria-label="Raw link history" title="Raw link history">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 11a8.8 8.8 0 1 1 .8 4.2"/><path d="M3 4.5v6h6"/><circle cx="13" cy="12" r="4.2"/><path d="M13 9.7v2.5l1.7 1.1"/></svg>
+                </button>
+              </div>
               <p class="raw-link-description">Publish the exact output as a Pastefy raw URL. You can create up to 10 links every 24 hours; the limit resets automatically.</p>
             </div>
           </div>
@@ -220,11 +225,49 @@
             <button id="copy-raw-link" type="button" aria-label="Copy raw link" title="Copy raw link">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></svg>
             </button>
+            <span class="raw-link-copy-status" id="raw-link-copy-status" role="status" aria-live="polite"></span>
           </div>
-          <a id="open-raw-link" href="#" target="_blank" rel="noopener noreferrer">Open raw link ↗</a>
+          <a class="open-raw-link" id="open-raw-link" href="#" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg><span>Open raw link</span><span aria-hidden="true">↗</span></a>
         </div>
         <button class="raw-link-close" id="raw-link-close" type="button" hidden>Done</button>
       </section>
+    </div>
+    <div class="raw-link-overlay" id="raw-link-history-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-history-title">
+      <section class="raw-link-dialog raw-link-history-dialog">
+        <div class="raw-link-modal-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+        </div>
+        <strong id="raw-link-history-title">Raw link history</strong>
+        <p>Your previously created Pastefy raw links. Select a link to open it again.</p>
+        <div class="raw-link-history-toolbar"><span id="raw-link-history-count">Loading history…</span><button id="raw-link-history-refresh" type="button">Refresh</button></div>
+        <div class="raw-link-history-list" id="raw-link-history-list" aria-live="polite"></div>
+        <button class="raw-link-close" id="raw-link-history-close" type="button">Done</button>
+      </section>
+    </div>
+    <div class="raw-link-overlay" id="raw-link-duplicate-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-duplicate-title">
+      <section class="raw-link-dialog raw-link-duplicate-dialog">
+        <div class="raw-link-modal-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v5c0 5-3.5 8.4-8 10-4.5-1.6-8-5-8-10V6l8-3Z"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg>
+        </div>
+        <strong id="raw-link-duplicate-title">This output already has a raw link</strong>
+        <p>You have already published this exact output. Do you want to create another raw link?</p>
+        <label class="raw-link-duplicate-label" for="raw-link-duplicate-url">Previously created link</label>
+        <div class="raw-link-duplicate-url-row"><input id="raw-link-duplicate-url" type="text" readonly><a id="raw-link-duplicate-open" href="#" target="_blank" rel="noopener noreferrer">Open ↗</a></div>
+        <p class="raw-link-duplicate-date" id="raw-link-duplicate-date"></p>
+        <div class="raw-link-dialog-actions"><button class="raw-link-cancel" id="raw-link-duplicate-cancel" type="button">Cancel</button><button class="raw-link-confirm" id="raw-link-duplicate-confirm" type="button">Create another</button></div>
+      </section>
+    </div>
+    <div class="verification-overlay" id="raw-link-verification-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-verification-title">
+      <div class="verification-card">
+        <div class="verification-symbol" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v5c0 5-3.5 8.4-8 10-4.5-1.6-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg>
+        </div>
+        <strong id="raw-link-verification-title">Verify before creating a raw link</strong>
+        <p id="raw-link-verification-message">Complete this Cloudflare check to publish your raw link. You will verify again for the next link.</p>
+        <div id="raw-link-turnstile-widget"></div>
+        <button class="verification-retry" id="raw-link-verification-retry" type="button" hidden>Retry verification</button>
+        <button class="raw-link-verification-cancel" id="raw-link-verification-cancel" type="button">Cancel</button>
+      </div>
     </div>
     <div class="progress-overlay" id="progress-overlay" hidden>
       <div class="progress-dialog">
@@ -300,7 +343,7 @@
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="/assets/js/editor/editor.c744330f16ca.js?v=20261229" defer></script>
+    <script src="/assets/js/editor/editor.c744330f16ca.js?v=20261230" defer></script>
     <script src="/assets/js/auth.20261226-ui.js?v=20261229" defer></script>
     <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261229" defer></script>
     <script src="/assets/js/editor/editor-enhancements.20261227.js?v=20261229" defer></script>

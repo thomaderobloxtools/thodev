@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { createHash } from 'node:crypto';
 
 const ROOT = process.cwd();
 const PORT = Number(process.env.EDITOR_UI_TEST_PORT || 4179);
@@ -57,27 +58,60 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (pathname === '/api/paste-link/quota' && request.method === 'GET') {
+    const hash = url.searchParams.get('hash');
+    if (hash) {
+      const duplicate = rawLinkRequests.slice().reverse().find(item =>
+        createHash('sha256').update(item.content, 'utf8').digest('hex') === hash
+      );
+      sendJson(response, 200, {
+        duplicate: duplicate ? { title: duplicate.title, url: duplicate.url, createdAt: duplicate.createdAt } : null
+      });
+      return;
+    }
+    if (url.searchParams.get('history') === '1') {
+      sendJson(response, 200, {
+        items: rawLinkRequests.slice().reverse().map(item => ({
+          title: item.title, url: item.url, createdAt: item.createdAt
+        }))
+      });
+      return;
+    }
     sendJson(response, 200, {
-      limit: 10, used: rawLinkQuota.used, remaining: 10 - rawLinkQuota.used,
-      resetAt: null, canGenerate: true
+      limit: 10, remaining: 10 - rawLinkQuota.used, resetAt: null
     });
     return;
   }
   if (pathname === '/api/paste-link/create' && request.method === 'POST') {
     let content = '';
     for await (const chunk of request) content += chunk;
-    rawLinkRequests.push({
+    assert.ok(request.headers['x-turnstile-token'], 'Raw-link creation requires a one-time Turnstile token.');
+    const hash = createHash('sha256').update(content, 'utf8').digest('hex');
+    const previous = rawLinkRequests.slice().reverse().find(item => item.hash === hash);
+    if (previous && request.headers['x-allow-duplicate'] !== 'true') {
+      sendJson(response, 409, {
+        error: 'A raw link already exists for this exact output.',
+        code: 'duplicate_output',
+        previous: { title: previous.title, url: previous.url, createdAt: previous.createdAt }
+      });
+      return;
+    }
+    const count = rawLinkRequests.length + 1;
+    const pasteId = 'UiTestRaw' + String(count).padStart(3, '0');
+    const item = {
       title: decodeURIComponent(String(request.headers['x-paste-title'] || '')),
-      content
-    });
+      content,
+      hash,
+      url: 'https://pastefy.app/' + pasteId + '/raw',
+      createdAt: Date.now()
+    };
+    rawLinkRequests.push(item);
     rawLinkQuota.used += 1;
     sendJson(response, 201, {
       ok: true,
-      url: 'https://pastefy.app/UiTestRaw123/raw',
-      pasteId: 'UiTestRaw123',
+      url: item.url,
+      pasteId,
       quota: {
-        limit: 10, used: rawLinkQuota.used, remaining: 10 - rawLinkQuota.used,
-        resetAt: null, canGenerate: true
+        limit: 10, remaining: 10 - rawLinkQuota.used, resetAt: null
       }
     });
     return;
@@ -348,6 +382,7 @@ async function runEmptyWorkspacePersistenceFlow(browser) {
 
 async function runFallbackFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   const pageErrors = [];
   context.on('page', page => page.on('pageerror', error => {
     pageErrors.push(error.stack || error.message);
@@ -357,6 +392,27 @@ async function runFallbackFlow(browser) {
     'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**',
     route => route.abort()
   );
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => {} }
+    });
+    let activeOptions = null;
+    window.turnstile = {
+      render(container, options) {
+        activeOptions = options;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = 'turnstile-test-complete';
+        button.textContent = 'Complete test verification';
+        button.addEventListener('click', () => activeOptions?.callback?.('one-time-test-turnstile-token'));
+        container.appendChild(button);
+        return 'test-widget';
+      },
+      remove() { activeOptions = null; },
+      reset() {}
+    };
+  });
 
   const page = await context.newPage();
   await page.goto(`${ORIGIN}/editor/`, { waitUntil: 'networkidle' });
@@ -430,15 +486,41 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-count').innerText(), '10/10');
   assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
   await page.locator('#generate-raw-link').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
+  await page.locator('#turnstile-test-complete').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
   assert.equal(await page.locator('#raw-link-title').innerText(), 'Raw link created');
-  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw123/raw');
+  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
   assert.equal(await page.locator('#raw-link-count').innerText(), '9/10');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
   assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
   await page.locator('#copy-raw-link').click();
-  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw123/raw');
+  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
+  await page.waitForFunction(() => {
+    const status = document.querySelector('#raw-link-copy-status');
+    return status?.classList.contains('visible') && status.textContent.trim() === 'Copied';
+  }, null, { timeout: 3000 });
+  await page.waitForFunction(() => !document.querySelector('#raw-link-copy-status')?.classList.contains('visible'), null, { timeout: 4000 });
+  await page.locator('#raw-link-close').click();
+
+  await page.locator('#raw-link-history-button').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-history-overlay')?.hidden === false);
+  await page.waitForFunction(() => document.querySelectorAll('.raw-link-history-item').length === 1);
+  assert.equal(await page.locator('.raw-link-history-open').first().getAttribute('href'), 'https://pastefy.app/UiTestRaw001/raw');
+  await page.locator('#raw-link-history-close').click();
+
+  await page.locator('#generate-raw-link').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-duplicate-overlay')?.hidden === false);
+  assert.equal(await page.locator('#raw-link-duplicate-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
+  await page.locator('#raw-link-duplicate-confirm').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
+  await page.locator('#turnstile-test-complete').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
+  assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw002/raw');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '8/10');
+  assert.equal(rawLinkRequests.length, 2);
+  assert.equal(await page.locator('#open-raw-link').getAttribute('href'), 'https://pastefy.app/UiTestRaw002/raw');
   await page.locator('#raw-link-close').click();
   assert.equal(await page.locator('#raw-link-overlay').isVisible(), false);
   await page.locator('#compiler-output').click();
