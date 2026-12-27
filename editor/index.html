@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css?v=20261227"
+    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css?v=20261228"
   </head>
   <body>
     <div class="app-shell">
@@ -139,53 +139,7 @@
             <div class="editor-stage" id="editor-stage">
               <div id="editor-container" aria-label="Code editor" hidden>
               </div>
-              <textarea id="editor-fallback" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor">-- Basic example for testing
-local Stream = {}
-Stream.__index = Stream
-
-function Stream.new(initial)
-    return setmetatable({ buffer = initial and { tostring(initial) } or {} }, Stream)
-end
-
-function Stream.__concat(self, value)
-    table.insert(self.buffer, tostring(value))
-    return self
-end
-
-function Stream:__call(separator)
-    return table.concat(self.buffer, separator or "")
-end
-
-local function wordIterator(list)
-    local index = 0
-    return function()
-        index = index + 1
-        return list[index]
-    end
-end
-
-local function buildPipeline(words)
-    return coroutine.wrap(function()
-        local pipeline = Stream.new()
-        for word in wordIterator(words) do
-            pipeline = pipeline .. word
-            coroutine.yield(word)
-        end
-        coroutine.yield(pipeline(" "))
-    end)
-end
-
-local tokens = { "Obfuscation", "In", "thodev.site" }
-local nextStep = buildPipeline(tokens)
-
-local finalResult
-while true do
-    local output = nextStep()
-    if not output then break end
-    finalResult = output
-end
-
-print(finalResult)</textarea>
+              <textarea id="editor-fallback" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Lua source editor"></textarea>
               <div class="empty-state" id="empty-state" hidden>
                 <span class="empty-symbol">+</span><strong>No file open</strong>
                 <p>
@@ -306,9 +260,9 @@ print(finalResult)</textarea>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="/assets/js/editor/editor.c744330f16ca.js?v=20261227" defer></script>
-    <script src="/assets/js/auth.20261226-ui.js?v=20261227" defer></script>
-    <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261227" defer></script>
+    <script src="/assets/js/editor/editor.c744330f16ca.js?v=20261228" defer></script>
+    <script src="/assets/js/auth.20261226-ui.js?v=20261228" defer></script>
+    <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261228" defer></script>
     <script src="/assets/js/editor/editor-enhancements.20261227.js" defer></script>
   </body>
 </html>
