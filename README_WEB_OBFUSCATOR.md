@@ -55,16 +55,16 @@ This feature uses a D1 database so usage is persistent per Discord user and conc
 
 1. In Cloudflare Dashboard → Workers & Pages → D1, create a database named `thodev-paste-quota`.
 2. Open the D1 Console for that database and execute `migrations/0001_paste_link_quota.sql`.
-3. Get the database ID from the D1 dashboard. This repository contains a root `wrangler.toml`, so keep the D1 binding in that configuration file as well as the Pages project settings. Add the following block to `wrangler.toml`, replacing the placeholder with the actual UUID returned by Cloudflare:
+3. Copy its real database ID from the D1 overview. This repository's root `wrangler.toml` has `pages_build_output_dir`, so when the Pages project uses this Wrangler file it is the source of truth for bindings. Cloudflare recommends downloading the current Pages config first (`npx wrangler pages download config thodev`) and reviewing it before changing it. Merge this D1 block into the downloaded/current file, replacing the placeholder with the actual UUID:
    ```toml
    [[d1_databases]]
    binding = "PASTE_QUOTA_DB"
    database_name = "thodev-paste-quota"
    database_id = "REPLACE_WITH_THE_REAL_D1_DATABASE_ID"
    ```
-   Do not commit the placeholder value. Add the same binding to the Pages Preview environment if you want raw-link preview testing.
-4. In Workers & Pages → Pages → Thodev → Settings → Variables and Secrets, add `KEY_PASTEFY` (the Pastefy API token, if not already configured) and `PASTE_QUOTA_GRANT_SECRET` (a random secret of at least 32 characters). The Wrangler file remains the source of truth for bindings, so retain the D1 block there.
-5. Add the same `PASTE_QUOTA_GRANT_SECRET` to the separate Discord bot host's environment. Keep `TDEV_WEB_BASE_URL=https://thodev.site`.
+   Do not commit the placeholder value. If Preview deployments should also create raw links, create a separate Preview D1 database and configure its ID as `preview_database_id`; do not point test traffic at the production database.
+4. In Workers & Pages → Pages → Thodev → Settings → Variables and Secrets, add `KEY_PASTEFY` (the Pastefy API token, if not already configured) and `PASTE_QUOTA_GRANT_SECRET` (a random secret of at least 32 characters). Keep secrets out of `wrangler.toml`.
+5. Add the same `PASTE_QUOTA_GRANT_SECRET` to the separate Discord bot host's environment. Keep `TDEV_WEB_BASE_URL=https://thodev.site`. Redeploy Pages after changing its Wrangler bindings and redeploy the bot after changing its environment.
 
 The Discord bot notifies the website when a user accepts the Terms for the first time and receives starter credits. The website stores one one-time 10-link refill for that Discord ID. Repeated login/logout or repeated webhook delivery cannot create another refill. The normal quota is 10 raw links per rolling 24-hour window. Once the current 10 uses are exhausted, an eligible new account's one-time refill starts another 10-use window; that bonus can only be used once.
 
