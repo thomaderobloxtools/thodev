@@ -616,7 +616,7 @@ print(finalResult)`;
     return true;
   }
 
-  function deleteContextFile() {
+  async function deleteContextFile() {
     const fileId = state.contextFileId;
     const index = state.files.findIndex(item => item.id === fileId);
     if (index < 0) return;
@@ -628,7 +628,7 @@ print(finalResult)`;
     }
     closeContextMenu();
     render();
-    void saveWorkspace(false);
+    await saveWorkspace(false);
   }
 
   function openWorkspaceDatabase() {
