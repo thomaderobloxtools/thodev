@@ -382,6 +382,7 @@ async function runEmptyWorkspacePersistenceFlow(browser) {
 
 async function runFallbackFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   const pageErrors = [];
   context.on('page', page => page.on('pageerror', error => {
     pageErrors.push(error.stack || error.message);
