@@ -1061,6 +1061,10 @@ try {
     }
 
     const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
+    const malformedNumericNames = (runtimeCodeWithoutStrings.match(/\\b0[A-Za-z_][A-Za-z0-9_]*/g) || [])
+      .filter(token => !/^0x[0-9a-f]+$/i.test(token));
+    assert.deepEqual(malformedNumericNames, [],
+      testCase.name + ': numeric literals must not be split and renamed as identifiers');
     assert.ok(!/(?:==|~=)\s*['"](?:function|number|table|string|boolean)['"]/.test(output),
       testCase.name + ': runtime type-check literals must be fragmented');
     assert.ok(/\bif\s+[A-Za-z_][A-Za-z0-9_]*==\d+\s+then/.test(output),

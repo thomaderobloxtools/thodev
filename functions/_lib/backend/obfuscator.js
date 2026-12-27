@@ -4753,6 +4753,37 @@ function renameSymbols(src) {
         continue;
       }
     }
+    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(src[pos + 1] || ''))) {
+      const start = pos;
+      const isHex = src[pos] === '0' && (src[pos + 1] === 'x' || src[pos + 1] === 'X');
+      if (isHex) {
+        pos += 2;
+        while (pos < src.length && /[0-9a-fA-F]/.test(src[pos])) pos += 1;
+        if (src[pos] === '.' && src[pos + 1] !== '.') {
+          pos += 1;
+          while (pos < src.length && /[0-9a-fA-F]/.test(src[pos])) pos += 1;
+        }
+        if (src[pos] === 'p' || src[pos] === 'P') {
+          pos += 1;
+          if (src[pos] === '+' || src[pos] === '-') pos += 1;
+          while (pos < src.length && /[0-9]/.test(src[pos])) pos += 1;
+        }
+      } else {
+        if (src[pos] === '.') pos += 1;
+        while (pos < src.length && /[0-9]/.test(src[pos])) pos += 1;
+        if (src[pos] === '.' && src[pos + 1] !== '.') {
+          pos += 1;
+          while (pos < src.length && /[0-9]/.test(src[pos])) pos += 1;
+        }
+        if (src[pos] === 'e' || src[pos] === 'E') {
+          pos += 1;
+          if (src[pos] === '+' || src[pos] === '-') pos += 1;
+          while (pos < src.length && /[0-9]/.test(src[pos])) pos += 1;
+        }
+      }
+      out += src.slice(start, pos);
+      continue;
+    }
     if (/[A-Za-z_]/.test(ch)) {
       const sp = pos;
       pos += 1;
