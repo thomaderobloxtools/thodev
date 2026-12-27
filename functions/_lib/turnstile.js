@@ -1,5 +1,6 @@
 const encoder = new TextEncoder();
 export const TURNSTILE_ACTION = 'thodev_obfuscate';
+export const TURNSTILE_RAW_LINK_ACTION = 'thodev_raw_link';
 export const VERIFICATION_TTL_SECONDS = 2 * 60 * 60;
 const COOKIE_NAME = 'tdev_obf_verified';
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -8,7 +9,7 @@ export function isTurnstileConfigured(env = {}) {
   return Boolean(String(env.TURNSTILE_SECRET_KEY || '').trim() && String(env.TURNSTILE_SITE_KEY || '').trim());
 }
 
-export async function verifyTurnstileToken({ token, secret, hostname, remoteIp = '', fetchImpl = fetch }) {
+export async function verifyTurnstileToken({ token, secret, hostname, remoteIp = '', action = TURNSTILE_ACTION, fetchImpl = fetch }) {
   const cleanToken = String(token || '');
   const cleanSecret = String(secret || '');
   if (!cleanToken || cleanToken.length > 2048 || !cleanSecret || !hostname) {
@@ -25,7 +26,7 @@ export async function verifyTurnstileToken({ token, secret, hostname, remoteIp =
   const result = await response.json();
   const ok = result && result.success === true &&
     String(result.hostname || '').toLowerCase() === String(hostname).toLowerCase() &&
-    result.action === TURNSTILE_ACTION;
+    result.action === action;
   return {
     ok,
     reason: ok ? null : 'verification_rejected',
