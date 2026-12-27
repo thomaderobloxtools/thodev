@@ -43,3 +43,26 @@ The existing Discord bot source remains in the repository under `functions/_lib/
 ## Local checks
 
 Run `npm run check` to validate JavaScript syntax. The Lua regression workflows remain in `.github/workflows/test-lua.yml`. Cloudflare production runtime behavior and execution on third-party Roblox executors must be validated separately; passing a local JavaScript test does not prove compatibility with every executor.
+
+
+## Pastefy raw links and account quota
+
+The editor can publish an obfuscated output as an unlisted Pastefy paste and return its direct raw URL. The Pages Function reads `KEY_PASTEFY` from the server-side environment only; never add this key to editor JavaScript or public HTML.
+
+### Required Cloudflare setup
+
+This feature uses a D1 database so usage is persistent per Discord user and concurrent requests cannot exceed the limit.
+
+1. In Cloudflare Dashboard → Workers & Pages → D1, create a database named `thodev-paste-quota`.
+2. Open the D1 Console for that database and execute `migrations/0001_paste_link_quota.sql`.
+3. In Workers & Pages → Pages → Thodev → Settings → Functions → D1 database bindings, add a binding named `PASTE_QUOTA_DB` and select `thodev-paste-quota`. Add it to both Production and Preview environments if both need to work.
+4. In the Pages environment variables/secrets, add `KEY_PASTEFY` (the Pastefy API token) and `PASTE_QUOTA_GRANT_SECRET` (a random secret of at least 32 characters).
+5. Add the same `PASTE_QUOTA_GRANT_SECRET` to the Discord bot host's environment. Keep `TDEV_WEB_BASE_URL=https://thodev.site`.
+
+The Discord bot notifies the website when a user accepts the Terms for the first time and receives starter credits. The website stores one one-time 10-link refill for that Discord ID. Repeated login/logout or repeated webhook delivery cannot create another refill. The normal quota is 10 raw links per rolling 24-hour window. Once the current 10 uses are exhausted, an eligible new account's one-time refill starts another 10-use window; that bonus can only be used once.
+
+Pastefy failures do not charge the user's quota. The browser receives only the generated raw URL and quota summary; the Pastefy API key remains on the server.
+
+### 404 routing
+
+A root-level `404.html` is served by Cloudflare Pages for unknown static paths with HTTP 404. It keeps the requested URL (for example, `/abcxyz`) intact and does not append query parameters or redirect. Existing files such as `/editor/`, `/privacy`, and Pages Function routes under `/api/*` remain independently routed.
