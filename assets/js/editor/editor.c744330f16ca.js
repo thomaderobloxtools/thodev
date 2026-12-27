@@ -1793,6 +1793,12 @@ print(finalResult)`;
   activateFallback();
   void restoreWorkspace();
   void loadRawLinkQuota();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !state.rawLinkCreating) void loadRawLinkQuota();
+  });
+  window.addEventListener('focus', () => {
+    if (!document.hidden && !state.rawLinkCreating) void loadRawLinkQuota();
+  });
   syncExtensionPicker();
   loadMonacoAsync();
   fetch('/api/health').then(response => response.ok ? response.json() : null).then(status => {
