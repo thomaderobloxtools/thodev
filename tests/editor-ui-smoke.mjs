@@ -227,9 +227,10 @@ async function runWorkspaceRestoreFlow(browser) {
   const restoredValues = await page.evaluate(() => window.__tdevFallbackValues || []);
   assert.ok(!restoredValues.some(value => value.includes('Basic example for testing')), 'A saved workspace must never briefly receive the starter sample.');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  assert.equal(await fallback.inputValue(), '', 'Reload must not render a built-in sample before saved data is ready.');
   await page.waitForFunction(expected => document.querySelector('#editor-fallback')?.value === expected, savedSource, { timeout: 5000 });
   assert.equal(await fallback.inputValue(), savedSource, 'Saved source should restore after refresh.');
+  const reloadedValues = await page.evaluate(() => window.__tdevFallbackValues || []);
+  assert.ok(!reloadedValues.some(value => value.includes('Basic example for testing')), 'A saved workspace must not briefly display the starter sample after refresh.');
   await context.close();
 }
 
