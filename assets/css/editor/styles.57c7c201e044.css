@@ -20,5 +20,5 @@
 .file-name-fields select{appearance:none;-webkit-appearance:none;color-scheme:dark;background-image:linear-gradient(45deg,transparent 50%,#8ea9ce 50%),linear-gradient(135deg,#8ea9ce 50%,transparent 50%);background-position:calc(100% - 12px) 50%,calc(100% - 8px) 50%;background-size:4px 4px,4px 4px;background-repeat:no-repeat;padding-right:22px;cursor:pointer;transition:border-color .15s ease,background-color .15s ease}
 .file-name-fields select:hover,.file-name-fields select:focus-visible{border-color:#5475a2;background-color:#142238;outline:none}
 .file-name-fields select option{background:#101927;color:#dce8fa}
-.rename-modal.extension-only #rename-input{cursor:default;color:#91a1ba;background:#0b121c;border-color:#263449;user-select:none}
-.rename-modal.extension-only #rename-input:focus{outline:none;box-shadow:none}
+#rename-modal.extension-only #rename-input{cursor:default;color:#91a1ba;background:#0b121c;border-color:#263449;user-select:none}
+#rename-modal.extension-only #rename-input:focus{outline:none;box-shadow:none}
