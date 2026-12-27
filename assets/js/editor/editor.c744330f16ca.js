@@ -693,12 +693,9 @@ print(finalResult)`;
         state.activeId = null;
       }
       state.view = 'input';
-      if (!saved) {
-        // Persist the first-run sample before enabling file actions, so a fast
-        // delete/rename cannot race the initial IndexedDB write.
-        render();
-        await saveWorkspace(false);
-      }
+      // Persist the first-run sample before showing it or enabling actions.
+      // This prevents a quick delete/rename from racing the initial write.
+      if (!saved) await saveWorkspace(false);
       state.workspaceReady = true;
       render();
     } catch {
