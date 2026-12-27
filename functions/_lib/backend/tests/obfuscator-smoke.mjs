@@ -1018,7 +1018,7 @@ try {
     assert.ok(/0x[0-9a-f]{2}/i.test(output),
       testCase.name + ': hexadecimal byte groups must be present in the prefix seal');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
-    const sealCharCalls = [...output.matchAll(/__sealStringChar\\(([^)]*)\\)/g)].map(match => match[1]);
+    const sealCharCalls = [...output.matchAll(/__sealStringChar\(([^)]*)\)/g)].map(match => match[1]);
     const hexSealBytes = sealCharCalls.reduce((total, call) =>
       total + [...call.matchAll(/0x[0-9a-f]{2}(?![0-9a-f])/gi)].length, 0);
     const decimalSealBytes = countDecimalEscapesInLuaStrings(output);
@@ -1028,7 +1028,7 @@ try {
       testCase.name + ': prefix seal must still represent exactly 72 bytes');
 
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealTextCall = output.match(/__sealStringChar\\(([^)]*0x([0-9a-f]{2})(?![0-9a-f])[^)]*)\\)/i);
+      const sealTextCall = output.match(/__sealStringChar\(([^)]*0x([0-9a-f]{2})(?![0-9a-f])[^)]*)\)/i);
       assert.ok(sealTextCall, 'prefix seal must contain a hexadecimal helper call');
       const changedByte = (Number.parseInt(sealTextCall[2], 16) + 1) % 256;
       const changedCall = sealTextCall[0].replace(/0x[0-9a-f]{2}(?![0-9a-f])/i,
