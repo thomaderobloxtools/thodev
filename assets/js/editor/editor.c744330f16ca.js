@@ -457,7 +457,10 @@ print(finalResult)`;
     elements.fileTabs.append(elements.addFile);
     elements.addFile.disabled = state.files.length >= 50 || state.busy || !state.workspaceReady;
     const newFileCommand = document.querySelector('[data-action="new-file"]');
+    const openFileCommand = document.querySelector('[data-action="open-file"]');
     if (newFileCommand) newFileCommand.disabled = !state.workspaceReady || state.files.length >= 50 || state.busy;
+    if (openFileCommand) openFileCommand.disabled = !state.workspaceReady || state.busy;
+    elements.openFileInput.disabled = !state.workspaceReady || state.busy;
   }
 
   function renderToolbar() {
