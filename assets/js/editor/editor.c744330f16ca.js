@@ -113,6 +113,7 @@ print(finalResult)`;
     rawLinkCount: $('raw-link-count'),
     rawLinkBonus: $('raw-link-bonus'),
     rawLinkOverlay: $('raw-link-overlay'),
+    rawLinkModalMark: $('raw-link-modal-mark'),
     rawLinkTitle: $('raw-link-title'),
     rawLinkMessage: $('raw-link-message'),
     rawLinkSpinner: $('raw-link-spinner'),
