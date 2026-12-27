@@ -112,7 +112,6 @@ print(finalResult)`;
     renameError: $('rename-error'),
     generateRawLink: $('generate-raw-link'),
     rawLinkCount: $('raw-link-count'),
-    rawLinkBonus: $('raw-link-bonus'),
     rawLinkOverlay: $('raw-link-overlay'),
     rawLinkModalMark: $('raw-link-modal-mark'),
     rawLinkTitle: $('raw-link-title'),
@@ -1183,14 +1182,6 @@ print(finalResult)`;
       elements.rawLinkCount.textContent = quota
         ? String(quota.remaining) + '/' + String(quota.limit || 10)
         : (state.rawLinkQuotaLoading ? '…/10' : '—/10');
-    }
-    if (elements.rawLinkBonus) {
-      let note = state.rawLinkQuotaError;
-      if (!note && quota?.bonusRefillAvailable) note = 'One free 10-use welcome refill is ready when your daily quota runs out.';
-      else if (!note && quota?.bonusRefillUsed) note = 'Your one-time welcome refill has been used.';
-      elements.rawLinkBonus.textContent = note;
-      elements.rawLinkBonus.hidden = !note;
-      elements.rawLinkBonus.classList.toggle('error', !!state.rawLinkQuotaError);
     }
   }
 
