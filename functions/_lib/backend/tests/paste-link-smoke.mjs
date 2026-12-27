@@ -4,7 +4,7 @@ import {
   consumePasteLinkQuota,
   grantPasteLinkBonusRefill,
   readPasteLinkQuota
-} from '../../_lib/paste-link-quota.js';
+} from '../../paste-link-quota.js';
 import { onRequestGet as getQuota } from '../../../api/paste-link/quota.js';
 import { onRequestPost as createPaste } from '../../../api/paste-link/create.js';
 import { onRequestPost as registerBonus } from '../../../api/paste-link/register.js';
@@ -222,7 +222,7 @@ try {
   });
   assert.equal(bonusLink.status, 201);
   const bonusResult = await bonusLink.json();
-  assert.equal(bonusResult.bonusRefillUsed, true);
+  assert.equal(bonusResult.quota.bonusRefillUsed, true);
   assert.equal(bonusResult.quota.remaining, 9);
   assert.equal(bonusResult.quota.bonusRefillAvailable, false);
   assert.equal(bonusResult.quota.bonusRefillUsed, true);
@@ -247,6 +247,10 @@ try {
   const finalQuota = await readPasteLinkQuota(database, USER_ID);
   assert.equal(finalQuota.remaining, 0);
   assert.equal(finalQuota.bonusRefillAvailable, false);
+  const nextDayUse = await consumePasteLinkQuota(database, USER_ID, Date.now() + 24 * 60 * 60 * 1000 + 1000);
+  assert.ok(nextDayUse, 'The normal 10-use quota should renew after 24 hours.');
+  assert.equal(nextDayUse.used_count, 1);
+
   assert.equal(createPasteCalls, 3, 'Only successful and failed-without-charge requests should reach Pastefy.');
   process.stdout.write('PASS Pastefy raw link creation, signed session, one-time bot bonus, 24-hour quota, failure refund and overflow cleanup\n');
 } finally {
