@@ -2,17 +2,13 @@ import assert from 'node:assert/strict';
 import { createDiscordSessionCookie } from '../../discord-auth.js';
 import {
   consumePasteLinkQuota,
-  grantPasteLinkBonusRefill,
   readPasteLinkQuota
 } from '../../paste-link-quota.js';
 import { onRequestGet as getQuota } from '../../../api/paste-link/quota.js';
 import { onRequestPost as createPaste } from '../../../api/paste-link/create.js';
-import { onRequestPost as registerBonus } from '../../../api/paste-link/register.js';
 
 const USER_ID = '123456789012345678';
 const SESSION_SECRET = 'test-session-secret-value-at-least-32-characters';
-const GRANT_SECRET = 'test-paste-quota-grant-secret-at-least-32-characters';
-const now = Date.now();
 
 class FakeD1 {
   constructor() { this.rows = new Map(); }
@@ -26,60 +22,37 @@ class FakeD1 {
   async execute(sql, values) {
     const userId = String(values[0]);
     const row = this.rows.get(userId);
-    if (sql.includes('SELECT discord_user_id, period_started_at')) {
+    if (sql.includes('SELECT discord_user_id, period_started_at, used_count')) {
       return row ? { ...row } : null;
     }
+    if (!sql.includes('INSERT INTO paste_link_quota')) {
+      throw new Error('Unexpected D1 statement in test: ' + sql.slice(0, 90));
+    }
+
     const timestamp = Number(values[1]);
-    if (sql.includes('bonus_refill_granted_at = COALESCE')) {
-      if (!row) {
-        const created = {
-          discord_user_id: userId,
-          period_started_at: timestamp,
-          used_count: 0,
-          bonus_refill_granted_at: timestamp,
-          bonus_refill_used_at: null,
-          created_at: timestamp,
-          updated_at: timestamp
-        };
-        this.rows.set(userId, created);
-        return { ...created };
-      }
-      if (row.bonus_refill_granted_at === null) row.bonus_refill_granted_at = timestamp;
-      row.updated_at = timestamp;
-      return { ...row };
+    if (!row) {
+      const created = {
+        discord_user_id: userId,
+        period_started_at: timestamp,
+        used_count: 1,
+        created_at: timestamp,
+        updated_at: timestamp
+      };
+      this.rows.set(userId, created);
+      return { ...created };
     }
-    if (sql.includes('ON CONFLICT(discord_user_id) DO UPDATE SET') && sql.includes('used_count = CASE')) {
-      if (!row) {
-        const created = {
-          discord_user_id: userId,
-          period_started_at: timestamp,
-          used_count: 1,
-          bonus_refill_granted_at: null,
-          bonus_refill_used_at: null,
-          created_at: timestamp,
-          updated_at: timestamp
-        };
-        this.rows.set(userId, created);
-        return { ...created };
-      }
-      const expired = timestamp - row.period_started_at >= 24 * 60 * 60 * 1000;
-      const bonusAvailable = row.bonus_refill_granted_at !== null && row.bonus_refill_used_at === null;
-      if (expired) {
-        row.period_started_at = timestamp;
-        row.used_count = 1;
-      } else if (row.used_count < 10) {
-        row.used_count += 1;
-      } else if (bonusAvailable) {
-        row.period_started_at = timestamp;
-        row.used_count = 1;
-        row.bonus_refill_used_at = timestamp;
-      } else {
-        return null;
-      }
-      row.updated_at = timestamp;
-      return { ...row };
+
+    const expired = timestamp - row.period_started_at >= 24 * 60 * 60 * 1000;
+    if (expired) {
+      row.period_started_at = timestamp;
+      row.used_count = 1;
+    } else if (row.used_count < 10) {
+      row.used_count += 1;
+    } else {
+      return null;
     }
-    throw new Error('Unexpected D1 statement in test: ' + sql.slice(0, 90));
+    row.updated_at = timestamp;
+    return { ...row };
   }
 }
 
@@ -89,8 +62,7 @@ const cookie = (await createDiscordSessionCookie(user, 'thodev.site', SESSION_SE
 const env = {
   AUTH_SESSION_SECRET: SESSION_SECRET,
   KEY_PASTEFY: 'pastefy-test-api-key',
-  PASTE_QUOTA_DB: database,
-  PASTE_QUOTA_GRANT_SECRET: GRANT_SECRET
+  PASTE_QUOTA_DB: database
 };
 
 let createPasteCalls = 0;
@@ -123,7 +95,7 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error('Unexpected external fetch: ' + target);
 };
 
-function makeRequest(path, { method = 'GET', body, rawContent, title, authorization = '', authenticated = true } = {}) {
+function makeRequest(path, { method = 'GET', body, rawContent, title, authenticated = true } = {}) {
   const headers = new Headers({ Origin: 'https://thodev.site' });
   if (authenticated) headers.set('Cookie', cookie);
   if (rawContent !== undefined) {
@@ -132,7 +104,6 @@ function makeRequest(path, { method = 'GET', body, rawContent, title, authorizat
   } else if (body !== undefined) {
     headers.set('Content-Type', 'application/json');
   }
-  if (authorization) headers.set('Authorization', authorization);
   return new Request('https://thodev.site' + path, {
     method,
     headers,
@@ -147,34 +118,21 @@ try {
   });
   assert.equal(unauthorizedQuota.status, 401);
 
-  const beforeRegistration = await getQuota({
+  const initialQuotaResponse = await getQuota({
     request: makeRequest('/api/paste-link/quota'),
     env
   });
-  assert.equal(beforeRegistration.status, 200);
-  assert.equal((await beforeRegistration.json()).remaining, 10);
-
-  const unauthorizedGrant = await registerBonus({
-    request: makeRequest('/api/paste-link/register', { method: 'POST', body: { userId: USER_ID } }),
-    env
-  });
-  assert.equal(unauthorizedGrant.status, 401);
-
-  const grant = await registerBonus({
-    request: makeRequest('/api/paste-link/register', {
-      method: 'POST',
-      body: { userId: USER_ID },
-      authorization: 'Bearer ' + GRANT_SECRET
-    }),
-    env
-  });
-  assert.equal(grant.status, 200);
-  assert.equal((await grant.json()).bonusRefillAvailable, true);
+  assert.equal(initialQuotaResponse.status, 200);
+  const initialQuota = await initialQuotaResponse.json();
+  assert.equal(initialQuota.remaining, 10);
+  assert.equal(initialQuota.canGenerate, true);
+  assert.equal(Object.hasOwn(initialQuota, 'bonusRefillAvailable'), false);
 
   const failedPaste = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      rawContent: 'print("exact output")', title: 'demo.obfuscated.lua'
+      rawContent: 'print("exact output")',
+      title: 'demo.obfuscated.lua'
     }),
     env
   });
@@ -184,22 +142,12 @@ try {
   assert.equal(lastPasteContent, 'print("exact output")');
   assert.equal(firstLink.quota.remaining, 9);
 
-  const secondCall = await registerBonus({
-    request: makeRequest('/api/paste-link/register', {
-      method: 'POST',
-      body: { userId: USER_ID },
-      authorization: 'Bearer ' + GRANT_SECRET
-    }),
-    env
-  });
-  assert.equal(secondCall.status, 200);
-  assert.equal((await secondCall.json()).bonusRefillAvailable, true, 'Repeated registration must not consume or duplicate the one-time bonus.');
-
   failNextPaste = true;
   const pastefyError = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      rawContent: 'print("not charged")', title: 'demo.obfuscated.lua'
+      rawContent: 'print("not charged")',
+      title: 'demo.obfuscated.lua'
     }),
     env
   });
@@ -212,52 +160,36 @@ try {
     assert.ok(consumed, 'The remaining daily quota uses should be accepted.');
   }
 
-  const exhaustedWithBonus = await getQuota({ request: makeRequest('/api/paste-link/quota'), env });
-  const bonusState = await exhaustedWithBonus.json();
-  assert.equal(bonusState.remaining, 0);
-  assert.equal(bonusState.bonusRefillAvailable, true);
-  assert.equal(bonusState.canGenerate, true);
-
-  const bonusLink = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("bonus refill")', title: 'welcome-refill.obfuscated.lua'
-    }),
-    env
-  });
-  assert.equal(bonusLink.status, 201);
-  const bonusResult = await bonusLink.json();
-  assert.equal(bonusResult.quota.bonusRefillUsed, true);
-  assert.equal(bonusResult.quota.remaining, 9);
-  assert.equal(bonusResult.quota.bonusRefillAvailable, false);
-  assert.equal(bonusResult.quota.bonusRefillUsed, true);
-
-  const secondPack = await readPasteLinkQuota(database, USER_ID);
-  assert.equal(secondPack.remaining, 9);
-
-  for (let i = 0; i < 9; i += 1) {
-    const consumed = await consumePasteLinkQuota(database, USER_ID);
-    assert.ok(consumed, 'The remaining bonus refill uses should be accepted.');
-  }
+  const exhaustedResponse = await getQuota({ request: makeRequest('/api/paste-link/quota'), env });
+  const exhaustedQuota = await exhaustedResponse.json();
+  assert.equal(exhaustedQuota.remaining, 0);
+  assert.equal(exhaustedQuota.canGenerate, false);
+  assert.equal(Object.hasOwn(exhaustedQuota, 'bonusRefillAvailable'), false);
 
   const limitResponse = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      rawContent: 'print("over quota")', title: 'demo.obfuscated.lua'
+      rawContent: 'print("over quota")',
+      title: 'demo.obfuscated.lua'
     }),
     env
   });
   assert.equal(limitResponse.status, 429);
   assert.equal(deletePasteCalls, 0, 'An exhausted quota should be rejected before creating another Pastefy paste.');
+  assert.equal(createPasteCalls, 2, 'Requests over quota must not reach Pastefy.');
+
   const finalQuota = await readPasteLinkQuota(database, USER_ID);
   assert.equal(finalQuota.remaining, 0);
-  assert.equal(finalQuota.bonusRefillAvailable, false);
-  const nextDayUse = await consumePasteLinkQuota(database, USER_ID, Date.now() + 24 * 60 * 60 * 1000 + 1000);
-  assert.ok(nextDayUse, 'The normal 10-use quota should renew after 24 hours.');
-  assert.equal(nextDayUse.used_count, 1);
+  assert.equal(finalQuota.canGenerate, false);
 
-  assert.equal(createPasteCalls, 3, 'Only successful and failed-without-charge requests should reach Pastefy.');
-  process.stdout.write('PASS Pastefy raw link creation, signed session, one-time bot bonus, 24-hour quota, failure refund and overflow cleanup\n');
+  const nextDayUse = await consumePasteLinkQuota(database, USER_ID, Date.now() + 24 * 60 * 60 * 1000 + 1000);
+  assert.ok(nextDayUse, 'The normal 10-use quota should reset after 24 hours.');
+  assert.equal(nextDayUse.used_count, 1);
+  const resetQuota = await readPasteLinkQuota(database, USER_ID, Date.now() + 24 * 60 * 60 * 1000 + 1000);
+  assert.equal(resetQuota.remaining, 9);
+  assert.equal(resetQuota.canGenerate, true);
+
+  process.stdout.write('PASS Pastefy raw links, signed sessions, strict 10-link 24-hour quota, failure refund and quota reset\n');
 } finally {
   globalThis.fetch = originalFetch;
 }
