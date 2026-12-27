@@ -45,21 +45,23 @@ The existing Discord bot source remains in the repository under `functions/_lib/
 Run `npm run check` to validate JavaScript syntax. The Lua regression workflows remain in `.github/workflows/test-lua.yml`. Cloudflare production runtime behavior and execution on third-party Roblox executors must be validated separately; passing a local JavaScript test does not prove compatibility with every executor.
 
 
-## Pastefy raw links and account quota
+## Pastefy raw links, history and account quota
 
-The editor can publish an obfuscated output as an unlisted Pastefy paste and return its direct raw URL. Each Discord-authenticated web account can create up to 10 raw links during a rolling 24-hour period. The quota resets automatically 24 hours after the first successful link in that period. There is no welcome refill, bonus refill, bot callback, or account-verification reward for raw links.
-
-The Pages Function reads `KEY_PASTEFY` from the server-side environment only; never add this key to editor JavaScript or public HTML. Discord login identifies the website account; the Discord bot is not required for raw-link quotas.
+The editor publishes the exact obfuscated output as an unlisted Pastefy raw URL. Each Discord-authenticated web account can create up to 10 raw links per rolling 24-hour period. The editor stores each successful link in D1 together with its title, creation time and SHA-256 output fingerprint; it does not store the script body in the history table.
 
 ### Required Cloudflare setup
 
-1. In Cloudflare Dashboard, open **Storage & databases → D1 SQL Database** and create `thodev-paste-quota`.
-2. Open that database's **Console** and execute `migrations/0001_paste_link_quota.sql`.
-3. Add the database's actual UUID to the `[[d1_databases]]` block in the root `wrangler.toml`, using binding `PASTE_QUOTA_DB`.
-4. In the Pages project **Settings → Variables and Secrets**, ensure `KEY_PASTEFY` is configured as a Secret. No `PASTE_QUOTA_GRANT_SECRET`, bot-side variable, or separate bot host is needed for raw-link quotas.
-5. After changing Pages variables or Wrangler bindings, trigger a new deployment so the running Pages Functions receive the updated configuration. Pushes to `main` trigger the production deployment.
+1. Use the existing D1 database configured as `PASTE_QUOTA_DB`.
+2. Run the updated `migrations/0001_paste_link_quota.sql` in the D1 Console. It is safe to run again: the quota table and indexes use `IF NOT EXISTS`; the updated script also creates the new `paste_link_history` table and its indexes.
+3. Ensure `KEY_PASTEFY` is configured as a server-side Secret in the Pages project's **Settings → Variables and Secrets**.
+4. Ensure the existing `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. Raw-link creation uses a dedicated Turnstile action, `thodev_raw_link`, and sends each token to Cloudflare Siteverify. The raw-link token is not the 2-hour obfuscation verification cookie and is checked again for every creation.
+5. After changing the Pages source or variables, allow the new GitHub-connected Production deployment to finish.
 
-Pastefy failures do not charge the user's quota. The quota is stored persistently by Discord user ID in D1; concurrent requests cannot exceed the 10-link limit. Existing databases created with the earlier quota schema may still contain unused `bonus_refill_*` columns; the application no longer reads or writes them and they do not grant any extra links.
+The history and duplicate-check APIs are authenticated with the current Discord web session and only return the signed-in user's records. Duplicate detection compares a SHA-256 fingerprint of the current output. If the same output was published before, the user is shown the previous raw URL and can cancel or choose to create another; a new Turnstile check is required before the new paste is sent to Pastefy.
+
+The quota endpoint only returns the limit, remaining count and reset timestamp required by the UI. Browser requests and their responses remain visible in DevTools by design; hiding them is not a security boundary. Authorization, Turnstile validation, duplicate checks, Pastefy API credentials, history writes and atomic quota enforcement are handled by Pages Functions and D1. The Pastefy API key is never sent to the browser.
+
+Pastefy or database failures do not intentionally charge a quota use. Each account's successful links are limited to 10 in its rolling 24-hour window.
 
 ### 404 routing
 
