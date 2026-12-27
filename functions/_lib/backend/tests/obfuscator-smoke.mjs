@@ -197,6 +197,10 @@ assert.ok(obfuscatorSource.includes('__chunkCount>=1024') &&
   'both payload decoders must use bounded chunk concatenation');
 assert.ok(obfuscatorSource.includes('local __CT=__BDEC(__PAYL,'), 'the runtime must decode the transport envelope through the proven bootstrap ARX decoder');
 assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants must be decoded once and memoized in the constant slot');
+assert.ok(obfuscatorSource.includes('const constantPoolSlot = randomInteger(19, 31)') &&
+  obfuscatorSource.includes("replaceAll('p[11]'") &&
+  obfuscatorSource.includes('local __entry={__VM,__PROGRAM};return __entry[1](__entry[2],{}, {}, ...)'),
+  'each build must randomize the constant-pool field and avoid the fixed return-call capture signature');
 assert.ok(obfuscatorSource.includes('local __OPS6,__OPS7,__OPS8,__OPS9,__OPS10=__p[6],__p[7],__p[8],__p[9],__p[10]'), 'the VM hot loop must cache its five per-instruction operand arrays in locals');
 assert.ok(obfuscatorSource.includes('local __fg0,__fg1,__fg2,__fg3,__fg4,__fg5,__fg6,__fg7,__fg8=__FG['), 'self-guard must hoist the flow-guard table into locals before the instruction loop');
 assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
@@ -1094,6 +1098,10 @@ try {
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
     assert.ok(/end\)\(\.\.\.\)$/.test(outputLines[2]), testCase.name + ': outer return wrapper is not closed correctly');
+    assert.ok(!/\w+\[11\]\[\w+\]/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': constant-pool storage must not use the legacy fixed p[11] lookup');
+    assert.ok(!/\breturn\s+\w+\(\s*\w+\s*,\s*\{\s*\}\s*,\s*\{\s*\}\s*,/.test(runtimeCodeWithoutStrings),
+      testCase.name + ': VM entry must not expose the legacy direct-return capture signature');
     const runtimeLineWithoutStrings = stripLuaStringLiterals(outputLines[2]);
     assert.ok(!runtimeLineWithoutStrings.includes('getfenv,loadstring,load,') && !runtimeLineWithoutStrings.includes('().byte'), testCase.name + ': raw bootstrap primitive list is still exposed');
     assert.equal((runtimeLineWithoutStrings.match(/\bgetfenv\b/g) || []).length, 1, testCase.name + ': bootstrap must capture the active environment through one getfenv reference');
