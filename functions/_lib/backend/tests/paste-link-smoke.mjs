@@ -123,15 +123,20 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error('Unexpected external fetch: ' + target);
 };
 
-function makeRequest(path, { method = 'GET', body, authorization = '', authenticated = true } = {}) {
+function makeRequest(path, { method = 'GET', body, rawContent, title, authorization = '', authenticated = true } = {}) {
   const headers = new Headers({ Origin: 'https://thodev.site' });
   if (authenticated) headers.set('Cookie', cookie);
-  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  if (rawContent !== undefined) {
+    headers.set('Content-Type', 'text/plain;charset=utf-8');
+    headers.set('X-Paste-Title', encodeURIComponent(title || 'obfuscated.lua'));
+  } else if (body !== undefined) {
+    headers.set('Content-Type', 'application/json');
+  }
   if (authorization) headers.set('Authorization', authorization);
   return new Request('https://thodev.site' + path, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body)
+    body: rawContent !== undefined ? rawContent : body === undefined ? undefined : JSON.stringify(body)
   });
 }
 
@@ -169,7 +174,7 @@ try {
   const failedPaste = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      body: { title: 'demo.obfuscated.lua', content: 'print("exact output")' }
+      rawContent: 'print("exact output")', title: 'demo.obfuscated.lua'
     }),
     env
   });
@@ -194,7 +199,7 @@ try {
   const pastefyError = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      body: { title: 'demo.obfuscated.lua', content: 'print("not charged")' }
+      rawContent: 'print("not charged")', title: 'demo.obfuscated.lua'
     }),
     env
   });
@@ -216,7 +221,7 @@ try {
   const bonusLink = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      body: { title: 'welcome-refill.obfuscated.lua', content: 'print("bonus refill")' }
+      rawContent: 'print("bonus refill")', title: 'welcome-refill.obfuscated.lua'
     }),
     env
   });
@@ -238,7 +243,7 @@ try {
   const limitResponse = await createPaste({
     request: makeRequest('/api/paste-link/create', {
       method: 'POST',
-      body: { title: 'demo.obfuscated.lua', content: 'print("over quota")' }
+      rawContent: 'print("over quota")', title: 'demo.obfuscated.lua'
     }),
     env
   });
