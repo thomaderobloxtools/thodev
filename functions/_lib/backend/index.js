@@ -1645,7 +1645,6 @@ async function handleTosButton(interaction) {
     try {
       await recordTermsAcceptance(interaction.user.id);
       const starter = await grantStarterCredits(interaction.user.id);
-      if (starter.granted) await notifyPasteQuotaRegistration(interaction.user.id);
       await interaction.update({
         embeds: [createBulletEmbed(
           'Accept tos',
@@ -1656,6 +1655,7 @@ async function handleTosButton(interaction) {
         )],
         components: []
       });
+      if (starter.granted) void notifyPasteQuotaRegistration(interaction.user.id);
     } catch (error) {
       console.error('ToS acceptance could not be saved:', error?.stack || error);
       await interaction.reply({
