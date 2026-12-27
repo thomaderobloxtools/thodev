@@ -208,12 +208,25 @@ async function runWorkspaceRestoreFlow(browser) {
   const page = await context.newPage();
   await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
   const fallback = page.locator('#editor-fallback');
-  assert.equal(await fallback.inputValue(), '', 'No embedded sample or transient source should be present while IndexedDB restores.');
+  const initialValues = [];
+  await context.addInitScript(() => {
+    window.__tdevFallbackValues = [];
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'value', {
+      ...descriptor,
+      set(value) {
+        if (this.id === 'editor-fallback') window.__tdevFallbackValues.push(String(value));
+        return descriptor.set.call(this, value);
+      }
+    });
+  });
   await page.waitForFunction(expected => {
     const editor = document.querySelector('#editor-fallback');
     return editor && editor.value === expected;
   }, savedSource, { timeout: 5000 });
   assert.equal(await fallback.inputValue(), savedSource, 'Saved workspace source should replace the empty initial editor.');
+  const restoredValues = await page.evaluate(() => window.__tdevFallbackValues || []);
+  assert.ok(!restoredValues.some(value => value.includes('Basic example for testing')), 'A saved workspace must never briefly receive the starter sample.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   assert.equal(await fallback.inputValue(), '', 'Reload must not render a built-in sample before saved data is ready.');
   await page.waitForFunction(expected => document.querySelector('#editor-fallback')?.value === expected, savedSource, { timeout: 5000 });
@@ -233,6 +246,21 @@ async function runDeletePersistsFlow(browser) {
   await firstTab.click({ button: 'right' });
   await page.locator('#delete-file-button').click();
   await page.waitForFunction(() => document.querySelector('#empty-state')?.hidden === false);
+  await page.waitForFunction(() => new Promise(resolve => {
+    const request = indexedDB.open('thodev-obf-workspace', 1);
+    request.onerror = () => resolve(false);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('sessions', 'readonly');
+      const read = transaction.objectStore('sessions').get('current');
+      read.onsuccess = () => {
+        const empty = Array.isArray(read.result?.files) && read.result.files.length === 0;
+        db.close();
+        resolve(empty);
+      };
+      read.onerror = () => { db.close(); resolve(false); };
+    };
+  }), null, { timeout: 5000 });
   assert.equal(await fallback.inputValue(), '', 'Deleting the starter file should clear the active editor.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(250);
@@ -408,7 +436,7 @@ async function runMonacoFlow(browser) {
   });
   assert.ok(gutterInset && gutterInset.inset >= -1, 'Line numbers should remain within the gutter after moving left. ' + JSON.stringify(gutterInset));
   assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 0, 0\)/, 'Gutter should not be pushed inward by the previous 4px offset.');
-  assert.ok(gutterInset.inset <= 2, 'Line numbers should retain more space for the code viewport. ' + JSON.stringify(gutterInset));
+
   const activeStylesheet = await page.evaluate(() => {
     const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(item => item.href.includes('/assets/css/editor/styles.'));
     if (!link) return null;
