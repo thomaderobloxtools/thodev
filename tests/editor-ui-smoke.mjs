@@ -393,6 +393,10 @@ async function runFallbackFlow(browser) {
     route => route.abort()
   );
   await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => {} }
+    });
     let activeOptions = null;
     window.turnstile = {
       render(container, options) {
@@ -493,7 +497,10 @@ async function runFallbackFlow(browser) {
   assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
   await page.locator('#copy-raw-link').click();
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
-  assert.equal(await page.locator('#raw-link-copy-status').innerText(), 'Copied');
+  await page.waitForFunction(() => {
+    const status = document.querySelector('#raw-link-copy-status');
+    return status?.classList.contains('visible') && status.textContent.trim() === 'Copied';
+  }, null, { timeout: 3000 });
   await page.waitForFunction(() => !document.querySelector('#raw-link-copy-status')?.classList.contains('visible'), null, { timeout: 4000 });
 
   await page.locator('#raw-link-history-button').click();
