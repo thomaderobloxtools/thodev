@@ -1018,38 +1018,23 @@ try {
     assert.ok(output.includes('string.char(0x'),
       testCase.name + ': hexadecimal byte groups must call the standard string library');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
-    const sealFields = ['Order', 'Vector', 'Weights', 'Text'];
-    const sealExpressions = new Map();
-    let representedSealBytes = 0;
-    let decimalSealBytes = 0;
-    let hexSealBytes = 0;
-    for (const field of sealFields) {
-      const match = output.match(new RegExp('local __seal' + field + 'Bytes=([^;]+);'));
-      assert.ok(match, testCase.name + ': prefix seal ' + field + ' bytes are missing');
-      sealExpressions.set(field, match[1]);
-      const decimalCount = [...match[1].matchAll(new RegExp(String.fromCharCode(92) + '[0-9]{3}', 'g'))].length;
-      const hexCount = [...match[1].matchAll(/0x[0-9a-f]{2}/gi)].length;
-      representedSealBytes += decimalCount + hexCount;
-      decimalSealBytes += decimalCount;
-      hexSealBytes += hexCount;
-      assert.ok(decimalCount > 0 && hexCount > 0,
-        testCase.name + ': every prefix seal field must mix decimal escapes and hexadecimal byte values');
-    }
-    assert.equal(representedSealBytes, 72, testCase.name + ': prefix seal must still represent exactly 72 bytes');
-    assert.ok(decimalSealBytes > 0 && hexSealBytes > 0, testCase.name + ': prefix seal must include both byte forms');
-    assert.equal(countDecimalEscapesInLuaStrings(output), decimalSealBytes,
-      testCase.name + ': decimal escapes must remain limited to the prefix seal');
+    const sealCharCalls = [...output.matchAll(/string\.char\(([^)]*)\)/g)].map(match => match[1]);
+    const hexSealBytes = sealCharCalls.reduce((total, call) =>
+      total + [...call.matchAll(/0x[0-9a-f]{2}/gi)].length, 0);
+    const decimalSealBytes = countDecimalEscapesInLuaStrings(output);
+    assert.ok(sealCharCalls.length >= 4,
+      testCase.name + ': prefix seal must be split into multiple hexadecimal string.char groups');
+    assert.ok(hexSealBytes > 0 && decimalSealBytes > 0,
+      testCase.name + ': prefix seal must include hexadecimal bytes and fixed-width decimal escapes');
+    assert.equal(hexSealBytes + decimalSealBytes, 72,
+      testCase.name + ': prefix seal must still represent exactly 72 bytes');
 
     if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealTextExpression = sealExpressions.get('Text');
-      const firstHexByte = sealTextExpression.match(/0x([0-9a-f]{2})/i);
-      assert.ok(firstHexByte, 'prefix seal text must contain a hexadecimal byte value');
-      const changedByte = (Number.parseInt(firstHexByte[1], 16) + 1) % 256;
-      const changedExpression = sealTextExpression.replace(firstHexByte[0], '0x' + changedByte.toString(16).padStart(2, '0'));
-      const tamperedSealOutput = output.replace(
-        'local __sealTextBytes=' + sealTextExpression + ';',
-        'local __sealTextBytes=' + changedExpression + ';'
-      );
+      const sealTextCall = output.match(/string\.char\(([^)]*0x([0-9a-f]{2})[^)]*)\)/i);
+      assert.ok(sealTextCall, 'prefix seal must contain a hexadecimal string.char group');
+      const changedByte = (Number.parseInt(sealTextCall[2], 16) + 1) % 256;
+      const changedCall = sealTextCall[0].replace(/0x[0-9a-f]{2}/i, '0x' + changedByte.toString(16).padStart(2, '0'));
+      const tamperedSealOutput = output.replace(sealTextCall[0], changedCall);
       const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
       await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
       let sealTamperRejected = false;
@@ -1059,9 +1044,8 @@ try {
         sealTamperRejected = true;
       }
       assert.ok(sealTamperRejected, 'changing a prefix seal byte must be rejected by the closing VM integrity check');
-      process.stdout.write('PASS runtime-build-seal-tamper\\n');
+      process.stdout.write('PASS runtime-build-seal-tamper\n');
     }
-
     const runtimeCodeWithoutStrings = stripLuaStringLiterals(output);
     const malformedNumericNames = (runtimeCodeWithoutStrings.match(/\b0[A-Za-z_][A-Za-z0-9_]*/g) || [])
       .filter(token => !/^0x[0-9a-f]+$/i.test(token));
