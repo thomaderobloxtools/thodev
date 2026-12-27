@@ -324,7 +324,7 @@ try {
   const resetQuota = await readPasteLinkQuota(database, USER_ID, now + 24 * 60 * 60 * 1000 + 1000);
   assert.equal(resetQuota.remaining, 9);
 
-  assert.ok(turnstileCalls >= 7, 'Each create attempt reaches Turnstile Siteverify.');
+  assert.ok(turnstileCalls >= 6, 'Each create attempt with a token reaches Turnstile Siteverify.');
   process.stdout.write('PASS per-link Turnstile, duplicate warnings, raw-link history, quota enforcement and reset\n');
 } finally {
   globalThis.fetch = originalFetch;
