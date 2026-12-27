@@ -62,6 +62,7 @@ print(finalResult)`;
     rawLinkQuota: null,
     rawLinkQuotaLoading: true,
     rawLinkQuotaError: '',
+    rawLinkQuotaTimer: null,
     rawLinkCreating: false,
     rawLinkUrl: '',
     verificationResolve: null,
@@ -1213,7 +1214,20 @@ print(finalResult)`;
     } finally {
       state.rawLinkQuotaLoading = false;
       updateRawLinkControls();
+      scheduleRawLinkQuotaRefresh();
     }
+  }
+
+  function scheduleRawLinkQuotaRefresh() {
+    window.clearTimeout(state.rawLinkQuotaTimer);
+    state.rawLinkQuotaTimer = null;
+    const resetAt = Number(state.rawLinkQuota?.resetAt);
+    if (!Number.isSafeInteger(resetAt) || resetAt <= Date.now()) return;
+    const delay = Math.min(Math.max(250, resetAt - Date.now() + 300), 2147483647);
+    state.rawLinkQuotaTimer = window.setTimeout(() => {
+      state.rawLinkQuotaTimer = null;
+      void loadRawLinkQuota();
+    }, delay);
   }
 
   function showRawLinkModal(mode, message = '') {
@@ -1290,6 +1304,7 @@ print(finalResult)`;
     } finally {
       state.rawLinkCreating = false;
       updateRawLinkControls();
+      scheduleRawLinkQuotaRefresh();
     }
   }
 
@@ -1758,6 +1773,7 @@ print(finalResult)`;
   window.addEventListener('resize', closeContextMenu);
   window.addEventListener('beforeunload', () => {
     window.clearTimeout(state.diagnosticsTimer);
+    window.clearTimeout(state.rawLinkQuotaTimer);
     state.diagnosticsWorker?.terminate();
   });
 
