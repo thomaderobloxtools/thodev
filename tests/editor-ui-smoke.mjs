@@ -199,6 +199,7 @@ async function seedWorkspace(context, record) {
 
 async function runWorkspaceRestoreFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**', route => route.abort());
   const savedSource = 'print("saved workspace source")';
   await seedWorkspace(context, {
     files: [{ id: 'saved-file-1', name: 'Saved.lua', source: savedSource }],
@@ -237,6 +238,7 @@ async function runWorkspaceRestoreFlow(browser) {
 
 async function runDeletePersistsFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**', route => route.abort());
   const page = await context.newPage();
   await page.goto(ORIGIN + '/editor/', { waitUntil: 'networkidle' });
   await page.waitForFunction(() => document.querySelector('#editor-fallback')?.value.includes('Basic example for testing'));
@@ -271,6 +273,7 @@ async function runDeletePersistsFlow(browser) {
 
 async function runEmptyWorkspacePersistenceFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**', route => route.abort());
   await seedWorkspace(context, { files: [], activeId: null, savedAt: Date.now() });
   const page = await context.newPage();
   await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
