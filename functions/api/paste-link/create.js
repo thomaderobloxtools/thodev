@@ -11,7 +11,7 @@ const PASTEFY_BASE_URL = 'https://pastefy.app';
 const MAX_TITLE_LENGTH = 100;
 const MAX_CONTENT_BYTES = 24 * 1024 * 1024;
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_PER_USER = 5;
+const RATE_LIMIT_PER_USER = 10;
 const rateBuckets = new Map();
 
 export async function onRequestPost({ request, env = {} }) {
@@ -93,23 +93,35 @@ export async function onRequestPost({ request, env = {} }) {
   const paste = pastePayload.paste;
   const rawUrl = normalizeRawUrl(paste.raw_url, paste.id);
   if (!rawUrl) {
-    await deletePaste(apiKey, paste.id);
-    return json({ error: 'Pastefy created a paste but did not return a valid raw URL.', code: 'pastefy_invalid_response' }, 502);
+    const removed = await deletePaste(apiKey, paste.id);
+    return json({
+      error: removed
+        ? 'Pastefy returned an invalid raw URL. The unusable paste was removed.'
+        : 'Pastefy returned an invalid raw URL. The paste may still exist; no quota was charged.',
+      code: 'pastefy_invalid_response'
+    }, 502);
   }
 
   let consumed;
   try {
     consumed = await consumePasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
   } catch {
-    await deletePaste(apiKey, paste.id);
-    return json({ error: 'Could not save your quota usage. The temporary Pastefy paste was removed.', code: 'quota_write_failed' }, 503);
+    const removed = await deletePaste(apiKey, paste.id);
+    return json({
+      error: removed
+        ? 'Could not save your quota usage. The new paste was removed and your quota was not charged.'
+        : 'Could not save your quota usage. The paste may still exist, but your quota was not charged.',
+      code: 'quota_write_failed'
+    }, 503);
   }
 
   if (!consumed) {
-    await deletePaste(apiKey, paste.id);
+    const removed = await deletePaste(apiKey, paste.id);
     const refreshed = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id).catch(() => currentQuota);
     return json({
-      error: 'Your raw link quota was used by another request. No quota was charged for this attempt.',
+      error: removed
+        ? 'Your raw link quota was used by another request. The extra paste was removed and no quota was charged.'
+        : 'Your raw link quota was used by another request. The extra paste may still exist and no quota was charged.',
       code: 'quota_exhausted',
       quota: refreshed
     }, 429);
