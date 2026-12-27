@@ -484,6 +484,26 @@ async function runFallbackFlow(browser) {
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
   assert.equal(await page.locator('#raw-link-count').innerText(), '10/10');
+  await page.setViewportSize({ width: 360, height: 800 });
+  const quotaLayout = await page.evaluate(() => {
+    const panel = document.querySelector('.raw-link-panel').getBoundingClientRect();
+    const stats = document.querySelector('#output-stats').getBoundingClientRect();
+    const button = document.querySelector('#generate-raw-link').getBoundingClientRect();
+    const pill = document.querySelector('#raw-link-count').getBoundingClientRect();
+    const history = document.querySelector('#raw-link-history-button').getBoundingClientRect();
+    return {
+      panelWidth: panel.width,
+      statsWidth: stats.width,
+      pillInsideButton: pill.left >= button.left && pill.right <= button.right,
+      buttonBeforeHistory: button.right <= history.left,
+      panelInsideSidebar: panel.right <= stats.right
+    };
+  });
+  assert.ok(quotaLayout.panelWidth >= quotaLayout.statsWidth * 0.9, 'Raw-link action row spans the full mobile output-details width.');
+  assert.equal(quotaLayout.pillInsideButton, true, 'The x/10 counter remains inside the Generate button on mobile.');
+  assert.equal(quotaLayout.buttonBeforeHistory, true, 'The Generate button stays beside the history button without overlap.');
+  assert.equal(quotaLayout.panelInsideSidebar, true, 'The raw-link panel does not overflow the sidebar.');
+  await page.setViewportSize({ width: 1360, height: 900 });
   assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
   await page.locator('#generate-raw-link').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
