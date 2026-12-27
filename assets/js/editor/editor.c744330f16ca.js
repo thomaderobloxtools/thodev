@@ -627,8 +627,8 @@ print(finalResult)`;
       state.view = 'input';
     }
     closeContextMenu();
-    render();
     await saveWorkspace(false);
+    render();
   }
 
   function openWorkspaceDatabase() {
