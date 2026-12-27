@@ -1545,6 +1545,52 @@ async function handleStopButton(interaction) {
   return true;
 }
 
+async function notifyPasteQuotaRegistration(userId) {
+  const secret = String(process.env.PASTE_QUOTA_GRANT_SECRET || '');
+  if (secret.length < 32) {
+    console.warn('Raw link bonus was not registered because PASTE_QUOTA_GRANT_SECRET is missing.');
+    return false;
+  }
+
+  const baseUrl = String(process.env.TDEV_WEB_BASE_URL || 'https://thodev.site').trim();
+  let endpoint;
+  try {
+    const base = new URL(baseUrl);
+    if (base.protocol !== 'https:' || !['thodev.site', 'www.thodev.site'].includes(base.hostname)) {
+      throw new Error('The web origin is not allowed.');
+    }
+    endpoint = new URL('/api/paste-link/register', base.origin).toString();
+  } catch {
+    console.error('Raw link bonus registration has an invalid TDEV_WEB_BASE_URL.');
+    return false;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + secret,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({ userId: String(userId) }),
+      signal: controller.signal
+    });
+    if (!response.ok) {
+      console.error('Raw link bonus registration failed with HTTP ' + response.status + '.');
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('Raw link bonus registration failed:', error?.message || error);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleTosButton(interaction) {
   if (!interaction.customId.startsWith(TOS_BUTTON_PREFIX + ':')) return false;
   const [, action, ownerId] = interaction.customId.split(':');
@@ -1563,6 +1609,7 @@ async function handleTosButton(interaction) {
     try {
       await recordTermsAcceptance(interaction.user.id);
       const starter = await grantStarterCredits(interaction.user.id);
+      if (starter.granted) await notifyPasteQuotaRegistration(interaction.user.id);
       await interaction.update({
         embeds: [createBulletEmbed(
           'Accept tos',
