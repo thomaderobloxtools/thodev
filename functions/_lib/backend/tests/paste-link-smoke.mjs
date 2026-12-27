@@ -17,10 +17,12 @@ class FakeD1 {
   constructor() {
     this.rows = new Map();
     this.history = [];
+    this.schemaStatements = [];
   }
 
   prepare(sql) {
     return {
+      run: async () => this.executeRun(sql, []),
       bind: (...values) => ({
         first: async () => this.executeFirst(sql, values),
         all: async () => this.executeAll(sql, values),
@@ -88,6 +90,10 @@ class FakeD1 {
   }
 
   async executeRun(sql, values) {
+    if (/^CREATE (?:TABLE|INDEX) IF NOT EXISTS/i.test(sql.trim())) {
+      this.schemaStatements.push(sql.trim());
+      return { success: true, meta: { changes: 0 } };
+    }
     if (sql.includes('INSERT INTO paste_link_history')) {
       const [userId, pasteId, rawUrl, title, hash, createdAt] = values;
       this.history.push({
@@ -241,6 +247,7 @@ try {
   assert.equal(firstLink.url, 'https://pastefy.app/abc12345/raw');
   assert.equal(lastPasteContent, exactOutput);
   assert.equal(firstLink.quota.remaining, 9);
+  assert.equal(database.schemaStatements.length, 3, 'The first raw-link creation initializes the history table and indexes automatically.');
 
   const expectedHash = createHash('sha256').update(exactOutput, 'utf8').digest('hex');
   const duplicateLookup = await getQuota({
@@ -249,6 +256,7 @@ try {
   });
   assert.equal(duplicateLookup.status, 200);
   assert.equal((await duplicateLookup.json()).duplicate.url, firstLink.url);
+  assert.equal(database.schemaStatements.length, 3, 'The schema initializer runs only once per active D1 connection.');
 
   const duplicateDenied = await createPaste({
     request: makeRequest('/api/paste-link/create', {

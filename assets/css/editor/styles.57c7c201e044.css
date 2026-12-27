@@ -139,3 +139,16 @@
 @media(prefers-reduced-motion:reduce){
   .raw-link-history-button,.raw-link-copy-status,.raw-link-result>a.open-raw-link{transition:none}
 }
+
+
+/* Keep the quota pill inside the Generate button at every sidebar width. */
+.raw-link-panel,.raw-link-actions{width:100%;min-width:0}
+.raw-link-actions .raw-link-button{width:auto;min-width:0;flex:1 1 0;overflow:hidden}
+.raw-link-button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.raw-link-button>strong{max-width:48px;flex:0 0 auto;padding:3px 5px;font-size:8px;line-height:1.2;text-align:center;white-space:nowrap}
+@media(max-width:560px){
+  .raw-link-panel{grid-column:1/-1}
+  .raw-link-actions{gap:6px}
+  .raw-link-actions .raw-link-button{min-width:0;padding-right:6px;padding-left:7px}
+  .raw-link-button>strong{max-width:45px;padding:3px 4px;font-size:8px}
+}
