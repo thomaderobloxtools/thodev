@@ -1,3 +1,8 @@
 name = "thodev-obf"
 pages_build_output_dir = "."
 compatibility_date = "2026-12-25"
+
+[[d1_databases]]
+binding = "PASTE_QUOTA_DB"
+database_name = "thodev-paste-quota"
+database_id = "6ef5a681-2d1b-4968-b966-3aec70167ba4"

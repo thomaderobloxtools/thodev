@@ -59,8 +59,7 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/paste-link/quota' && request.method === 'GET') {
     sendJson(response, 200, {
       limit: 10, used: rawLinkQuota.used, remaining: 10 - rawLinkQuota.used,
-      resetAt: null, bonusRefillAvailable: true, bonusRefillUsed: false,
-      canGenerate: true
+      resetAt: null, canGenerate: true
     });
     return;
   }
@@ -78,10 +77,8 @@ const server = createServer(async (request, response) => {
       pasteId: 'UiTestRaw123',
       quota: {
         limit: 10, used: rawLinkQuota.used, remaining: 10 - rawLinkQuota.used,
-        resetAt: null, bonusRefillAvailable: true, bonusRefillUsed: false,
-        canGenerate: true
-      },
-      bonusRefillUsed: false
+        resetAt: null, canGenerate: true
+      }
     });
     return;
   }
