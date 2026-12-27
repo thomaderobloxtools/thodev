@@ -1611,7 +1611,12 @@ async function markPasteQuotaBonusRegistered(userId) {
   });
 }
 
+let pasteQuotaRetryRunning = false;
+
 async function retryPendingPasteQuotaRegistrations() {
+  if (pasteQuotaRetryRunning) return 0;
+  pasteQuotaRetryRunning = true;
+  try {
   const secret = String(process.env.PASTE_QUOTA_GRANT_SECRET || '');
   if (secret.length < 32) return 0;
   await creditWriteChain;
@@ -1620,11 +1625,14 @@ async function retryPendingPasteQuotaRegistrations() {
     .filter(([, record]) => record && record.webPasteQuotaBonusPending === true)
     .map(([userId]) => userId)
     .slice(0, 10);
-  let registered = 0;
-  for (const userId of pending) {
-    if (await notifyPasteQuotaRegistration(userId)) registered += 1;
+    let registered = 0;
+    for (const userId of pending) {
+      if (await notifyPasteQuotaRegistration(userId)) registered += 1;
+    }
+    return registered;
+  } finally {
+    pasteQuotaRetryRunning = false;
   }
-  return registered;
 }
 
 async function handleTosButton(interaction) {
