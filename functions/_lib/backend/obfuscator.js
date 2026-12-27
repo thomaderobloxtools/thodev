@@ -2700,7 +2700,8 @@ function luaDecimalByteString(value) {
     if (useHex && remaining >= 2) {
       const size = randomInteger(2, Math.min(4, remaining));
       const values = bytes.slice(offset, offset + size).map(byte => '0x' + byte.toString(16).padStart(2, '0'));
-      parts.push('string.char(' + values.join(',') + ')');
+      const stringLibrary = '((_ENV or _G)' + luaFragmentedKey('string') + ')';
+      parts.push(stringLibrary + luaFragmentedKey('char') + '(' + values.join(',') + ')');
       offset += size;
     } else {
       const size = Math.min(remaining, randomInteger(1, Math.min(3, remaining)));
@@ -4687,7 +4688,7 @@ function replaceRuntimeTypeLiterals(source) {
 
 function renameSymbols(src) {
   const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
-  const gl = new Set(['loadstring', 'load', 'getfenv', 'string', '_ENV', '_G']);
+  const gl = new Set(['loadstring', 'load', 'getfenv', '_ENV', '_G']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {
