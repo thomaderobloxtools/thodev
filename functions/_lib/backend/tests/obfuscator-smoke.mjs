@@ -176,6 +176,7 @@ assert.ok(obfuscatorSource.includes('function calculateInstructionGuard') && obf
 assert.ok(obfuscatorSource.includes('p[19]=__rv()') && obfuscatorSource.includes('add(p[19])'), 'prototype guard seeds must be serialized and integrity-bound');
 assert.ok(obfuscatorSource.includes('function feistelDispatchByte') && obfuscatorSource.includes('__permuteDispatch(p[6][i])'), 'opcode dispatch must use a nonlinear Feistel permutation');
 assert.ok(obfuscatorSource.includes('bootstrapNoiseCount') && obfuscatorSource.includes('bootstrapRemap'), 'bootstrap pool ordering and cardinality must vary per build');
+assert.ok(obfuscatorSource.includes("__TAB.concat({' + fragments.join(',') + '})"), 'bootstrap literal fragments must use table.concat rather than a deeply right-associated string concatenation chain');
 assert.ok(obfuscatorSource.includes('local __maskByte=function(ci,bi)'), 'constant decoder must use a nonlinear keyed byte mask');
 assert.ok(obfuscatorSource.includes('function assignOperandLayouts(prototype)') && obfuscatorSource.includes('current.operandLayout = lanes'), 'each prototype must receive a randomized operand lane permutation before validation');
 assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');

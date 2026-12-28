@@ -2890,7 +2890,7 @@ function encodeBootstrapLiteral(value) {
   }
 
   const expression = fragments.length > 1
-    ? `(${fragments.join('..')})`
+    ? '__TAB.concat({' + fragments.join(',') + '})'
     : (fragments[0] || "''");
 
   const rc = getArxConstants();
@@ -2923,7 +2923,7 @@ function encodeBootstrapLiteralPool(pool) {
   }
 
   const expression = fragments.length > 1
-    ? `(${fragments.join('..')})`
+    ? '__TAB.concat({' + fragments.join(',') + '})'
     : (fragments[0] || "''");
 
   const rc = getArxConstants();
