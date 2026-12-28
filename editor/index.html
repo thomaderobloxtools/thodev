@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.57c7c201e044.css?v=20261231"
+    <link rel="stylesheet" href="/assets/css/editor/styles.20261228-rawlink.css">
   </head>
   <body>
     <div class="app-shell">
@@ -118,13 +118,13 @@
                 <button class="raw-link-button" id="generate-raw-link" type="button" disabled>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 13.5 8.5 15a4 4 0 0 1-5.7-5.7l4-4a4 4 0 0 1 5.7 0"/><path d="m14 10.5 1.5-1.5a4 4 0 0 1 5.7 5.7l-4 4a4 4 0 0 1-5.7 0"/><path d="m8.5 15.5 7-7"/></svg>
                   <span>Generate Raw Link</span>
-                  <strong id="raw-link-count">…/10</strong>
+                  <strong id="raw-link-count">…/20</strong>
                 </button>
                 <button class="raw-link-history-button" id="raw-link-history-button" type="button" aria-label="Raw link history" title="Raw link history">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 11a8.8 8.8 0 1 1 .8 4.2"/><path d="M3 4.5v6h6"/><circle cx="13" cy="12" r="4.2"/><path d="M13 9.7v2.5l1.7 1.1"/></svg>
                 </button>
               </div>
-              <p class="raw-link-description">Publish the exact output as a Pastefy raw URL. You can create up to 10 links every 24 hours; the limit resets automatically.</p>
+              <p class="raw-link-description">Publish this output as a Pastefy raw URL. Up to 20 links per day, reset at 00:00 Vietnam time.</p>
             </div>
           </div>
           <div class="sidebar-bottom">
@@ -210,6 +210,13 @@
         </div>
       </form>
     </div>
+    <div class="modal-backdrop" id="reset-confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="reset-confirm-title">
+      <section class="rename-dialog reset-confirm-dialog">
+        <div class="dialog-heading"><strong id="reset-confirm-title">Reset current file?</strong><button id="reset-confirm-close" type="button" aria-label="Close reset confirmation">×</button></div>
+        <p>Clear the source code and obfuscated output in this file? This action cannot be undone.</p>
+        <div class="dialog-actions"><button class="dialog-cancel" id="reset-confirm-cancel" type="button">Cancel</button><button class="dialog-confirm" id="reset-confirm-accept" type="button">Reset</button></div>
+      </section>
+    </div>
     <div class="raw-link-overlay" id="raw-link-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-title">
       <section class="raw-link-dialog">
         <div class="raw-link-modal-mark" id="raw-link-modal-mark" aria-hidden="true">
@@ -226,6 +233,16 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></svg>
             </button>
             <span class="raw-link-copy-status" id="raw-link-copy-status" role="status" aria-live="polite"></span>
+          </div>
+          <div class="raw-link-loader-result" id="raw-link-loader-result" hidden>
+            <label for="raw-link-loader-code">Luau loader</label>
+            <div class="raw-link-url-row">
+              <input id="raw-link-loader-code" type="text" readonly>
+              <button id="copy-raw-link-loader" type="button" aria-label="Copy Luau loader" title="Copy Luau loader">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></svg>
+              </button>
+            </div>
+            <p class="raw-link-loader-note">Copy this line into your Roblox Luau script to load the published output.</p>
           </div>
           <a class="open-raw-link" id="open-raw-link" href="#" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg><span>Open raw link</span><span aria-hidden="true">↗</span></a>
         </div>
@@ -268,6 +285,16 @@
         <button class="verification-retry" id="raw-link-verification-retry" type="button" hidden>Retry verification</button>
         <button class="raw-link-verification-cancel" id="raw-link-verification-cancel" type="button">Cancel</button>
       </div>
+    </div>
+    <div class="raw-link-overlay" id="raw-link-loader-choice-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-loader-choice-title">
+      <section class="raw-link-dialog raw-link-choice-dialog">
+        <div class="raw-link-modal-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 5h14v14H5z"/><path d="m8 9 3 3-3 3m5 0h3"/></svg>
+        </div>
+        <strong id="raw-link-loader-choice-title">Create a Luau loader snippet?</strong>
+        <p>Would you like a ready-to-copy <code>loadstring(game:HttpGet("..."))()</code> line for this raw link?</p>
+        <div class="raw-link-dialog-actions"><button class="raw-link-cancel" id="raw-link-loader-skip" type="button">Skip</button><button class="raw-link-confirm" id="raw-link-loader-continue" type="button">Continue</button></div>
+      </section>
     </div>
     <div class="progress-overlay" id="progress-overlay" hidden>
       <div class="progress-dialog">
@@ -343,7 +370,7 @@
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="/assets/js/editor/editor.c744330f16ca.js?v=20261230" defer></script>
+    <script src="/assets/js/editor/editor.20261228-rawlink.js" defer></script>
     <script src="/assets/js/auth.20261226-ui.js?v=20261229" defer></script>
     <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261229" defer></script>
     <script src="/assets/js/editor/editor-enhancements.20261227.js?v=20261229" defer></script>

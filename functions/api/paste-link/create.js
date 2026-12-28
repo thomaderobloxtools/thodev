@@ -1,5 +1,6 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
 import {
+  PASTE_LINK_DAILY_LIMIT,
   consumePasteLinkQuota,
   quotaSnapshot,
   readPasteLinkQuota,
@@ -17,7 +18,7 @@ const PASTEFY_BASE_URL = 'https://pastefy.app';
 const MAX_TITLE_LENGTH = 100;
 const MAX_CONTENT_BYTES = 24 * 1024 * 1024;
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_PER_USER = 10;
+const RATE_LIMIT_PER_USER = 20;
 const rateBuckets = new Map();
 
 export async function onRequestPost({ request, env = {} }) {
@@ -111,7 +112,7 @@ export async function onRequestPost({ request, env = {} }) {
 
   if (!currentQuota.canGenerate) {
     return json({
-      error: 'You have used all 10 raw links for this 24-hour period.',
+      error: `You have used all ${PASTE_LINK_DAILY_LIMIT} raw links for today. The quota resets at 00:00 Vietnam time.`,
       code: 'quota_exhausted',
       quota: publicQuota(currentQuota)
     }, 429);

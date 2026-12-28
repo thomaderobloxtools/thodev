@@ -77,7 +77,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     sendJson(response, 200, {
-      limit: 10, remaining: 10 - rawLinkQuota.used, resetAt: null
+      limit: 20, remaining: 20 - rawLinkQuota.used, resetAt: null
     });
     return;
   }
@@ -111,7 +111,7 @@ const server = createServer(async (request, response) => {
       url: item.url,
       pasteId,
       quota: {
-        limit: 10, remaining: 10 - rawLinkQuota.used, resetAt: null
+        limit: 20, remaining: 20 - rawLinkQuota.used, resetAt: null
       }
     });
     return;
@@ -444,6 +444,13 @@ async function runFallbackFlow(browser) {
     assert.equal(await page.locator(`#menu-${name}`).isVisible(), true, `${name} menu did not open`);
     await page.locator(`[data-menu-trigger="${name}"]`).click();
   }
+  const beforeCancelReset = await fallback.inputValue();
+  await page.locator('[data-menu-trigger="reset"]').click();
+  await page.locator('[data-action="reset-file"]').click();
+  assert.equal(await page.locator('#reset-confirm-modal').isVisible(), true);
+  assert.equal(await fallback.inputValue(), beforeCancelReset);
+  await page.locator('#reset-confirm-cancel').click();
+  assert.equal(await fallback.inputValue(), beforeCancelReset, 'Cancel leaves the source unchanged.');
 
   await page.locator('[data-menu-trigger="file"]').click();
   await page.locator('[data-action="name-file"]').click();
@@ -479,11 +486,16 @@ async function runFallbackFlow(browser) {
   await page.locator('#input-tab').click();
   assert.equal(await fallback.isVisible(), true);
   assert.equal(await fallback.inputValue(), 'print("flow test")');
-
+  await page.locator('[data-menu-trigger="reset"]').click();
+  await page.locator('[data-action="reset-file"]').click();
+  assert.equal(await page.locator('#reset-confirm-modal').isVisible(), true);
+  await page.locator('#reset-confirm-accept').click();
+  await page.waitForFunction(() => document.querySelector('#editor-fallback')?.value === '');
+  await fallback.fill('print("flow test")');
   await page.locator('#obfuscate-button').click();
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
-  assert.equal(await page.locator('#raw-link-count').innerText(), '10/10');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '20/20');
   await page.setViewportSize({ width: 360, height: 800 });
   const quotaLayout = await page.evaluate(() => {
     const panel = document.querySelector('.raw-link-panel').getBoundingClientRect();
@@ -503,15 +515,35 @@ async function runFallbackFlow(browser) {
   assert.equal(quotaLayout.pillInsideButton, true, 'The x/10 counter remains inside the Generate button on mobile.');
   assert.equal(quotaLayout.buttonBeforeHistory, true, 'The Generate button stays beside the history button without overlap.');
   assert.equal(quotaLayout.panelInsideSidebar, true, 'The raw-link panel does not overflow the sidebar.');
+  for (const width of [320, 457, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await page.evaluate(() => {
+      const panel = document.querySelector('.raw-link-panel').getBoundingClientRect();
+      const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+      const workspace = document.querySelector('.workspace').getBoundingClientRect();
+      const button = document.querySelector('#generate-raw-link').getBoundingClientRect();
+      const history = document.querySelector('#raw-link-history-button').getBoundingClientRect();
+      return { inside: panel.left >= sidebar.left - 1 && panel.right <= sidebar.right + 1,
+        aboveEditor: panel.bottom <= workspace.top + 1, buttons: button.right <= history.left + 1 };
+    });
+    assert.equal(geometry.inside, true, 'Raw-link panel fits at ' + width + 'px: ' + JSON.stringify(geometry));
+    assert.equal(geometry.aboveEditor, true, 'Raw-link panel does not overlap the editor at ' + width + 'px: ' + JSON.stringify(geometry));
+    assert.equal(geometry.buttons, true, 'Generate/history buttons do not overlap at ' + width + 'px: ' + JSON.stringify(geometry));
+  }
   await page.setViewportSize({ width: 1360, height: 900 });
   assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
   await page.locator('#generate-raw-link').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
   await page.locator('#turnstile-test-complete').click();
+  await page.waitForFunction(() => document.querySelector('#raw-link-loader-choice-overlay')?.hidden === false);
+  await page.locator('#raw-link-loader-continue').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
   assert.equal(await page.locator('#raw-link-title').innerText(), 'Raw link created');
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '9/10');
+  assert.equal(await page.locator('#raw-link-loader-result').isVisible(), true);
+  assert.equal(await page.locator('#raw-link-loader-code').inputValue(),
+    'loadstring(game:HttpGet("https://pastefy.app/UiTestRaw001/raw"))()');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
   assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
@@ -528,6 +560,10 @@ async function runFallbackFlow(browser) {
   await page.waitForFunction(() => document.querySelector('#raw-link-history-overlay')?.hidden === false);
   await page.waitForFunction(() => document.querySelectorAll('.raw-link-history-item').length === 1);
   assert.equal(await page.locator('.raw-link-history-open').first().getAttribute('href'), 'https://pastefy.app/UiTestRaw001/raw');
+  assert.equal(await page.locator('.raw-link-history-open').first().innerText(), 'Open');
+  assert.equal(await page.locator('.raw-link-history-url').first().innerText(), 'https://pastefy.app/UiTestRaw001/raw');
+  await page.locator('.raw-link-history-copy').first().click();
+  await page.waitForFunction(() => document.querySelector('.raw-link-history-copy')?.dataset.copied === 'true');
   await page.locator('#raw-link-history-close').click();
 
   await page.locator('#generate-raw-link').click();
@@ -537,8 +573,11 @@ async function runFallbackFlow(browser) {
   await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
   await page.locator('#turnstile-test-complete').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
+  assert.equal(await page.locator('#raw-link-loader-choice-overlay').isVisible(), false,
+    'Duplicate-output creation skips the optional loader prompt.');
+  assert.equal(await page.locator('#raw-link-loader-result').isVisible(), false);
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw002/raw');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '8/10');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '18/20');
   assert.equal(rawLinkRequests.length, 2);
   assert.equal(await page.locator('#open-raw-link').getAttribute('href'), 'https://pastefy.app/UiTestRaw002/raw');
   await page.locator('#raw-link-close').click();

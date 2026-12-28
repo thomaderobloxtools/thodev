@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createDiscordSessionCookie } from '../../discord-auth.js';
 import {
+  PASTE_LINK_DAILY_LIMIT,
   consumePasteLinkQuota,
+  getPasteLinkQuotaPeriod,
   readPasteLinkQuota
 } from '../../paste-link-quota.js';
 import { onRequestGet as getQuota } from '../../../api/paste-link/quota.js';
@@ -48,11 +50,12 @@ class FakeD1 {
       throw new Error('Unexpected D1 first statement in test: ' + sql.slice(0, 90));
     }
 
-    const timestamp = Number(values[1]);
+    const periodStartedAt = Number(values[1]);
+    const timestamp = Number(values[2] ?? periodStartedAt);
     if (!row) {
       const created = {
         discord_user_id: userId,
-        period_started_at: timestamp,
+        period_started_at: periodStartedAt,
         used_count: 1,
         created_at: timestamp,
         updated_at: timestamp
@@ -61,11 +64,11 @@ class FakeD1 {
       return { ...created };
     }
 
-    const expired = timestamp - row.period_started_at >= 24 * 60 * 60 * 1000;
+    const expired = periodStartedAt > row.period_started_at;
     if (expired) {
-      row.period_started_at = timestamp;
+      row.period_started_at = periodStartedAt;
       row.used_count = 1;
-    } else if (row.used_count < 10) {
+    } else if (row.used_count < PASTE_LINK_DAILY_LIMIT) {
       row.used_count += 1;
     } else {
       return null;
@@ -212,7 +215,10 @@ try {
   assert.equal(initialQuotaResponse.status, 200);
   const initialQuota = await initialQuotaResponse.json();
   assert.deepEqual(Object.keys(initialQuota).sort(), ['limit', 'remaining', 'resetAt']);
-  assert.equal(initialQuota.remaining, 10);
+  assert.equal(initialQuota.remaining, PASTE_LINK_DAILY_LIMIT);
+  assert.equal(initialQuota.limit, 20);
+  assert.equal(initialQuota.resetAt, getPasteLinkQuotaPeriod(Date.now()).resetAt,
+    'The quota resets at the next 00:00 Vietnam time.');
 
   const missingToken = await createPaste({
     request: makeRequest('/api/paste-link/create', {
@@ -302,7 +308,7 @@ try {
   const afterFailure = await getQuota({ request: makeRequest('/api/paste-link/quota'), env });
   assert.equal((await afterFailure.json()).remaining, 8);
 
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 18; i += 1) {
     const consumed = await consumePasteLinkQuota(database, USER_ID);
     assert.ok(consumed, 'The remaining daily quota uses should be accepted.');
   }
@@ -326,11 +332,16 @@ try {
   const finalQuota = await readPasteLinkQuota(database, USER_ID);
   assert.equal(finalQuota.remaining, 0);
 
-  const nextDayUse = await consumePasteLinkQuota(database, USER_ID, now + 24 * 60 * 60 * 1000 + 1000);
-  assert.ok(nextDayUse, 'The normal 10-use quota should reset after 24 hours.');
+  const resetAt = getPasteLinkQuotaPeriod(now).resetAt;
+  const beforeMidnight = await readPasteLinkQuota(database, USER_ID, resetAt - 1);
+  assert.equal(beforeMidnight.remaining, 0, 'The daily quota remains exhausted until Vietnam midnight.');
+  const afterMidnight = resetAt + 1000;
+  const nextDayUse = await consumePasteLinkQuota(database, USER_ID, afterMidnight);
+  assert.ok(nextDayUse, 'The 20-use quota resets at 00:00 Vietnam time.');
   assert.equal(nextDayUse.used_count, 1);
-  const resetQuota = await readPasteLinkQuota(database, USER_ID, now + 24 * 60 * 60 * 1000 + 1000);
-  assert.equal(resetQuota.remaining, 9);
+  assert.equal(nextDayUse.period_started_at, getPasteLinkQuotaPeriod(afterMidnight).periodStartedAt);
+  const resetQuota = await readPasteLinkQuota(database, USER_ID, afterMidnight);
+  assert.equal(resetQuota.remaining, PASTE_LINK_DAILY_LIMIT - 1);
 
   assert.ok(turnstileCalls >= 6, 'Each create attempt with a token reaches Turnstile Siteverify.');
   process.stdout.write('PASS per-link Turnstile, duplicate warnings, raw-link history, quota enforcement and reset\n');
