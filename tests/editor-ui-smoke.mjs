@@ -530,7 +530,66 @@ async function runFallbackFlow(browser) {
     assert.equal(geometry.aboveEditor, true, 'Raw-link panel does not overlap the editor at ' + width + 'px: ' + JSON.stringify(geometry));
     assert.equal(geometry.buttons, true, 'Generate/history buttons do not overlap at ' + width + 'px: ' + JSON.stringify(geometry));
   }
+  await page.locator('#output-tab').click();
+  const mobileOutputScroll = await page.evaluate(() => {
+    const stats = document.querySelector('#output-stats');
+    for (let index = 0; index < 24; index += 1) {
+      const row = document.createElement('div');
+      row.className = 'stat-row';
+      row.dataset.scrollProbe = 'true';
+      row.innerHTML = '<span>Additional output metadata</span><strong>Test value</strong>';
+      stats.appendChild(row);
+    }
+    const style = getComputedStyle(stats);
+    const result = {
+      overflowY: style.overflowY,
+      maxHeight: style.maxHeight,
+      scrollbarWidth: style.scrollbarWidth,
+      clientHeight: stats.clientHeight,
+      scrollHeight: stats.scrollHeight
+    };
+    stats.scrollTop = stats.scrollHeight;
+    result.scrollTop = stats.scrollTop;
+    stats.querySelectorAll('[data-scroll-probe]').forEach(row => row.remove());
+    return result;
+  });
+  assert.equal(mobileOutputScroll.overflowY, 'auto', 'Mobile Output Details should support touch scrolling.');
+  assert.notEqual(mobileOutputScroll.maxHeight, 'none', 'Mobile Output Details should have a bounded height.');
+  assert.equal(mobileOutputScroll.scrollbarWidth, 'none', 'The mobile scrollbar should be fully hidden.');
+  assert.ok(mobileOutputScroll.clientHeight > 0 && mobileOutputScroll.scrollHeight > mobileOutputScroll.clientHeight,
+    'Mobile Output Details should scroll instead of pushing the editor downward. ' + JSON.stringify(mobileOutputScroll));
+  assert.ok(mobileOutputScroll.scrollTop > 0, 'Mobile Output Details should respond to a downward scroll.');
+
   await page.setViewportSize({ width: 1360, height: 900 });
+  const desktopOutputScroll = await page.evaluate(() => {
+    const stats = document.querySelector('#output-stats');
+    for (let index = 0; index < 40; index += 1) {
+      const row = document.createElement('div');
+      row.className = 'stat-row';
+      row.dataset.scrollProbe = 'true';
+      row.innerHTML = '<span>Additional output metadata</span><strong>Test value</strong>';
+      stats.appendChild(row);
+    }
+    const style = getComputedStyle(stats);
+    const result = {
+      overflowY: style.overflowY,
+      minHeight: style.minHeight,
+      scrollbarWidth: style.scrollbarWidth,
+      clientHeight: stats.clientHeight,
+      scrollHeight: stats.scrollHeight
+    };
+    stats.scrollTop = stats.scrollHeight;
+    result.scrollTop = stats.scrollTop;
+    stats.querySelectorAll('[data-scroll-probe]').forEach(row => row.remove());
+    return result;
+  });
+  assert.equal(desktopOutputScroll.overflowY, 'auto', 'Desktop Output Details should respond to the mouse wheel.');
+  assert.equal(desktopOutputScroll.minHeight, '0px', 'Desktop Output Details should be allowed to shrink inside the sidebar.');
+  assert.equal(desktopOutputScroll.scrollbarWidth, 'none', 'The desktop Output scrollbar should be fully hidden.');
+  assert.ok(desktopOutputScroll.clientHeight > 0 && desktopOutputScroll.scrollHeight > desktopOutputScroll.clientHeight,
+    'Desktop Output Details should scroll inside the sidebar. ' + JSON.stringify(desktopOutputScroll));
+  assert.ok(desktopOutputScroll.scrollTop > 0, 'Desktop Output Details should respond to downward scrolling.');
+
   assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
   await page.locator('#generate-raw-link').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
@@ -561,16 +620,20 @@ async function runFallbackFlow(browser) {
   assert.equal(loaderFeedbackPlacement.belowLoader, true, 'Loader copied feedback must appear underneath the loadstring field.');
   assert.equal(loaderFeedbackPlacement.insideLoaderFeedback, true, 'Loader feedback must use its own separate container.');
   assert.equal(loaderFeedbackPlacement.rawLinkStatusUnchanged, true, 'Copying the loader must not show feedback beside the Pastefy URL.');
-  const openLinkDetails = await page.locator('#open-raw-link').evaluate(node => ({
-    label: node.querySelector('span:first-child')?.textContent.trim(),
-    chevron: node.querySelector('.open-raw-link-chevron')?.textContent.trim(),
-    hasDiagonalIcon: Boolean(node.querySelector('svg')),
-    chevronSize: parseFloat(getComputedStyle(node.querySelector('.open-raw-link-chevron')).fontSize)
-  }));
+  const openLinkDetails = await page.locator('#open-raw-link').evaluate(node => {
+    const chevron = node.querySelector('.open-raw-link-chevron');
+    const icon = chevron?.querySelector('svg');
+    return {
+      label: node.querySelector('span:first-child')?.textContent.trim(),
+      chevronPath: icon?.querySelector('path')?.getAttribute('d'),
+      chevronBox: chevron?.getBoundingClientRect().width,
+      unexpectedIcons: [...node.querySelectorAll('svg')].some(svg => !svg.closest('.open-raw-link-chevron'))
+    };
+  });
   assert.equal(openLinkDetails.label, 'Open raw link');
-  assert.equal(openLinkDetails.chevron, '>');
-  assert.equal(openLinkDetails.hasDiagonalIcon, false, 'Open raw link must not display the diagonal arrow icon.');
-  assert.ok(openLinkDetails.chevronSize >= 16, 'The replacement > symbol should be slightly larger.');
+  assert.equal(openLinkDetails.chevronPath, 'm6 3 5 5-5 5');
+  assert.equal(openLinkDetails.unexpectedIcons, false, 'Open raw link should use a compact chevron, not a diagonal external-link icon.');
+  assert.ok(openLinkDetails.chevronBox >= 20 && openLinkDetails.chevronBox <= 24, 'The chevron should sit inside a compact 22px round button.');
   assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
@@ -608,7 +671,7 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-count').innerText(), '18/20');
   assert.equal(rawLinkRequests.length, 2);
   assert.equal(await page.locator('#open-raw-link').getAttribute('href'), 'https://pastefy.app/UiTestRaw002/raw');
-  assert.equal(await page.locator('.open-raw-link-chevron').innerText(), '>');
+  assert.equal(await page.locator('.open-raw-link-chevron svg path').getAttribute('d'), 'm6 3 5 5-5 5');
   await page.locator('#raw-link-close').click();
   assert.equal(await page.locator('#raw-link-overlay').isVisible(), false);
   await page.locator('#compiler-output').click();
