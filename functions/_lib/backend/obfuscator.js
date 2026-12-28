@@ -1439,33 +1439,33 @@ function vmInvariantFailure() {
 
 const INSTRUCTION_GUARD_MODULUS = 2147483647;
 
-export function calculateInstructionGuard(opcode, operands, position, guardSeed, flowGuardTable) {
+export function calculateInstructionGuard(opcode, operands, position, guardSeed, flowGuardTable, mixMod = 65521) {
   if (!Number.isSafeInteger(opcode) || opcode < 0 || opcode > 255 ||
       !Array.isArray(operands) || operands.length !== 4 ||
       operands.some(value => !Number.isSafeInteger(value) || value < 0) ||
       !Number.isSafeInteger(position) || position < 1 ||
       !Number.isSafeInteger(guardSeed) || guardSeed < 1 || guardSeed >= INSTRUCTION_GUARD_MODULUS ||
+      !Number.isSafeInteger(mixMod) || mixMod < 50021 || mixMod > 65521 ||
       !Array.isArray(flowGuardTable) || flowGuardTable.length !== 9 ||
       flowGuardTable.some(value => !Number.isSafeInteger(value) || value < 0)) {
     throw new TypeError('Invalid instruction guard input.');
   }
+  const mod = INSTRUCTION_GUARD_MODULUS;
   let hash = (guardSeed +
     flowGuardTable[0] * 17 + flowGuardTable[1] * 31 +
     flowGuardTable[2] * 47 + flowGuardTable[3] * 61 +
     flowGuardTable[4] * 73 + flowGuardTable[5] * 89 +
     flowGuardTable[6] * 101 + flowGuardTable[7] * 113 +
-    flowGuardTable[8] * 127) % INSTRUCTION_GUARD_MODULUS;
+    flowGuardTable[8] * 127) % mod;
   const values = [opcode, ...operands, position, ...flowGuardTable];
-  for (let valueIndex = 0; valueIndex < values.length; valueIndex++) {
-    let value = values[valueIndex], byteIndex = 0;
-    do {
-      const byte = value % 256;
-      value = Math.floor(value / 256);
-      hash = (hash * 257 + byte + (valueIndex + 1) * 29 +
-        (byteIndex + 1) * 17 + (hash % 251) * (byte % 251)) % INSTRUCTION_GUARD_MODULUS;
-      byteIndex++;
-    } while (value > 0);
-    hash = (hash * 257 + 255 + valueIndex + 1) % INSTRUCTION_GUARD_MODULUS;
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index];
+    const low = value % mixMod;
+    const high = Math.floor(value / mixMod) % mixMod;
+    hash = (hash * 257 + low + high * 17 +
+      (hash % 251) * (low % 251) + (index + 1) * 29) % mod;
+    hash = (hash * 257 + high + (low * high) % mixMod +
+      (low * low + high * high) % mixMod + (index + 1) * 113) % mod;
   }
   return Math.floor(hash);
 }
@@ -3251,25 +3251,19 @@ function encodePayloadAlphabetJs(bytes, keys) {
 }
 // Mã hoá byte hằng số — 3 vòng mask phụ thuộc (ci, bi)
 function constantByteMask(keys, constantIndex, byteIndex) {
-  const modulus = INSTRUCTION_GUARD_MODULUS;
-  const values = [constantIndex, byteIndex, keys.firstKey, keys.secondKey,
-    keys.bytecodeKey, keys.operandKey, keys.rollSeed, keys.flowKeyA, keys.flowKeyB];
+  const mod = INSTRUCTION_GUARD_MODULUS;
+  const mixMod = keys.operandRollModulus;
+  const ciLow = constantIndex % mixMod;
+  const biLow = byteIndex % mixMod;
+  const ciHigh = Math.floor(constantIndex / mixMod) % mixMod;
+  const biHigh = Math.floor(byteIndex / mixMod) % mixMod;
   let hash = (keys.firstKey * 4099 + keys.secondKey * 131 +
     keys.bytecodeKey * 17 + keys.operandKey * 7 +
-    keys.rollSeed * 257 + keys.flowKeyA * 521 +
-    keys.flowKeyB * 1031 + constantIndex * 65599 +
-    byteIndex * 131071) % modulus;
-  for (let valueIndex = 0; valueIndex < values.length; valueIndex++) {
-    let value = values[valueIndex], byteIndexInValue = 0;
-    do {
-      const byte = value % 256;
-      value = Math.floor(value / 256);
-      hash = (hash * 257 + byte + (valueIndex + 1) * 29 +
-        (byteIndexInValue + 1) * 17 + (hash % 251) * (byte % 251)) % modulus;
-      byteIndexInValue++;
-    } while (value > 0);
-    hash = (hash * 257 + 255 + valueIndex + 1) % modulus;
-  }
+    ciLow * 65599 + biLow * 131071 + ciHigh * 17 + biHigh * 31) % mod;
+  hash = (hash * 257 + (ciLow * biLow) % mixMod +
+    keys.rollSeed * 257 + keys.flowKeyA * 521 + keys.flowKeyB * 1031) % mod;
+  hash = (hash * 257 + (ciLow * ciLow + biLow * biLow + ciHigh * biHigh) % mixMod +
+    keys.bytecodeKey * 17 + keys.operandKey * 7) % mod;
   return Math.floor(hash % 256);
 }
 
@@ -3579,7 +3573,7 @@ function serializePrototype(p, opcodeMaps, keys) {
       const opcode = opcodeMap[c.soa.opcodes[i]];
       const fieldA = c.soa.regA[i], fieldB = c.soa.regB[i];
       const fieldC = c.soa.regC[i], fieldD = c.soa.regD[i];
-      const storedGuard = calculateInstructionGuard(opcode, [fieldA, fieldB, fieldC, fieldD], pos, c.guardSeed, keys.flowGuard.table);
+      const storedGuard = calculateInstructionGuard(opcode, [fieldA, fieldB, fieldC, fieldD], pos, c.guardSeed, keys.flowGuard.table, keys.operandRollModulus);
       appendVarint(out, storedGuard);
       const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + storedGuard + layoutMix) % 256);
       const encodedOpcode = xorByte(opcode, opcodeKey);
@@ -3674,7 +3668,7 @@ function calculateHash(p, opcodeMaps, keys, h = 5381) {
     const fieldB = p.soa.regB[i];
     const fieldC = p.soa.regC[i];
     const fieldD = p.soa.regD[i];
-    const storedGuard = calculateInstructionGuard(opcode, [fieldA, fieldB, fieldC, fieldD], pos, p.guardSeed, keys.flowGuard.table);
+    const storedGuard = calculateInstructionGuard(opcode, [fieldA, fieldB, fieldC, fieldD], pos, p.guardSeed, keys.flowGuard.table, keys.operandRollModulus);
     const opcodeKey = xorByte(keys.bytecodeKey, (pos * 53 + keys.operandKey * 7 + storedGuard + layoutMix) % 256);
     const encodedOpcode = xorByte(opcode, opcodeKey);
     add(storedGuard);
@@ -4460,9 +4454,9 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __VARARG_TAG={}',
     'local __env=__G',
     `if type(__G)~=__typeTable then ${luaErrBytes('Global env error')} end`,
-    'local __guardMod=' + guardModulusExpr + ';local __guardMax=' + guardMaximumExpr,
+    'local __guardMod=' + guardModulusExpr + ';local __guardMax=' + guardMaximumExpr + ';local __mixMod=' + operandRollModulusExpr,
     'local __dispatchKeys=' + luaByteStringLiteral(Uint8Array.from(dispatchRoundKeys)) + ';local __permuteDispatch=function(v)local l=__floor(v/16)%16;local r=v%16;for i=1,8 do local a=__byte(__dispatchKeys,(i-1)*2+1);local b=__byte(__dispatchKeys,(i-1)*2+2);local f=(r*r+a*r+b+i*3)%16;local nextL=r;local nextR=__x32(l,f);l=nextL;r=nextR end;return l*16+r end',
-    'local __maskByte=function(ci,bi)local h=(__K1*4099+__K2*131+__K3*17+__K4*7+__K7*257+__K8*521+__K9*1031+ci*65599+bi*131071)%__guardMod;local values={ci,bi,__K1,__K2,__K3,__K4,__K7,__K8,__K9};for vi=1,#values do local v=values[vi];local j=0;repeat local byte=v%256;v=__floor(v/256);h=(h*257.0+byte+vi*29.0+(j+1)*17.0+(h%251.0)*(byte%251.0))%__guardMod;j=j+1 until v<=0;h=(h*257.0+255.0+vi)%__guardMod end;return __floor(h%256.0) end',
+    'local __maskByte=function(ci,bi)local ci0=ci%__mixMod;local bi0=bi%__mixMod;local ci1=__floor(ci/__mixMod)%__mixMod;local bi1=__floor(bi/__mixMod)%__mixMod;local h=(__K1*4099.0+__K2*131.0+__K3*17.0+__K4*7.0+ci0*65599.0+bi0*131071.0+ci1*17.0+bi1*31.0)%__guardMod;h=(h*257.0+(ci0*bi0)%__mixMod+__K7*257.0+__K8*521.0+__K9*1031.0)%__guardMod;h=(h*257.0+(ci0*ci0+bi0*bi0+ci1*bi1)%__mixMod+__K3*17.0+__K4*7.0)%__guardMod;return __floor(h%256.0) end',
     'local __decode=function(chunks,ci)local o={};local bi=0;for pi=1,#chunks do local pt=chunks[pi];for j=1,#pt do bi=bi+1;local b=__byte(pt,j);o[#o+1]=__char(__x32(b,__maskByte(ci,bi))) end end;local value=__concat(o);for i=#o,1,-1 do o[i]=nil end;return value end',
     'local function __get(r,idx)local c=r[idx];if c then return c[1] end;return nil end',
     'local function __set(r,idx,v)local c=r[idx];if c then c[1]=v else r[idx]={v} end end',
@@ -4512,7 +4506,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__K6=nil',
     `local __route={};local __routeBytes=${routeBytesEncoded};for __i=1,#__routeBytes,2 do __route[__byte(__routeBytes,__i)]=__byte(__routeBytes,__i+1) end;__routeBytes=nil;local __knownVMOps={};local __knownOpsBytes=${validOpsEncoded};for __i=1,#__knownOpsBytes do __knownVMOps[__byte(__knownOpsBytes,__i)]=true end;__knownOpsBytes=nil;local __vmRegisterFields={};local __registerBytes=${registerFieldsEncoded};local __ri=1;while __ri<=#__registerBytes do local __op=__byte(__registerBytes,__ri);__ri=__ri+1;local __count=__byte(__registerBytes,__ri);__ri=__ri+1;local __fields={};for __fi=1,__count do __fields[__fi]=__byte(__registerBytes,__ri);__ri=__ri+1 end;__vmRegisterFields[__op]=__fields end;__registerBytes=nil;local __OPAL_OPS={};local __opalMapBytes=${opalMapEncoded};for __i=1,#__opalMapBytes do __OPAL_OPS[__i]=__byte(__opalMapBytes,__i) end;__opalMapBytes=nil;local __ONYX_OPS={};local __onyxMapBytes=${onyxMapEncoded};for __i=1,#__onyxMapBytes do __ONYX_OPS[__i]=__byte(__onyxMapBytes,__i) end;__onyxMapBytes=nil`,
     'local function __validInteger(v,lo,hi)return type(v)=="number" and v%1==0 and v>=lo and v<=hi end',
-    'local function __instructionGuard(op,a,b,c,d,pos,seed)local h=(seed*1.0+__FG[1]*17.0+__FG[2]*31.0+__FG[3]*47.0+__FG[4]*61.0+__FG[5]*73.0+__FG[6]*89.0+__FG[7]*101.0+__FG[8]*113.0+__FG[9]*127.0)%__guardMod;local values={op,a,b,c,d,pos,__FG[1],__FG[2],__FG[3],__FG[4],__FG[5],__FG[6],__FG[7],__FG[8],__FG[9]};for vi=1,#values do local v=values[vi];local j=0;repeat local byte=v%256;v=__floor(v/256);h=(h*257.0+byte+vi*29.0+(j+1)*17.0+(h%251.0)*(byte%251.0))%__guardMod;j=j+1 until v<=0;h=(h*257.0+255.0+vi)%__guardMod end;return __floor(h) end',
+    'local function __instructionGuard(op,a,b,c,d,pos,seed)local h=(seed*1.0+__FG[1]*17.0+__FG[2]*31.0+__FG[3]*47.0+__FG[4]*61.0+__FG[5]*73.0+__FG[6]*89.0+__FG[7]*101.0+__FG[8]*113.0+__FG[9]*127.0)%__guardMod;local values={op,a,b,c,d,pos,__FG[1],__FG[2],__FG[3],__FG[4],__FG[5],__FG[6],__FG[7],__FG[8],__FG[9]};for vi=1,#values do local v=values[vi];local low=v%__mixMod;local high=__floor(v/__mixMod)%__mixMod;h=(h*257.0+low+high*17.0+(h%251.0)*(low%251.0)+vi*29.0)%__guardMod;h=(h*257.0+high+(low*high)%__mixMod+(low*low+high*high)%__mixMod+vi*113.0)%__guardMod end;return __floor(h) end',
     'local function __selfGuard(p,d,parentMax,parentUpvalues)',
     `d=(d or 0)+1;if d>${encodeNumberExpression(128, runtimeProtection)} or type(p)~=__typeTable or not __validInteger(p[1],0,${encodeNumberExpression(65535, runtimeProtection)}) or not __validInteger(p[2],0,${encodeNumberExpression(1000000, runtimeProtection)}) or not __validInteger(p[3],0,p[2]) or p[2]<p[3]+p[1] or type(p[4])~="boolean" or (p[14]~=1 and p[14]~=2) then ${luaErrBytes('Runtime structure check failed')} end`,
     `for j=5,13 do if type(p[j])~=__typeTable then ${luaErrBytes('Runtime array check failed')} end end;if type(p[15])~=__typeTable or type(p[16])~=__typeTable then ${luaErrBytes('Runtime array check failed')} end`,
