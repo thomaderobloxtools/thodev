@@ -543,6 +543,34 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-loader-result').isVisible(), true);
   assert.equal(await page.locator('#raw-link-loader-code').inputValue(),
     'loadstring(game:HttpGet("https://pastefy.app/UiTestRaw001/raw"))()');
+  await page.locator('#copy-raw-link-loader').click();
+  await page.waitForFunction(() => {
+    const status = document.querySelector('#raw-link-loader-copy-status');
+    return status?.classList.contains('visible') && status.textContent.trim() === 'Loader copied';
+  }, null, { timeout: 3000 });
+  const loaderFeedbackPlacement = await page.evaluate(() => {
+    const status = document.querySelector('#raw-link-loader-copy-status');
+    const loaderRow = document.querySelector('#raw-link-loader-result .raw-link-url-row');
+    const rawStatus = document.querySelector('#raw-link-copy-status');
+    return {
+      belowLoader: status.getBoundingClientRect().top >= loaderRow.getBoundingClientRect().bottom,
+      insideLoaderFeedback: status.parentElement?.classList.contains('raw-link-loader-copy-feedback'),
+      rawLinkStatusUnchanged: !rawStatus.textContent.trim() && !rawStatus.classList.contains('visible')
+    };
+  });
+  assert.equal(loaderFeedbackPlacement.belowLoader, true, 'Loader copied feedback must appear underneath the loadstring field.');
+  assert.equal(loaderFeedbackPlacement.insideLoaderFeedback, true, 'Loader feedback must use its own separate container.');
+  assert.equal(loaderFeedbackPlacement.rawLinkStatusUnchanged, true, 'Copying the loader must not show feedback beside the Pastefy URL.');
+  const openLinkDetails = await page.locator('#open-raw-link').evaluate(node => ({
+    label: node.querySelector('span:first-child')?.textContent.trim(),
+    chevron: node.querySelector('.open-raw-link-chevron')?.textContent.trim(),
+    hasDiagonalIcon: Boolean(node.querySelector('svg')),
+    chevronSize: parseFloat(getComputedStyle(node.querySelector('.open-raw-link-chevron')).fontSize)
+  }));
+  assert.equal(openLinkDetails.label, 'Open raw link');
+  assert.equal(openLinkDetails.chevron, '>');
+  assert.equal(openLinkDetails.hasDiagonalIcon, false, 'Open raw link must not display the diagonal arrow icon.');
+  assert.ok(openLinkDetails.chevronSize >= 16, 'The replacement > symbol should be slightly larger.');
   assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
@@ -580,6 +608,7 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-count').innerText(), '18/20');
   assert.equal(rawLinkRequests.length, 2);
   assert.equal(await page.locator('#open-raw-link').getAttribute('href'), 'https://pastefy.app/UiTestRaw002/raw');
+  assert.equal(await page.locator('.open-raw-link-chevron').innerText(), '>');
   await page.locator('#raw-link-close').click();
   assert.equal(await page.locator('#raw-link-overlay').isVisible(), false);
   await page.locator('#compiler-output').click();

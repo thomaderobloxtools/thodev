@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.20261228-rawlink.css">
+    <link rel="stylesheet" href="/assets/css/editor/styles.20261228-rawlink-ui2.css">
   </head>
   <body>
     <div class="app-shell">
@@ -242,9 +242,12 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></svg>
               </button>
             </div>
+            <div class="raw-link-loader-copy-feedback">
+              <span class="raw-link-copy-status" id="raw-link-loader-copy-status" role="status" aria-live="polite"></span>
+            </div>
             <p class="raw-link-loader-note">Copy this line into your Roblox Luau script to load the published output.</p>
           </div>
-          <a class="open-raw-link" id="open-raw-link" href="#" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg><span>Open raw link</span><span aria-hidden="true">↗</span></a>
+          <a class="open-raw-link" id="open-raw-link" href="#" target="_blank" rel="noopener noreferrer"><span>Open raw link</span><span class="open-raw-link-chevron" aria-hidden="true">&gt;</span></a>
         </div>
         <button class="raw-link-close" id="raw-link-close" type="button" hidden>Done</button>
       </section>
@@ -370,7 +373,7 @@
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="/assets/js/editor/editor.20261228-rawlink.js" defer></script>
+    <script src="/assets/js/editor/editor.20261228-rawlink-ui2.js" defer></script>
     <script src="/assets/js/auth.20261226-ui.js?v=20261229" defer></script>
     <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261229" defer></script>
     <script src="/assets/js/editor/editor-enhancements.20261227.js?v=20261229" defer></script>
