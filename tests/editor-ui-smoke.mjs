@@ -465,7 +465,7 @@ async function runFallbackFlow(browser) {
   await page.locator('[data-rename-extension=".luau"]').click();
   assert.equal(await page.locator('#rename-extension').inputValue(), '.luau');
   assert.equal(await page.locator('#rename-extension-current').innerText(), '.luau');
-  await page.locator('.dialog-confirm').click();
+  await page.locator('#rename-modal .dialog-confirm').click();
   assert.equal(await page.locator('#workspace-title').innerText(), 'Untitled.luau');
   assert.ok((await page.locator('#open-file-input').getAttribute('accept')).includes('.txt'));
 
@@ -512,7 +512,7 @@ async function runFallbackFlow(browser) {
     };
   });
   assert.ok(quotaLayout.panelWidth >= quotaLayout.statsWidth * 0.9, 'Raw-link action row spans the full mobile output-details width.');
-  assert.equal(quotaLayout.pillInsideButton, true, 'The x/10 counter remains inside the Generate button on mobile.');
+  assert.equal(quotaLayout.pillInsideButton, true, 'The x/20 counter remains inside the Generate button on mobile.');
   assert.equal(quotaLayout.buttonBeforeHistory, true, 'The Generate button stays beside the history button without overlap.');
   assert.equal(quotaLayout.panelInsideSidebar, true, 'The raw-link panel does not overflow the sidebar.');
   for (const width of [320, 457, 760]) {

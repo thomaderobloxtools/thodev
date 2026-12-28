@@ -252,7 +252,7 @@ try {
   const firstLink = await failedPaste.json();
   assert.equal(firstLink.url, 'https://pastefy.app/abc12345/raw');
   assert.equal(lastPasteContent, exactOutput);
-  assert.equal(firstLink.quota.remaining, 9);
+  assert.equal(firstLink.quota.remaining, 19);
   assert.equal(database.schemaStatements.length, 3, 'The first raw-link creation initializes the history table and indexes automatically.');
 
   const expectedHash = createHash('sha256').update(exactOutput, 'utf8').digest('hex');
@@ -283,7 +283,7 @@ try {
   assert.equal(duplicateConfirmed.status, 201);
   const secondLink = await duplicateConfirmed.json();
   assert.equal(secondLink.url, 'https://pastefy.app/def67890/raw');
-  assert.equal(secondLink.quota.remaining, 8);
+  assert.equal(secondLink.quota.remaining, 18);
 
   const historyResponse = await getQuota({
     request: makeRequest('/api/paste-link/quota?history=1'),
@@ -306,7 +306,7 @@ try {
   });
   assert.equal(pastefyError.status, 502);
   const afterFailure = await getQuota({ request: makeRequest('/api/paste-link/quota'), env });
-  assert.equal((await afterFailure.json()).remaining, 8);
+  assert.equal((await afterFailure.json()).remaining, 18);
 
   for (let i = 0; i < 18; i += 1) {
     const consumed = await consumePasteLinkQuota(database, USER_ID);
