@@ -174,6 +174,7 @@ assert.ok(obfuscatorSource.includes("line.startsWith('local __cache=__p[17];') |
 assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
 assert.ok(obfuscatorSource.includes('function calculateInstructionGuard') && obfuscatorSource.includes('__instructionGuard(op,p[7][i],p[8][i],p[9][i],p[10][i],i,p[19])'), 'instruction guards must be nonlinear and keyed by prototype seed');
 assert.ok(obfuscatorSource.includes('p[19]=__rv()') && obfuscatorSource.includes('add(p[19])'), 'prototype guard seeds must be serialized and integrity-bound');
+assert.ok(obfuscatorSource.includes('add(keys.operandRollModulus)') && obfuscatorSource.includes('add(__mixMod)'), 'per-build operand rolling modulus must be integrity-bound in generator and runtime hashes');
 assert.ok(obfuscatorSource.includes('function feistelDispatchByte') && obfuscatorSource.includes('__permuteDispatch(p[6][i])'), 'opcode dispatch must use a nonlinear Feistel permutation');
 assert.ok(obfuscatorSource.includes('bootstrapNoiseCount') && obfuscatorSource.includes('bootstrapRemap'), 'bootstrap pool ordering and cardinality must vary per build');
 assert.ok(obfuscatorSource.includes("__TAB.concat({' + fragments.join(',') + '})"), 'bootstrap literal fragments must use table.concat rather than a deeply right-associated string concatenation chain');
