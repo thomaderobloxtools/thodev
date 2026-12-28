@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask, calculateInstructionGuard, feistelDispatchByte } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -22,6 +22,17 @@ import {
 } from '../bot-runtime-policy.js';
 
 const luaBin = process.env.LUA_BIN || 'lua5.1';
+const guardProbeTable = [101, 203, 307, 409, 503, 607, 701, 809, 907];
+const guardProbe = calculateInstructionGuard(37, [1, 17, 255, 1024], 12, 987654321, guardProbeTable);
+assert.equal(guardProbe, calculateInstructionGuard(37, [1, 17, 255, 1024], 12, 987654321, guardProbeTable),
+  'guard must be deterministic for the same build tuple');
+assert.notEqual(guardProbe, calculateInstructionGuard(38, [1, 17, 255, 1024], 12, 987654321, guardProbeTable),
+  'guard must bind opcode identity');
+assert.notEqual(guardProbe, calculateInstructionGuard(37, [1, 17, 255, 1024], 12, 987654322, guardProbeTable),
+  'guard must bind the prototype seed');
+const feistelProbeKeys = [1, 8, 4, 13, 7, 2, 15, 6, 3, 11, 5, 14, 9, 0, 12, 10];
+const feistelProbe = Array.from({ length: 256 }, (_, value) => feistelDispatchByte(value, feistelProbeKeys));
+assert.equal(new Set(feistelProbe).size, 256, 'Feistel dispatch must permute all 256 byte values');
 
 const transportProbeBytes = Uint8Array.from([0, 1, 7, 15, 63, 127, 128, 191, 254, 255, 3, 88]);
 const transportProbe = encodePayloadBase94(transportProbeBytes);
@@ -116,6 +127,7 @@ const originalPool = [
 ];
 const constantPoolProbe = makePrototype(['LOADK', 'GETGLOBAL', 'SETGLOBAL', 'MUT_LOADK', 'MOVE']);
 constantPoolProbe.constants = originalPool.slice();
+assignOperandLayouts(constantPoolProbe);
 constantPoolProbe.soa.regA = [1, 2, 3, 4, 5];
 constantPoolProbe.soa.regB = [1, 2, 3, 2, 1];
 randomizeConstantPool(constantPoolProbe, () => 0);
@@ -160,9 +172,11 @@ assert.ok(obfuscatorSource.includes('const cacheBoxedRegisterMetadata = encrypte
 assert.ok(obfuscatorSource.includes("'local __boxed={};for __i=1,__p[2] do if __p[15][__i] then __boxed[__i]=true end end;"), 'oversized payloads must retain the original 1.2 VM prologue');
 assert.ok(obfuscatorSource.includes("line.startsWith('local __cache=__p[17];') || line.startsWith('local __boxed={};')"), 'runtime primitive checks must attach to either compatible VM prologue');
 assert.ok(!obfuscatorSource.includes('local __storedGuard=__p[13][__pcIdx]') && !obfuscatorSource.includes('local __fg=' + '${flowGuardRuntimeExpression('), 'hot VM loop must not recalculate per-instruction FlowGuard');
-assert.ok(obfuscatorSource.includes("flowGuardRuntimeExpression('op'"), 'runtime integrity must be recomputed from the decoded opcode');
-assert.ok(obfuscatorSource.includes('flowGuard + layoutMix'), 'serialized opcode mask must use the instruction FlowGuard and per-prototype layout');
-assert.ok((obfuscatorSource.match(/flowGuard \+ layoutMix/g) || []).length >= 2, 'serializer and prototype hash must use the same layout-bound opcode mask');
+assert.ok(obfuscatorSource.includes('function calculateInstructionGuard') && obfuscatorSource.includes('__instructionGuard(op,p[7][i],p[8][i],p[9][i],p[10][i],i,p[19])'), 'instruction guards must be nonlinear and keyed by prototype seed');
+assert.ok(obfuscatorSource.includes('p[19]=__rv()') && obfuscatorSource.includes('add(p[19])'), 'prototype guard seeds must be serialized and integrity-bound');
+assert.ok(obfuscatorSource.includes('function feistelDispatchByte') && obfuscatorSource.includes('__permuteDispatch(p[6][i])'), 'opcode dispatch must use a nonlinear Feistel permutation');
+assert.ok(obfuscatorSource.includes('bootstrapNoiseCount') && obfuscatorSource.includes('bootstrapRemap'), 'bootstrap pool ordering and cardinality must vary per build');
+assert.ok(obfuscatorSource.includes('local __maskByte=function(ci,bi)'), 'constant decoder must use a nonlinear keyed byte mask');
 assert.ok(obfuscatorSource.includes('function assignOperandLayouts(prototype)') && obfuscatorSource.includes('current.operandLayout = lanes'), 'each prototype must receive a randomized operand lane permutation before validation');
 assert.ok(obfuscatorSource.includes('p[16][1]*17+p[16][2]*31+p[16][3]*47+p[16][4]*61'), 'opcode masking must bind to the current prototype operand layout');
 assert.ok(obfuscatorSource.includes('local logical=p[16][lane+1]'), 'runtime parser must decode operands according to the serialized lane permutation');
@@ -928,7 +942,7 @@ if (luaBin === 'lua5.1') {
     assert.ok(result.outputBytes instanceof Uint8Array && result.outputBytes.byteLength > 1000,
       'Worker must transfer complete obfuscator output bytes (' + language + ')');
     const workerOutput = new TextDecoder().decode(result.outputBytes);
-    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 2.0.1'),
+    assert.ok(workerOutput.startsWith('--// Obfuscator by thodev 2.0.2'),
       'Transferred Worker output must preserve the expected obfuscator header (' + language + ')');
     process.stdout.write('PASS full-roblox-script worker ' + language + '\n');
   }
@@ -1091,9 +1105,9 @@ try {
 
     const outputLines = output.split(/\r?\n/);
     assert.equal(outputLines.length, 3, testCase.name + ': expected header, blank line and runtime line');
-    assert.ok(output.startsWith('--// Obfuscator by thodev 2.0.1 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
+    assert.ok(output.startsWith('--// Obfuscator by thodev 2.0.2 [thodev.site]\n\nreturn(function(...)'), testCase.name + ': runtime wrapper must use the compact return(function prefix');
     // Keep this exact header in sync with the branded output generated by obfuscator.js.
-    assert.equal(outputLines[0], '--// Obfuscator by thodev 2.0.1 [thodev.site]', testCase.name + ': incorrect output header');
+    assert.equal(outputLines[0], '--// Obfuscator by thodev 2.0.2 [thodev.site]', testCase.name + ': incorrect output header');
     assert.ok(!outputLines[0].includes('https\\://'), testCase.name + ': output header must not escape the URL scheme');
     assert.equal(outputLines[1], '', testCase.name + ': expected one blank line after the header');
     assert.ok(/^return\(function\(/.test(outputLines[2]), testCase.name + ': outer return wrapper is missing');
