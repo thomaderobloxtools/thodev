@@ -3765,31 +3765,48 @@ function assignOpcodeBuckets(opcodeMap) {
 function buildWeightedDispatchTree(entries, fallback) {
   const sorted = entries.slice().sort((a, b) => a.dispatchId - b.dispatchId);
 
-  const build = (lo, hi) => {
+  const buildFlat = (lo, hi) => {
     if (lo > hi) return fallback;
+    let chain = '';
+    for (let index = lo; index <= hi; index++) {
+      const entry = sorted[index];
+      chain += (index === lo ? 'if ' : 'elseif ') +
+        '__op==' + entry.dispatchId + ' then ' + entry.body + ' ';
+    }
+    return chain + 'else ' + fallback + ' end';
+  };
+
+  const build = (lo, hi, depth) => {
+    if (lo > hi) return fallback;
+    const length = hi - lo + 1;
+    if (depth >= 4 || length <= 3) return buildFlat(lo, hi);
 
     let totalWeight = 0;
-    for (let i = lo; i <= hi; i++) totalWeight += Math.max(1, sorted[i].w || 1);
+    for (let index = lo; index <= hi; index++) {
+      totalWeight += Math.max(1, sorted[index].w || 1);
+    }
 
     let accumulatedWeight = 0;
     let pivot = lo;
-    for (let i = lo; i <= hi; i++) {
-      accumulatedWeight += Math.max(1, sorted[i].w || 1);
-      pivot = i;
+    for (let index = lo; index <= hi; index++) {
+      accumulatedWeight += Math.max(1, sorted[index].w || 1);
+      pivot = index;
       if (accumulatedWeight * 2 >= totalWeight) break;
     }
 
-    if (pivot > lo && randomInteger(0, 1) === 1) pivot--;
-    else if (pivot < hi && randomInteger(0, 1) === 1) pivot++;
+    const quarter = Math.floor((length - 1) / 4);
+    const minimumPivot = lo + quarter;
+    const maximumPivot = hi - quarter;
+    pivot = Math.max(minimumPivot, Math.min(maximumPivot, pivot));
 
     const entry = sorted[pivot];
-    const dispatchId = entry.dispatchId;
-    const left = build(lo, pivot - 1);
-    const right = build(pivot + 1, hi);
-    return `if __op==${dispatchId} then ${entry.body} elseif __op<${dispatchId} then ${left} else ${right} end`;
+    const left = build(lo, pivot - 1, depth + 1);
+    const right = build(pivot + 1, hi, depth + 1);
+    return 'if __op==' + entry.dispatchId + ' then ' + entry.body +
+      ' elseif __op<' + entry.dispatchId + ' then ' + left + ' else ' + right + ' end';
   };
 
-  return build(0, sorted.length - 1);
+  return build(0, sorted.length - 1, 0);
 }
 
 // ---------- biến thể thân lệnh (VM mutation) ----------
@@ -3930,12 +3947,18 @@ function buildDispatchBodies(maxRegister, buckets, opcodeMap, noiseModulus, disp
   ]);
 
 
-  const buildSuperoperatorTree = entries => {
+  const buildSuperoperatorTree = (entries, depth = 0) => {
     if (!entries.length) return luaErrBytes('Invalid superoperator');
+    if (depth >= 2 || entries.length <= 3) {
+      return entries.map((entry, index) =>
+        (index === 0 ? 'if ' : 'elseif ') + '__sop==' + entry.index +
+        ' then __sv=' + entry.expression('__sl','__sr')
+      ).join(' ') + ' else ' + luaErrBytes('Invalid superoperator') + ' end';
+    }
     const middle = Math.floor(entries.length / 2);
     const entry = entries[middle];
-    const left = buildSuperoperatorTree(entries.slice(0, middle));
-    const right = buildSuperoperatorTree(entries.slice(middle + 1));
+    const left = buildSuperoperatorTree(entries.slice(0, middle), depth + 1);
+    const right = buildSuperoperatorTree(entries.slice(middle + 1), depth + 1);
     return 'if __sop==' + entry.index + ' then __sv=' + entry.expression('__sl','__sr') +
       ' elseif __sop<' + entry.index + ' then ' + left + ' else ' + right + ' end';
   };
