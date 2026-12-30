@@ -2194,9 +2194,7 @@ print(finalResult)`;
   elements.renameForm.addEventListener('submit', event => {
     event.preventDefault();
     const baseName = elements.renameInput.value.trim().replace(/(?:\.(?:lua|luau|txt))+$/i, '');
-    const selectedExtension = state.renameMode === 'name' && !state.renameExtensionTouched
-      ? state.renameOriginalExtension
-      : elements.renameExtension.value;
+    const selectedExtension = elements.renameExtension.value || state.renameOriginalExtension || '.lua';
     renameActiveContextFile(baseName + selectedExtension);
   });
   elements.contextMenu.addEventListener('click', event => event.stopPropagation());

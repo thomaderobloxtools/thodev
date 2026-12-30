@@ -9,7 +9,7 @@ export function isTurnstileConfigured(env = {}) {
   return Boolean(String(env.TURNSTILE_SECRET_KEY || '').trim() && String(env.TURNSTILE_SITE_KEY || '').trim());
 }
 
-export async function verifyTurnstileToken({ token, secret, hostname, remoteIp = '', action = TURNSTILE_ACTION, fetchImpl = fetch }) {
+export async function verifyTurnstileToken({ token, secret, hostname, remoteIp = '', action = TURNSTILE_ACTION, fetchImpl = (...args) => globalThis.fetch(...args) }) {
   const cleanToken = String(token || '');
   const cleanSecret = String(secret || '');
   if (!cleanToken || cleanToken.length > 2048 || !cleanSecret || !hostname) {
