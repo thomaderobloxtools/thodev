@@ -1,4 +1,4 @@
-import { isTurnstileConfigured, isVerificationGrantValid } from '../_lib/turnstile.js';
+import { isTurnstileConfigured } from '../_lib/turnstile.js';
 import { getDiscordSession } from '../_lib/discord-auth.js';
 
 export async function onRequestGet({ request, env = {} }) {
@@ -7,8 +7,7 @@ export async function onRequestGet({ request, env = {} }) {
   if (!isTurnstileConfigured(env)) {
     return json({ enabled: false, verified: false, error: 'Security verification is not configured on the server.' }, 503);
   }
-  const verified = await isVerificationGrantValid(request, env.TURNSTILE_SECRET_KEY);
-  return json({ enabled: true, siteKey: String(env.TURNSTILE_SITE_KEY), verified }, 200);
+  return json({ enabled: true, siteKey: String(env.TURNSTILE_SITE_KEY) }, 200);
 }
 
 function json(data, status) {
