@@ -1262,6 +1262,20 @@ print(finalResult)`;
     state.rawLinkPending = null;
   }
 
+  function beginRawLinkCreation(allowDuplicate) {
+    const pending = state.rawLinkPending;
+    if (!pending) return;
+    pending.allowDuplicate = allowDuplicate === true;
+    state.rawLinkCreating = true;
+    updateRawLinkControls();
+    if (pending.allowDuplicate) {
+      void submitRawLink(pending, false);
+      return;
+    }
+    elements.rawLinkLoaderChoiceOverlay.hidden = false;
+    elements.rawLinkLoaderSkip.focus();
+  }
+
   function resolveRawLinkLoaderChoice(includeLoader) {
     const pending = state.rawLinkPending;
     elements.rawLinkLoaderChoiceOverlay.hidden = true;
