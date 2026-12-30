@@ -1,16 +1,13 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
 import {
+  PASTE_LINK_DAILY_LIMIT,
   PASTE_LINK_HISTORY_LIMIT,
   insertPasteLinkHistoryIfBelowLimit,
+  insertPasteLinkUsageIfBelowLimit,
   quotaSnapshot,
   readPasteLinkQuota,
   ensurePasteLinkHistorySchema
 } from '../../_lib/paste-link-quota.js';
-import {
-  TURNSTILE_RAW_LINK_ACTION,
-  isTurnstileConfigured,
-  verifyTurnstileToken
-} from '../../_lib/turnstile.js';
 
 const encoder = new TextEncoder();
 const PASTEFY_CREATE_URL = 'https://pastefy.app/api/v2/paste';
@@ -18,8 +15,7 @@ const PASTEFY_BASE_URL = 'https://pastefy.app';
 const MAX_TITLE_LENGTH = 100;
 const MAX_CONTENT_BYTES = 24 * 1024 * 1024;
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_PER_USER = 12;
-const RATE_LIMIT_PER_IP = 30;
+const RATE_LIMIT_PER_USER = 10;
 const rateBuckets = new Map();
 
 export async function onRequestPost({ request, env = {} }) {
@@ -27,31 +23,15 @@ export async function onRequestPost({ request, env = {} }) {
   if (request.headers.get('Origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
 
   const session = await getDiscordSession(request, env.AUTH_SESSION_SECRET);
-  if (!session) return json({ error: 'Sign in with Discord to continue.', code: 'login_required' }, 401);
+  if (!session || !session.user || !session.user.id) {
+    return json({ error: 'Sign in with Discord to continue.', code: 'login_required' }, 401);
+  }
 
   const apiKey = String(env.KEY_PASTEFY || '').trim();
   if (!apiKey) return json({ error: 'Pastefy API is not configured on the server.', code: 'pastefy_not_configured' }, 503);
   if (!env.PASTE_QUOTA_DB) return json({ error: 'Raw link quota storage is not configured.', code: 'quota_storage_unavailable' }, 503);
-  if (!isTurnstileConfigured(env)) return json({ error: 'Security verification is not configured on the server.' }, 503);
-
-  const token = String(request.headers.get('X-Turnstile-Token') || '');
-  if (!token || token.length > 2048) {
-    return json({ error: 'Complete the Cloudflare verification before creating a raw link.', code: 'verification_required' }, 403);
-  }
-  let verification;
-  try {
-    verification = await verifyTurnstileToken({
-      token,
-      secret: env.TURNSTILE_SECRET_KEY,
-      hostname: url.hostname,
-      remoteIp: request.headers.get('CF-Connecting-IP') || '',
-      action: TURNSTILE_RAW_LINK_ACTION
-    });
-  } catch {
-    return json({ error: 'Could not reach Cloudflare verification. Please try again.', code: 'verification_unavailable' }, 502);
-  }
-  if (!verification.ok) {
-    return json({ error: 'Cloudflare verification failed or expired. Please verify again.', code: 'verification_failed' }, 403);
+  if (!consumeUserRateLimit('user:' + session.user.id, RATE_LIMIT_PER_USER)) {
+    return json({ error: 'Too many raw-link requests. Please slow down and try again shortly.', code: 'rate_limited' }, 429, { 'Retry-After': '60' });
   }
 
   if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'text/plain') {
@@ -76,29 +56,18 @@ export async function onRequestPost({ request, env = {} }) {
   }
   const title = normalizeTitle(requestedTitle);
 
-  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-  if (!consumeUserRateLimit('ip:' + clientIp, RATE_LIMIT_PER_IP) ||
-      !consumeUserRateLimit('user:' + session.user.id, RATE_LIMIT_PER_USER)) {
-    return json({ error: 'Too many raw-link requests. Please slow down and try again shortly.', code: 'rate_limited' }, 429);
-  }
-
   let contentHash;
+  let currentQuota;
+  let previous;
   try {
     contentHash = await sha256Hex(content);
-  } catch {
-    return json({ error: 'Could not fingerprint the output safely.' }, 500);
-  }
-
-  let previous;
-  let currentQuota;
-  try {
     await ensurePasteLinkHistorySchema(env.PASTE_QUOTA_DB);
     previous = await env.PASTE_QUOTA_DB.prepare(
       'SELECT title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 AND content_sha256 = ?2 ORDER BY created_at DESC LIMIT 1'
     ).bind(session.user.id, contentHash).first();
     currentQuota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
   } catch {
-    return json({ error: 'Could not initialize raw-link history in D1. Check that PASTE_QUOTA_DB is bound to the existing quota database.' }, 503);
+    return json({ error: 'Could not initialize raw-link quota and history in D1.' }, 503);
   }
 
   if (previous && request.headers.get('X-Allow-Duplicate') !== 'true') {
@@ -109,13 +78,22 @@ export async function onRequestPost({ request, env = {} }) {
         title: String(previous.title || 'obfuscated.lua'),
         url: String(previous.raw_url || ''),
         createdAt: Number(previous.created_at) || 0
-      }
+      },
+      quota: publicQuota(currentQuota)
     }, 409);
   }
 
   if (!currentQuota.canGenerate) {
     return json({
-      error: `Your raw-link history is full (${PASTE_LINK_HISTORY_LIMIT}/${PASTE_LINK_HISTORY_LIMIT}). Delete one or more saved links before creating another.`,
+      error: `You have reached the daily raw-link limit (${PASTE_LINK_DAILY_LIMIT}/${PASTE_LINK_DAILY_LIMIT}). It resets after 24 hours from your oldest creation.`,
+      code: 'daily_limit_reached',
+      quota: publicQuota(currentQuota)
+    }, 429);
+  }
+
+  if (!currentQuota.history.canSave) {
+    return json({
+      error: `Your raw-link history is full (${PASTE_LINK_HISTORY_LIMIT}/${PASTE_LINK_HISTORY_LIMIT}). Delete saved links to make room in history.`,
       code: 'history_limit_reached',
       quota: publicQuota(currentQuota)
     }, 409);
@@ -141,14 +119,14 @@ export async function onRequestPost({ request, env = {} }) {
     }, 20000);
     pastePayload = await pasteResponse.json();
   } catch {
-    return json({ error: 'Pastefy could not be reached. Your quota was not used.', code: 'pastefy_unavailable' }, 502);
+    return json({ error: 'Pastefy could not be reached. Your daily quota was not used.', code: 'pastefy_unavailable' }, 502);
   }
 
   if (!pasteResponse.ok || !pastePayload || pastePayload.success === false || !pastePayload.paste) {
     const message = pastePayload && typeof pastePayload.message === 'string'
       ? pastePayload.message.slice(0, 220)
       : 'Pastefy rejected the request.';
-    return json({ error: message + ' Your quota was not used.', code: 'pastefy_rejected' }, 502);
+    return json({ error: message + ' Your daily quota was not used.', code: 'pastefy_rejected' }, 502);
   }
 
   const paste = pastePayload.paste;
@@ -159,51 +137,82 @@ export async function onRequestPost({ request, env = {} }) {
     return json({
       error: removed
         ? 'Pastefy returned an invalid raw URL. The unusable paste was removed.'
-        : 'Pastefy returned an invalid raw URL. The paste may still exist; no quota was charged.',
+        : 'Pastefy returned an invalid raw URL. The paste may still exist; no link was added to your account.',
       code: 'pastefy_invalid_response'
     }, 502);
   }
 
-  // Reserve one of the 100 active-history slots atomically. If a racing
-  // request fills the last slot, remove this Pastefy paste rather than orphan it.
-  let inserted;
+  const createdAt = Date.now();
+  let historyInserted;
   try {
-    inserted = await insertPasteLinkHistoryIfBelowLimit(
+    historyInserted = await insertPasteLinkHistoryIfBelowLimit(
       env.PASTE_QUOTA_DB,
       session.user.id,
       pasteId,
       rawUrl,
       title,
       contentHash,
-      Date.now()
+      createdAt
     );
   } catch {
     const removed = await deletePaste(apiKey, pasteId);
     return json({
       error: removed
-        ? 'Could not save raw-link history. The new paste was removed.'
-        : 'Could not save raw-link history. The paste may still exist; no history slot was used.',
+        ? 'Could not save raw-link history. The new paste was removed and your daily quota was not used.'
+        : 'Could not save raw-link history. The paste may still exist; your daily quota was not used.',
       code: 'history_write_failed'
     }, 503);
   }
 
-  if (!inserted) {
+  if (!historyInserted) {
     const removed = await deletePaste(apiKey, pasteId);
     const refreshed = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id).catch(() => currentQuota);
     return json({
       error: removed
-        ? 'Your raw-link history reached 100 active links. The extra paste was removed; delete saved links before retrying.'
-        : 'Your raw-link history reached 100 active links. The extra paste may still exist but was not added to history.',
+        ? `Your raw-link history reached ${PASTE_LINK_HISTORY_LIMIT} saved links. The extra paste was removed; delete saved links before retrying.`
+        : `Your raw-link history reached ${PASTE_LINK_HISTORY_LIMIT} saved links. The extra paste may still exist but was not added to history.`,
       code: 'history_limit_reached',
       quota: publicQuota(refreshed)
     }, 409);
+  }
+
+  let usageInserted;
+  try {
+    usageInserted = await insertPasteLinkUsageIfBelowLimit(
+      env.PASTE_QUOTA_DB,
+      session.user.id,
+      pasteId,
+      createdAt
+    );
+  } catch {
+    await removeHistoryRecord(env.PASTE_QUOTA_DB, session.user.id, pasteId);
+    const removed = await deletePaste(apiKey, pasteId);
+    return json({
+      error: removed
+        ? 'Could not reserve your daily raw-link quota. The new paste was removed.'
+        : 'Could not reserve your daily raw-link quota. The paste may still exist but was not added to your history.',
+      code: 'quota_write_failed'
+    }, 503);
+  }
+
+  if (!usageInserted) {
+    await removeHistoryRecord(env.PASTE_QUOTA_DB, session.user.id, pasteId);
+    const removed = await deletePaste(apiKey, pasteId);
+    const refreshed = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id).catch(() => currentQuota);
+    return json({
+      error: removed
+        ? `You have reached the daily raw-link limit (${PASTE_LINK_DAILY_LIMIT}/${PASTE_LINK_DAILY_LIMIT}). The extra paste was removed.`
+        : `You have reached the daily raw-link limit (${PASTE_LINK_DAILY_LIMIT}/${PASTE_LINK_DAILY_LIMIT}). The extra paste may still exist but was not added to your history.`,
+      code: 'daily_limit_reached',
+      quota: publicQuota(refreshed)
+    }, 429);
   }
 
   let updatedQuota;
   try {
     updatedQuota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
   } catch {
-    updatedQuota = quotaSnapshot(Math.min(PASTE_LINK_HISTORY_LIMIT, currentQuota.used + 1));
+    updatedQuota = quotaAfterCreate(currentQuota);
   }
 
   return json({
@@ -214,11 +223,25 @@ export async function onRequestPost({ request, env = {} }) {
   }, 201);
 }
 
+function quotaAfterCreate(quota) {
+  return quotaSnapshot(
+    Math.min(PASTE_LINK_DAILY_LIMIT, Number(quota.used) + 1),
+    Math.min(PASTE_LINK_HISTORY_LIMIT, Number(quota.history && quota.history.used) + 1),
+    quota.resetAt ? Number(quota.resetAt) - 24 * 60 * 60 * 1000 : Date.now()
+  );
+}
+
 function publicQuota(quota) {
   return {
     limit: quota.limit,
+    used: quota.used,
     remaining: quota.remaining,
-    resetAt: quota.resetAt
+    resetAt: quota.resetAt,
+    history: {
+      limit: quota.history.limit,
+      used: quota.history.used,
+      remaining: quota.history.remaining
+    }
   };
 }
 
@@ -244,7 +267,7 @@ function consumeUserRateLimit(userId, limit = RATE_LIMIT_PER_USER) {
   }
   const key = String(userId);
   const current = rateBuckets.get(key);
-  if (!current || now - current.startedAt >= RATE_WINDOW_MS) {
+  if (!current || now - current.startedAt >= RATE_WINDOW_MS || now < current.startedAt) {
     rateBuckets.set(key, { startedAt: now, count: 1 });
     return true;
   }
@@ -282,7 +305,7 @@ async function deletePaste(apiKey, pasteId) {
     const response = await fetchWithTimeout(
       PASTEFY_CREATE_URL + '/' + encodeURIComponent(pasteId),
       { method: 'DELETE', headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' } },
-      8000
+      12000
     );
     return response.ok || response.status === 404 || response.status === 410;
   } catch {
@@ -336,7 +359,7 @@ async function readTextBody(request, maximumBytes) {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-function json(data, status) {
+function json(data, status, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -344,7 +367,8 @@ function json(data, status) {
       'Cache-Control': 'no-store, no-cache, must-revalidate',
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'same-origin'
+      'Referrer-Policy': 'same-origin',
+      ...extraHeaders
     }
   });
 }
