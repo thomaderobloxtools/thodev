@@ -1,7 +1,9 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
 import { readPasteLinkQuota, ensurePasteLinkHistorySchema } from '../../_lib/paste-link-quota.js';
 
-const HISTORY_LIMIT = 100;
+import { PASTE_LINK_HISTORY_LIMIT } from '../../_lib/paste-link-quota.js';
+
+const HISTORY_LIMIT = PASTE_LINK_HISTORY_LIMIT;
 
 export async function onRequestGet({ request, env = {} }) {
   const session = await getDiscordSession(request, env.AUTH_SESSION_SECRET);
@@ -15,7 +17,7 @@ export async function onRequestGet({ request, env = {} }) {
     try {
       await ensurePasteLinkHistorySchema(env.PASTE_QUOTA_DB);
       const row = await env.PASTE_QUOTA_DB.prepare(
-        'SELECT title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 AND content_sha256 = ?2 ORDER BY created_at DESC LIMIT 1'
+        'SELECT paste_id, title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 AND content_sha256 = ?2 ORDER BY created_at DESC LIMIT 1'
       ).bind(session.user.id, hash.toLowerCase()).first();
       return json({ duplicate: row ? publicHistoryItem(row) : null }, 200);
     } catch {
@@ -27,10 +29,12 @@ export async function onRequestGet({ request, env = {} }) {
     try {
       await ensurePasteLinkHistorySchema(env.PASTE_QUOTA_DB);
       const result = await env.PASTE_QUOTA_DB.prepare(
-        'SELECT title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 ORDER BY created_at DESC LIMIT ?2'
+        'SELECT paste_id, title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 ORDER BY created_at DESC LIMIT ?2'
       ).bind(session.user.id, HISTORY_LIMIT).all();
+      const quota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
       return json({
-        items: (result.results || []).map(publicHistoryItem)
+        items: (result.results || []).map(publicHistoryItem),
+        quota: { limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt }
       }, 200);
     } catch {
       return json({ error: 'Could not initialize raw-link history in D1. Check that PASTE_QUOTA_DB is bound to the existing quota database.' }, 503);
@@ -52,6 +56,7 @@ export async function onRequestGet({ request, env = {} }) {
 
 function publicHistoryItem(row) {
   return {
+    pasteId: String(row.paste_id || ''),
     title: String(row.title || 'obfuscated.lua').slice(0, 100),
     url: String(row.raw_url || ''),
     createdAt: Number(row.created_at) || 0

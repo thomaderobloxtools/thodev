@@ -1,17 +1,18 @@
 import acceleratorWasm from '../_lib/backend/accelerator.wasm';
 import { getMaxSourceBytes } from '../_lib/web-limits.js';
 import { obfuscateLua } from '../_lib/backend/obfuscator.js';
-import { isTurnstileConfigured, isVerificationGrantValid } from '../_lib/turnstile.js';
+import { TURNSTILE_ACTION, isTurnstileConfigured, verifyTurnstileToken } from '../_lib/turnstile.js';
+import { createObfuscationGate, createRateLimiter } from '../_lib/obfuscate-gate.js';
 import { getDiscordSession } from '../_lib/discord-auth.js';
 
 const encoder = new TextEncoder();
 const HARD_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const MAX_REQUEST_BYTES = HARD_MAX_SOURCE_BYTES * 6 + 8192;
-const MAX_JOBS_PER_MINUTE = 8;
-const MAX_CONCURRENT_JOBS = 1;
-const RATE_WINDOW_MS = 60_000;
-const rateBuckets = new Map();
-let activeJobs = 0;
+const MAX_JOBS_PER_MINUTE_PER_USER = 12;
+const MAX_JOBS_PER_MINUTE_PER_IP = 36;
+const MAX_QUEUED_JOBS = 3;
+const rateLimiter = createRateLimiter();
+const jobGate = createObfuscationGate({ maxActive: 1, maxQueued: MAX_QUEUED_JOBS });
 
 export async function onRequestPost({ request, env = {} }) {
   const MAX_SOURCE_BYTES = Math.min(HARD_MAX_SOURCE_BYTES, getMaxSourceBytes(env));
@@ -19,14 +20,39 @@ export async function onRequestPost({ request, env = {} }) {
   const origin = request.headers.get('origin');
   if (!origin || origin !== requestOrigin) return json({ error: 'Invalid request origin.' }, 403);
 
-  if (!(await getDiscordSession(request, env.AUTH_SESSION_SECRET))) {
+  const session = await getDiscordSession(request, env.AUTH_SESSION_SECRET);
+  if (!session || !session.user || !session.user.id) {
     return json({ error: 'Sign in with Discord to use the editor.', code: 'login_required' }, 401);
   }
   if (!isTurnstileConfigured(env)) {
     return json({ error: 'Security verification is not configured on the server.', code: 'verification_unavailable' }, 503);
   }
-  if (!(await isVerificationGrantValid(request, env.TURNSTILE_SECRET_KEY))) {
-    return json({ error: 'Complete security verification before obfuscating.', code: 'verification_required' }, 403);
+
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (!rateLimiter.consume('ip:' + clientIp, MAX_JOBS_PER_MINUTE_PER_IP)) {
+    return json({ error: 'Too many requests from this network. Please try again shortly.', code: 'rate_limited' }, 429, { 'Retry-After': '60' });
+  }
+  if (!rateLimiter.consume('user:' + session.user.id, MAX_JOBS_PER_MINUTE_PER_USER)) {
+    return json({ error: 'You have started too many obfuscation jobs. Please slow down for a moment.', code: 'rate_limited' }, 429, { 'Retry-After': '60' });
+  }
+
+  const verificationToken = String(request.headers.get('X-Turnstile-Token') || '');
+  if (!verificationToken || verificationToken.length > 2048) {
+    return json({ error: 'A fresh Cloudflare verification token is required.', code: 'verification_required' }, 403);
+  }
+  try {
+    const verification = await verifyTurnstileToken({
+      token: verificationToken,
+      secret: env.TURNSTILE_SECRET_KEY,
+      hostname: new URL(request.url).hostname,
+      remoteIp: clientIp === 'unknown' ? '' : clientIp,
+      action: TURNSTILE_ACTION
+    });
+    if (!verification.ok) {
+      return json({ error: 'Cloudflare verification was rejected. Please retry.', code: 'verification_failed' }, 403);
+    }
+  } catch {
+    return json({ error: 'Cloudflare verification is temporarily unavailable.', code: 'verification_unavailable' }, 502);
   }
 
   if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -57,14 +83,19 @@ export async function onRequestPost({ request, env = {} }) {
   const allowedLanguages = new Set(['auto', 'lua', 'lua51', 'lua5.1', 'lua5x', 'lua5.x', '5.x', 'lua5', 'luau', 'roblox']);
   if (!allowedLanguages.has(language)) return json({ error: 'Language must be Auto, Lua 5.x, or Luau.' }, 400);
 
-  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-  if (!consumeRateLimit(clientIp)) return json({ error: 'Too many requests. Please try again in one minute.' }, 429);
-  if (activeJobs >= MAX_CONCURRENT_JOBS) return json({ error: 'The server is processing another job. Please try again shortly.' }, 429);
+  const reservation = jobGate.reserve();
+  if (!reservation) {
+    return json({
+      error: 'The short processing queue is full. Please wait for one job to finish and retry.',
+      code: 'queue_full',
+      maximumQueue: MAX_QUEUED_JOBS
+    }, 429, { 'Retry-After': '5' });
+  }
 
-  activeJobs += 1;
   const startedAt = performance.now();
   let cancelled = false;
   let finished = false;
+  let acquired = false;
   const stream = new ReadableStream({
     start(controller) {
       const send = (event, data) => {
@@ -78,7 +109,11 @@ export async function onRequestPost({ request, env = {} }) {
             throw new Error('Could not load the Thodev WebAssembly accelerator.');
           }
 
-          send('queued', { position: 1, maximumQueue: 0 });
+          send('queued', { position: reservation.position, maximumQueue: MAX_QUEUED_JOBS });
+          const admitted = await reservation.ready;
+          if (!admitted || cancelled) return;
+          acquired = true;
+          if (reservation.position > 1) send('queued', { position: 1, maximumQueue: MAX_QUEUED_JOBS });
           const output = await obfuscateLua(source, {
             runtimeProtection: true,
             language,
@@ -109,10 +144,11 @@ export async function onRequestPost({ request, env = {} }) {
           }
         } finally {
           finished = true;
-          activeJobs = Math.max(0, activeJobs - 1);
-          try {
-            controller.close();
-          } catch {}
+          if (acquired) reservation.release();
+          else reservation.cancel();
+          if (!cancelled) {
+            try { controller.close(); } catch {}
+          }
         }
       };
 
@@ -120,6 +156,7 @@ export async function onRequestPost({ request, env = {} }) {
     },
     cancel() {
       cancelled = true;
+      reservation.cancel();
     }
   });
 
@@ -170,24 +207,6 @@ async function readBoundedText(request, maximumBytes) {
     offset += chunk.byteLength;
   }
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-}
-
-function consumeRateLimit(clientIp) {
-  const now = Date.now();
-  if (rateBuckets.size > 4000) {
-    for (const [key, bucket] of rateBuckets) {
-      if (now - bucket.startedAt >= RATE_WINDOW_MS) rateBuckets.delete(key);
-    }
-  }
-
-  const current = rateBuckets.get(clientIp);
-  if (!current || now - current.startedAt >= RATE_WINDOW_MS) {
-    rateBuckets.set(clientIp, { startedAt: now, count: 1 });
-    return true;
-  }
-  if (current.count >= MAX_JOBS_PER_MINUTE) return false;
-  current.count += 1;
-  return true;
 }
 
 function progressStage(progress) {

@@ -150,7 +150,7 @@ function requestOnce(url, addressRecord, timeoutMs = REQUEST_TIMEOUT_MS) {
       path: url.pathname + url.search,
       servername: url.hostname,
       headers: {
-        'User-Agent': 'ThodevFetcher/1.1.2',
+        'User-Agent': 'ThodevFetcher/2.0.3',
         'Accept': 'text/html,text/plain,application/json,application/xml,application/javascript,text/css,*/*;q=0.1',
         'Accept-Encoding': 'identity',
         'Connection': 'close'

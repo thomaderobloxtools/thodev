@@ -33,8 +33,13 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-const rawLinkQuota = { used: 0 };
 const rawLinkRequests = [];
+const activeRawLinks = () => rawLinkRequests.filter(item => !item.deleted);
+const rawLinkQuotaSnapshot = () => ({
+  limit: 100,
+  remaining: Math.max(0, 100 - activeRawLinks().length),
+  resetAt: null
+});
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', ORIGIN);
@@ -60,7 +65,7 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/paste-link/quota' && request.method === 'GET') {
     const hash = url.searchParams.get('hash');
     if (hash) {
-      const duplicate = rawLinkRequests.slice().reverse().find(item =>
+      const duplicate = activeRawLinks().slice().reverse().find(item =>
         createHash('sha256').update(item.content, 'utf8').digest('hex') === hash
       );
       sendJson(response, 200, {
@@ -70,14 +75,18 @@ const server = createServer(async (request, response) => {
     }
     if (url.searchParams.get('history') === '1') {
       sendJson(response, 200, {
-        items: rawLinkRequests.slice().reverse().map(item => ({
-          title: item.title, url: item.url, createdAt: item.createdAt
-        }))
+        items: activeRawLinks().slice().reverse().map(item => ({
+          pasteId: item.pasteId,
+          title: item.title,
+          url: item.url,
+          createdAt: item.createdAt
+        })),
+        quota: rawLinkQuotaSnapshot()
       });
       return;
     }
     sendJson(response, 200, {
-      limit: 20, remaining: 20 - rawLinkQuota.used, resetAt: null
+      ...rawLinkQuotaSnapshot()
     });
     return;
   }
@@ -86,7 +95,7 @@ const server = createServer(async (request, response) => {
     for await (const chunk of request) content += chunk;
     assert.ok(request.headers['x-turnstile-token'], 'Raw-link creation requires a one-time Turnstile token.');
     const hash = createHash('sha256').update(content, 'utf8').digest('hex');
-    const previous = rawLinkRequests.slice().reverse().find(item => item.hash === hash);
+    const previous = activeRawLinks().slice().reverse().find(item => item.hash === hash);
     if (previous && request.headers['x-allow-duplicate'] !== 'true') {
       sendJson(response, 409, {
         error: 'A raw link already exists for this exact output.',
@@ -101,23 +110,35 @@ const server = createServer(async (request, response) => {
       title: decodeURIComponent(String(request.headers['x-paste-title'] || '')),
       content,
       hash,
+      pasteId,
       url: 'https://pastefy.app/' + pasteId + '/raw',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      deleted: false
     };
     rawLinkRequests.push(item);
-    rawLinkQuota.used += 1;
     sendJson(response, 201, {
       ok: true,
       url: item.url,
       pasteId,
-      quota: {
-        limit: 20, remaining: 20 - rawLinkQuota.used, resetAt: null
-      }
+      quota: rawLinkQuotaSnapshot()
     });
     return;
   }
 
+  if (pathname === '/api/paste-link/delete' && request.method === 'POST') {
+    assert.ok(request.headers['x-turnstile-token'], 'Link deletion requires a fresh Turnstile token.');
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const payload = JSON.parse(body || '{}');
+    const targets = payload.all === true ? activeRawLinks() :
+      activeRawLinks().filter(item => item.pasteId === String(payload.pasteId || ''));
+    targets.forEach(item => { item.deleted = true; });
+    sendJson(response, 200, { ok: true, deleted: targets.length, failed: 0, quota: rawLinkQuotaSnapshot() });
+    return;
+  }
+
   if (pathname === '/api/obfuscate' && request.method === 'POST') {
+    assert.ok(request.headers['x-turnstile-token'], 'Each obfuscation run requires a fresh Turnstile token.');
     let body = '';
     for await (const chunk of request) body += chunk;
     let payload = {};
@@ -398,16 +419,18 @@ async function runFallbackFlow(browser) {
       value: { writeText: async () => {} }
     });
     let activeOptions = null;
+    let tokenSequence = 0;
     window.turnstile = {
       render(container, options) {
         activeOptions = options;
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.id = 'turnstile-test-complete';
-        button.textContent = 'Complete test verification';
-        button.addEventListener('click', () => activeOptions?.callback?.('one-time-test-turnstile-token'));
-        container.appendChild(button);
+        window.__turnstileContainer = container;
+        window.__turnstileOptions = options;
         return 'test-widget';
+      },
+      execute() {
+        const options = activeOptions;
+        const token = 'background-test-token-' + (++tokenSequence);
+        queueMicrotask(() => options?.callback?.(token));
       },
       remove() { activeOptions = null; },
       reset() {}
@@ -469,6 +492,30 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#workspace-title').innerText(), 'Untitled.luau');
   assert.ok((await page.locator('#open-file-input').getAttribute('accept')).includes('.txt'));
 
+  await page.locator('#open-file-input').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('print("txt input")')
+  });
+  await page.waitForFunction(() => document.querySelector('#workspace-title')?.textContent === 'notes.txt');
+  await page.locator('[data-menu-trigger="file"]').click();
+  await page.locator('[data-action="name-file"]').click();
+  assert.equal(await page.locator('#rename-extension').inputValue(), '.txt',
+    'Name File should keep the uploaded .txt extension by default.');
+  await page.locator('#rename-modal .dialog-confirm').click();
+  assert.equal(await page.locator('#workspace-title').innerText(), 'notes.txt',
+    'Saving Name File without changing the extension must not append .lua.');
+
+  await page.locator('[data-menu-trigger="file"]').click();
+  await page.locator('[data-action="name-file"]').click();
+  await page.locator('#rename-extension-trigger').click();
+  await page.locator('[data-rename-extension=".lua"]').click();
+  await page.locator('#rename-modal .dialog-confirm').click();
+  assert.equal(await page.locator('#workspace-title').innerText(), 'notes.lua',
+    'Explicitly choosing .lua must replace .txt rather than create a double extension.');
+  await page.locator('.file-tab').filter({ hasText: 'Untitled.luau' }).click();
+
+
   await page.locator('[data-syntax-trigger]').click();
   assert.equal(await page.locator('#syntax-picker-menu').isVisible(), true);
   await page.locator('[data-syntax-option="5.4"]').click();
@@ -495,7 +542,7 @@ async function runFallbackFlow(browser) {
   await page.locator('#obfuscate-button').click();
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
-  assert.equal(await page.locator('#raw-link-count').innerText(), '20/20');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '100/100');
   await page.setViewportSize({ width: 360, height: 800 });
   const quotaLayout = await page.evaluate(() => {
     const panel = document.querySelector('.raw-link-panel').getBoundingClientRect();
@@ -592,9 +639,21 @@ async function runFallbackFlow(browser) {
 
   assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
   await page.locator('#generate-raw-link').click();
-  await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
-  await page.locator('#turnstile-test-complete').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-loader-choice-overlay')?.hidden === false);
+  assert.equal(await page.locator('#raw-link-verification-overlay').isVisible(), false,
+    'Normal users should complete background verification without a modal.');
+  const turnstileSettings = await page.evaluate(() => ({
+    action: window.__turnstileOptions?.action,
+    execution: window.__turnstileOptions?.execution,
+    appearance: window.__turnstileOptions?.appearance,
+    hasManualCheckbox: Boolean(window.__turnstileContainer?.querySelector('button'))
+  }));
+  assert.deepEqual(turnstileSettings, {
+    action: 'thodev_raw_link',
+    execution: 'execute',
+    appearance: 'interaction-only',
+    hasManualCheckbox: false
+  });
   await page.locator('#raw-link-loader-continue').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
   assert.equal(await page.locator('#raw-link-title').innerText(), 'Raw link created');
@@ -634,7 +693,7 @@ async function runFallbackFlow(browser) {
   assert.equal(openLinkDetails.chevronPath, 'm6 3 5 5-5 5');
   assert.equal(openLinkDetails.unexpectedIcons, false, 'Open raw link should use a compact chevron, not a diagonal external-link icon.');
   assert.ok(openLinkDetails.chevronBox >= 20 && openLinkDetails.chevronBox <= 24, 'The chevron should sit inside a compact 22px round button.');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '99/100');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
   assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
@@ -661,19 +720,38 @@ async function runFallbackFlow(browser) {
   await page.waitForFunction(() => document.querySelector('#raw-link-duplicate-overlay')?.hidden === false);
   assert.equal(await page.locator('#raw-link-duplicate-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
   await page.locator('#raw-link-duplicate-confirm').click();
-  await page.waitForFunction(() => document.querySelector('#raw-link-verification-overlay')?.hidden === false);
-  await page.locator('#turnstile-test-complete').click();
-  await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
+  await page.waitForFunction(() => document.querySelector('#raw-link-url')?.value === 'https://pastefy.app/UiTestRaw002/raw');
+  assert.equal(await page.locator('#raw-link-verification-overlay').isVisible(), false);
   assert.equal(await page.locator('#raw-link-loader-choice-overlay').isVisible(), false,
     'Duplicate-output creation skips the optional loader prompt.');
   assert.equal(await page.locator('#raw-link-loader-result').isVisible(), false);
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw002/raw');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '18/20');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '98/100');
   assert.equal(rawLinkRequests.length, 2);
   assert.equal(await page.locator('#open-raw-link').getAttribute('href'), 'https://pastefy.app/UiTestRaw002/raw');
   assert.equal(await page.locator('.open-raw-link-chevron svg path').getAttribute('d'), 'm6 3 5 5-5 5');
   await page.locator('#raw-link-close').click();
   assert.equal(await page.locator('#raw-link-overlay').isVisible(), false);
+
+  await page.locator('#raw-link-history-button').click();
+  await page.waitForFunction(() => document.querySelectorAll('.raw-link-history-delete').length === 2);
+  assert.equal(await page.locator('#raw-link-history-delete-all').isDisabled(), false);
+  await page.locator('.raw-link-history-delete').first().click();
+  assert.equal(await page.locator('#raw-link-delete-overlay').isVisible(), true);
+  assert.equal(await page.locator('#raw-link-delete-title').innerText(), 'Delete this raw link?');
+  await page.locator('#raw-link-delete-confirm').click();
+  await page.waitForFunction(() => document.querySelectorAll('.raw-link-history-item').length === 1);
+  assert.equal(await page.locator('#raw-link-history-count').innerText(), '1/100 saved links');
+
+  await page.locator('#raw-link-history-delete-all').click();
+  assert.equal(await page.locator('#raw-link-delete-overlay').isVisible(), true);
+  assert.equal(await page.locator('#raw-link-delete-title').innerText(), 'Delete all raw links?');
+  await page.locator('#raw-link-delete-confirm').click();
+  await page.waitForFunction(() => document.querySelector('.raw-link-history-empty')?.textContent.includes('will appear here'));
+  assert.equal(await page.locator('#raw-link-history-count').innerText(), 'No saved links yet');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '100/100');
+  await page.locator('#raw-link-history-close').click();
+
   await page.locator('#compiler-output').click();
   await page.locator('#compiler-runtime-trigger').click();
   await page.locator('[data-compiler-runtime-option="luau"]').click();
