@@ -1035,25 +1035,27 @@ try {
     assert.ok(progressValues.every((value, index) => index === 0 || value >= progressValues[index - 1]), testCase.name + ': progress must be monotonic');
 
     assert.equal(typeof output, 'string', testCase.name + ': output must be a string');
-    assert.ok(/0x[0-9a-f]{2}/i.test(output),
-      testCase.name + ': hexadecimal byte groups must be present in the prefix seal');
+    assert.ok(/\b0x[0-9a-f]+\b/i.test(output),
+      testCase.name + ': hexadecimal integer literals must be present in the protected runtime');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
-    const sealCharCalls = [...output.matchAll(/__sealStringChar\(([^)]*)\)/g)].map(match => match[1]);
-    const hexSealBytes = sealCharCalls.reduce((total, call) =>
-      total + [...call.matchAll(/0x[0-9a-f]{2}(?![0-9a-f])/gi)].length, 0);
-    const decimalSealBytes = countDecimalEscapesInLuaStrings(output);
-    assert.ok(sealCharCalls.length >= 4 && hexSealBytes > 0 && decimalSealBytes > 0,
-      testCase.name + ': prefix seal must include fragmented hexadecimal groups and fixed-width decimal escapes');
-    assert.equal(hexSealBytes + decimalSealBytes, 72,
-      testCase.name + ': prefix seal must still represent exactly 72 bytes');
-
-    if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealTextCall = output.match(/__sealStringChar\(([^)]*0x([0-9a-f]{2})(?![0-9a-f])[^)]*)\)/i);
-      assert.ok(sealTextCall, 'prefix seal must contain a hexadecimal helper call');
-      const changedByte = (Number.parseInt(sealTextCall[2], 16) + 1) % 256;
-      const changedCall = sealTextCall[0].replace(/0x[0-9a-f]{2}(?![0-9a-f])/i,
-        '0x' + changedByte.toString(16).padStart(2, '0'));
-      const tamperedSealOutput = output.replace(sealTextCall[0], changedCall);
+    const sealByteTables = [...output.matchAll(/local __seal(Order|Vector|Weight|Text)Bytes="((?:\\[0-9]{3})+)"/g)];
+    assert.deepEqual(sealByteTables.map(match => match[1]), ['Order', 'Vector', 'Weight', 'Text'],
+      testCase.name + ': prefix seal must contain all four fixed-width byte tables');
+    const sealTableByteCounts = sealByteTables.map(match =>
+      (match[2].match(/\\[0-9]{3}/g) || []).length);
+    assert.deepEqual(sealTableByteCounts, [12, 36, 12, 12],
+      testCase.name + ': prefix seal byte tables must contain the expected 12 + 36 + 12 + 12 bytes');
+    assert.equal(countDecimalEscapesInLuaStrings(output), 72,
+      testCase.name + ': prefix seal must serialize exactly 72 bytes as fixed-width decimal escapes');    if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
+      const sealVectorBytes = output.match(/local __sealVectorBytes="((?:\\[0-9]{3})+)"/);
+      assert.ok(sealVectorBytes, 'prefix seal must contain an encoded vector byte table');
+      const firstVectorByte = sealVectorBytes[1].match(/\\([0-9]{3})/);
+      assert.ok(firstVectorByte, 'prefix seal vector must use fixed-width decimal byte escapes');
+      const changedByte = (Number(firstVectorByte[1]) + 1) % 256;
+      const changedEscape = '\\' + String(changedByte).padStart(3, '0');
+      const changedVector = sealVectorBytes[1].replace(firstVectorByte[0], changedEscape);
+      const tamperedSealOutput = output.replace(sealVectorBytes[0],
+        sealVectorBytes[0].replace(sealVectorBytes[1], changedVector));
       const tamperedSealPath = join(temporaryDirectory, 'runtime-build-seal-tampered.lua');
       await writeFile(tamperedSealPath, tamperedSealOutput, 'utf8');
       let sealTamperRejected = false;
