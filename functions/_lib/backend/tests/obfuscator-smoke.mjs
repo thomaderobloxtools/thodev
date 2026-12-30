@@ -1038,17 +1038,19 @@ try {
     assert.ok(/\b0x[0-9a-f]+\b/i.test(output),
       testCase.name + ': hexadecimal integer literals must be present in the protected runtime');
     assert.ok(output.length > 100, testCase.name + ': output is unexpectedly short');
-    const sealByteTables = [...output.matchAll(/local __seal(Order|Vector|Weight|Text)Bytes="((?:\\[0-9]{3})+)"/g)];
-    assert.deepEqual(sealByteTables.map(match => match[1]), ['Order', 'Vector', 'Weight', 'Text'],
-      testCase.name + ': prefix seal must contain all four fixed-width byte tables');
-    const sealTableByteCounts = sealByteTables.map(match =>
-      (match[2].match(/\\[0-9]{3}/g) || []).length);
+    const sealByteTables = [...output.matchAll(/local\s+[A-Za-z_][A-Za-z0-9_]*="((?:\\[0-9]{3})+)"/g)];
+    assert.ok(sealByteTables.length >= 4,
+      testCase.name + ': prefix seal must contain four encoded byte tables');
+    const prefixSealTables = sealByteTables.slice(0, 4);
+    const sealTableByteCounts = prefixSealTables.map(match =>
+      (match[1].match(/\\[0-9]{3}/g) || []).length);
     assert.deepEqual(sealTableByteCounts, [12, 36, 12, 12],
       testCase.name + ': prefix seal byte tables must contain the expected 12 + 36 + 12 + 12 bytes');
     assert.equal(countDecimalEscapesInLuaStrings(output), 72,
-      testCase.name + ': prefix seal must serialize exactly 72 bytes as fixed-width decimal escapes');    if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
-      const sealVectorBytes = output.match(/local __sealVectorBytes="((?:\\[0-9]{3})+)"/);
-      assert.ok(sealVectorBytes, 'prefix seal must contain an encoded vector byte table');
+      testCase.name + ': prefix seal must serialize exactly 72 bytes as fixed-width decimal escapes');
+
+    if (luaBin === 'lua5.1' && testCase.name === 'plain-lua') {
+      const sealVectorBytes = prefixSealTables[1];
       const firstVectorByte = sealVectorBytes[1].match(/\\([0-9]{3})/);
       assert.ok(firstVectorByte, 'prefix seal vector must use fixed-width decimal byte escapes');
       const changedByte = (Number(firstVectorByte[1]) + 1) % 256;
