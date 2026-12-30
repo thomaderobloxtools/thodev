@@ -1,9 +1,5 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
-import { readPasteLinkQuota, ensurePasteLinkHistorySchema } from '../../_lib/paste-link-quota.js';
-
-import { PASTE_LINK_HISTORY_LIMIT } from '../../_lib/paste-link-quota.js';
-
-const HISTORY_LIMIT = PASTE_LINK_HISTORY_LIMIT;
+import { readPasteLinkQuota, ensurePasteLinkHistorySchema, PASTE_LINK_HISTORY_LIMIT } from '../../_lib/paste-link-quota.js';
 
 export async function onRequestGet({ request, env = {} }) {
   const session = await getDiscordSession(request, env.AUTH_SESSION_SECRET);
@@ -25,32 +21,21 @@ export async function onRequestGet({ request, env = {} }) {
     }
   }
 
-  if (url.searchParams.get('history') === '1') {
-    try {
-      await ensurePasteLinkHistorySchema(env.PASTE_QUOTA_DB);
+  try {
+    await ensurePasteLinkHistorySchema(env.PASTE_QUOTA_DB);
+    const quota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
+    if (url.searchParams.get('history') === '1') {
       const result = await env.PASTE_QUOTA_DB.prepare(
         'SELECT paste_id, title, raw_url, created_at FROM paste_link_history WHERE discord_user_id = ?1 ORDER BY created_at DESC LIMIT ?2'
-      ).bind(session.user.id, HISTORY_LIMIT).all();
-      const quota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
+      ).bind(session.user.id, PASTE_LINK_HISTORY_LIMIT).all();
       return json({
         items: (result.results || []).map(publicHistoryItem),
-        quota: { limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt }
+        quota: publicQuota(quota)
       }, 200);
-    } catch {
-      return json({ error: 'Could not initialize raw-link history in D1. Check that PASTE_QUOTA_DB is bound to the existing quota database.' }, 503);
     }
-  }
-
-  try {
-    const quota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
-    // The UI only needs these three public fields. Enforcement remains entirely server-side.
-    return json({
-      limit: quota.limit,
-      remaining: quota.remaining,
-      resetAt: quota.resetAt
-    }, 200);
+    return json(publicQuota(quota), 200);
   } catch {
-    return json({ error: 'Could not load your raw link quota.', code: 'quota_read_failed' }, 503);
+    return json({ error: 'Could not load your raw-link quota and history.', code: 'quota_read_failed' }, 503);
   }
 }
 
@@ -60,6 +45,20 @@ function publicHistoryItem(row) {
     title: String(row.title || 'obfuscated.lua').slice(0, 100),
     url: String(row.raw_url || ''),
     createdAt: Number(row.created_at) || 0
+  };
+}
+
+function publicQuota(quota) {
+  return {
+    limit: quota.limit,
+    used: quota.used,
+    remaining: quota.remaining,
+    resetAt: quota.resetAt,
+    history: {
+      limit: quota.history.limit,
+      used: quota.history.used,
+      remaining: quota.history.remaining
+    }
   };
 }
 
