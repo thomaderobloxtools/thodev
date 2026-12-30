@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
 import { createDiscordSessionCookie } from '../../discord-auth.js';
-import { PASTE_LINK_HISTORY_LIMIT, readPasteLinkQuota } from '../../paste-link-quota.js';
+import {
+  PASTE_LINK_DAILY_LIMIT,
+  PASTE_LINK_HISTORY_LIMIT,
+  insertPasteLinkUsageIfBelowLimit,
+  readPasteLinkQuota
+} from '../../paste-link-quota.js';
 import { onRequestGet as getQuota } from '../../../api/paste-link/quota.js';
 import { onRequestPost as createPaste } from '../../../api/paste-link/create.js';
 import { onRequestPost as deleteLinks } from '../../../api/paste-link/delete.js';
 
 const USER_ID = '123456789012345678';
 const SESSION_SECRET = 'test-session-secret-value-at-least-32-characters';
-const TURNSTILE_SECRET = 'test-turnstile-secret';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 class FakeD1 {
   constructor() {
     this.history = [];
+    this.usage = [];
     this.schemaStatements = [];
   }
 
@@ -27,7 +33,17 @@ class FakeD1 {
   }
 
   async executeFirst(sql, values) {
-    if (sql.includes('SELECT COUNT(*) AS used_count')) {
+    if (sql.includes('FROM paste_link_usage') && sql.includes('MIN(created_at)')) {
+      const [userId, cutoff] = values;
+      const rows = this.usage.filter(row =>
+        row.discord_user_id === String(userId) && row.created_at > Number(cutoff)
+      );
+      return {
+        used_count: rows.length,
+        oldest_at: rows.length ? Math.min(...rows.map(row => row.created_at)) : null
+      };
+    }
+    if (sql.includes('SELECT COUNT(*) AS used_count FROM paste_link_history')) {
       return {
         used_count: this.history.filter(row => row.discord_user_id === String(values[0])).length
       };
@@ -62,7 +78,21 @@ class FakeD1 {
       this.history.push(row);
       return { ...row };
     }
-    throw new Error('Unexpected D1 first statement: ' + sql.slice(0, 120));
+    if (sql.includes('INSERT INTO paste_link_usage')) {
+      const [userId, pasteId, createdAt, cutoff, limit] = values;
+      const used = this.usage.filter(row =>
+        row.discord_user_id === String(userId) && row.created_at > Number(cutoff)
+      ).length;
+      if (used >= Number(limit)) return null;
+      const row = {
+        discord_user_id: String(userId),
+        paste_id: String(pasteId),
+        created_at: Number(createdAt)
+      };
+      this.usage.push(row);
+      return { ...row };
+    }
+    throw new Error('Unexpected D1 first statement: ' + sql.slice(0, 140));
   }
 
   async executeAll(sql, values) {
@@ -85,6 +115,21 @@ class FakeD1 {
       this.schemaStatements.push(sql.trim());
       return { success: true, meta: { changes: 0 } };
     }
+    if (sql.includes('INSERT OR IGNORE INTO paste_link_usage')) {
+      const cutoff = Number(values[0]);
+      for (const row of this.history) {
+        if (row.created_at <= cutoff) continue;
+        const exists = this.usage.some(item =>
+          item.discord_user_id === row.discord_user_id && item.paste_id === row.paste_id
+        );
+        if (!exists) this.usage.push({
+          discord_user_id: row.discord_user_id,
+          paste_id: row.paste_id,
+          created_at: row.created_at
+        });
+      }
+      return { success: true, meta: { changes: this.usage.length } };
+    }
     if (sql.includes('DELETE FROM paste_link_history')) {
       const [userId, pasteId] = values;
       const before = this.history.length;
@@ -93,7 +138,7 @@ class FakeD1 {
       );
       return { success: true, meta: { changes: before - this.history.length } };
     }
-    throw new Error('Unexpected D1 run statement: ' + sql.slice(0, 120));
+    throw new Error('Unexpected D1 run statement: ' + sql.slice(0, 140));
   }
 }
 
@@ -106,42 +151,17 @@ const cookie = (await createDiscordSessionCookie(
 const env = {
   AUTH_SESSION_SECRET: SESSION_SECRET,
   KEY_PASTEFY: 'pastefy-test-api-key',
-  TURNSTILE_SECRET_KEY: TURNSTILE_SECRET,
-  TURNSTILE_SITE_KEY: 'test-turnstile-site-key',
   PASTE_QUOTA_DB: database
 };
 
 let createPasteCalls = 0;
 let deletePasteCalls = 0;
-let turnstileCalls = 0;
-let rejectNextTurnstile = false;
 let failNextPaste = false;
 const deletedRemoteIds = [];
 const originalFetch = globalThis.fetch;
 
 globalThis.fetch = async (input, options = {}) => {
   const target = String(input);
-  if (target === 'https://challenges.cloudflare.com/turnstile/v0/siteverify' && options.method === 'POST') {
-    turnstileCalls += 1;
-    const params = new URLSearchParams(options.body);
-    assert.equal(params.get('secret'), TURNSTILE_SECRET);
-    assert.ok(params.get('response'), 'Siteverify should receive a one-time browser token.');
-    assert.equal(params.get('action'), null, 'The server validates action from the Siteverify response, not from the request body.');
-    if (rejectNextTurnstile) {
-      rejectNextTurnstile = false;
-      return Response.json({
-        success: false,
-        hostname: 'thodev.site',
-        action: 'thodev_raw_link'
-      });
-    }
-    return Response.json({
-      success: true,
-      hostname: 'thodev.site',
-      action: 'thodev_raw_link'
-    });
-  }
-
   if (target === 'https://pastefy.app/api/v2/paste' && options.method === 'POST') {
     createPasteCalls += 1;
     const body = JSON.parse(options.body);
@@ -172,21 +192,16 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error('Unexpected external fetch: ' + target);
 };
 
-let tokenCounter = 0;
 function makeRequest(path, {
   method = 'GET',
   body,
   rawContent,
   title,
   authenticated = true,
-  token = true,
   allowDuplicate = false
 } = {}) {
   const headers = new Headers({ Origin: 'https://thodev.site' });
   if (authenticated) headers.set('Cookie', cookie);
-  if (method === 'POST' && token) {
-    headers.set('X-Turnstile-Token', 'test-turnstile-token-' + (++tokenCounter));
-  }
   if (rawContent !== undefined) {
     headers.set('Content-Type', 'text/plain;charset=utf-8');
     headers.set('X-Paste-Title', encodeURIComponent(title || 'obfuscated.lua'));
@@ -205,6 +220,18 @@ function makeRequest(path, {
   });
 }
 
+async function createRawLink(rawContent, options = {}) {
+  return createPaste({
+    request: makeRequest('/api/paste-link/create', {
+      method: 'POST',
+      rawContent,
+      title: options.title || 'test.obfuscated.lua',
+      allowDuplicate: options.allowDuplicate === true
+    }),
+    env
+  });
+}
+
 try {
   const unauthorized = await getQuota({
     request: makeRequest('/api/paste-link/quota', { authenticated: false }),
@@ -216,45 +243,24 @@ try {
     request: makeRequest('/api/paste-link/quota'),
     env
   })).json();
-  assert.equal(initial.limit, 100);
-  assert.equal(initial.remaining, 100);
+  assert.equal(initial.limit, PASTE_LINK_DAILY_LIMIT);
+  assert.equal(initial.used, 0);
+  assert.equal(initial.remaining, PASTE_LINK_DAILY_LIMIT);
+  assert.equal(initial.history.limit, PASTE_LINK_HISTORY_LIMIT);
+  assert.equal(initial.history.used, 0);
+  assert.equal(initial.history.remaining, PASTE_LINK_HISTORY_LIMIT);
   assert.equal(initial.resetAt, null);
 
-  const noToken = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("no token")',
-      token: false
-    }),
-    env
-  });
-  assert.equal(noToken.status, 403);
-  assert.equal(createPasteCalls, 0);
-
-  rejectNextTurnstile = true;
-  const rejected = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("bad token")'
-    }),
-    env
-  });
-  assert.equal(rejected.status, 403);
-  assert.equal(createPasteCalls, 0);
-
-  const firstResponse = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("first")',
-      title: 'first.obfuscated.lua'
-    }),
-    env
-  });
-  assert.equal(firstResponse.status, 201);
+  const firstResponse = await createRawLink('print("first")', { title: 'first.obfuscated.lua' });
+  assert.equal(firstResponse.status, 201, 'Discord-authenticated link creation must work without any CAPTCHA token.');
   const first = await firstResponse.json();
   assert.equal(first.url, 'https://pastefy.app/abc12345/raw');
   assert.equal(first.pasteId, 'abc12345');
-  assert.equal(first.quota.remaining, 99);
+  assert.equal(first.quota.limit, 20);
+  assert.equal(first.quota.used, 1);
+  assert.equal(first.quota.remaining, 19);
+  assert.equal(first.quota.history.used, 1);
+  assert.equal(first.quota.history.remaining, 99);
 
   const hashBytes = await crypto.subtle.digest(
     'SHA-256',
@@ -270,31 +276,20 @@ try {
   assert.equal(duplicateLookup.status, 200);
   assert.equal((await duplicateLookup.json()).duplicate.url, first.url);
 
-  const duplicateDenied = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("first")',
-      title: 'first.obfuscated.lua'
-    }),
-    env
-  });
+  const duplicateDenied = await createRawLink('print("first")', { title: 'first.obfuscated.lua' });
   assert.equal(duplicateDenied.status, 409);
   assert.equal((await duplicateDenied.json()).code, 'duplicate_output');
   assert.equal(createPasteCalls, 1);
 
-  const duplicateAllowed = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("first")',
-      title: 'first.obfuscated.lua',
-      allowDuplicate: true
-    }),
-    env
+  const duplicateAllowed = await createRawLink('print("first")', {
+    title: 'first.obfuscated.lua',
+    allowDuplicate: true
   });
   assert.equal(duplicateAllowed.status, 201);
   const second = await duplicateAllowed.json();
   assert.equal(second.url, 'https://pastefy.app/def67890/raw');
-  assert.equal(second.quota.remaining, 98);
+  assert.equal(second.quota.used, 2);
+  assert.equal(second.quota.remaining, 18);
 
   const history = await (await getQuota({
     request: makeRequest('/api/paste-link/quota?history=1'),
@@ -303,19 +298,16 @@ try {
   assert.equal(history.items.length, 2);
   assert.equal(history.items[0].pasteId, second.pasteId);
   assert.equal(history.items[0].url, second.url);
-  assert.equal(history.quota.remaining, 98);
+  assert.equal(history.quota.used, 2);
+  assert.equal(history.quota.remaining, 18);
+  assert.equal(history.quota.history.used, 2);
+  assert.equal(history.quota.history.remaining, 98);
 
   failNextPaste = true;
-  const failedPaste = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("pastefy failure")',
-      title: 'failure.lua'
-    }),
-    env
-  });
+  const failedPaste = await createRawLink('print("pastefy failure")', { title: 'failure.lua' });
   assert.equal(failedPaste.status, 502);
-  assert.equal((await readPasteLinkQuota(database, USER_ID)).remaining, 98);
+  assert.equal((await readPasteLinkQuota(database, USER_ID)).used, 2,
+    'A Pastefy request that fails before publishing must not consume a daily create.');
 
   for (let index = 0; index < 98; index += 1) {
     const id = 'fill' + String(index).padStart(4, '0');
@@ -329,20 +321,17 @@ try {
     });
   }
 
-  assert.equal((await readPasteLinkQuota(database, USER_ID)).remaining, 0);
+  let fullQuota = await readPasteLinkQuota(database, USER_ID);
+  assert.equal(fullQuota.history.used, 100);
+  assert.equal(fullQuota.history.remaining, 0);
   const createCallsAtCapacity = createPasteCalls;
-  const fullCreate = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("full history")',
-      title: 'full.lua'
-    }),
-    env
-  });
-  assert.equal(fullCreate.status, 409);
-  assert.equal((await fullCreate.json()).code, 'history_limit_reached');
+  const fullHistoryCreate = await createRawLink('print("full history")', { title: 'full.lua' });
+  assert.equal(fullHistoryCreate.status, 409);
+  assert.equal((await fullHistoryCreate.json()).code, 'history_limit_reached');
   assert.equal(createPasteCalls, createCallsAtCapacity,
     'A full history must be rejected before reaching Pastefy.');
+  assert.equal((await readPasteLinkQuota(database, USER_ID)).used, 2,
+    'A history-capacity rejection must not consume a daily create.');
 
   const deleteOneResponse = await deleteLinks({
     request: makeRequest('/api/paste-link/delete', {
@@ -351,33 +340,21 @@ try {
     }),
     env
   });
-  assert.equal(deleteOneResponse.status, 200);
+  assert.equal(deleteOneResponse.status, 200, 'Link deletion must not require a CAPTCHA token.');
   const deleteOne = await deleteOneResponse.json();
   assert.equal(deleteOne.deleted, 1);
   assert.equal(deleteOne.failed, 0);
-  assert.equal(deleteOne.quota.remaining, 1);
+  assert.equal(deleteOne.quota.remaining, 18);
+  assert.equal(deleteOne.quota.history.remaining, 1);
   assert.ok(deletedRemoteIds.includes('fill0000'));
 
-  const reusedSlot = await createPaste({
-    request: makeRequest('/api/paste-link/create', {
-      method: 'POST',
-      rawContent: 'print("slot reused")',
-      title: 'slot.lua'
-    }),
-    env
-  });
+  const reusedSlot = await createRawLink('print("slot reused")', { title: 'slot.lua' });
   assert.equal(reusedSlot.status, 201);
-  assert.equal((await reusedSlot.json()).quota.remaining, 0);
-
-  const deleteWithoutToken = await deleteLinks({
-    request: makeRequest('/api/paste-link/delete', {
-      method: 'POST',
-      body: { all: true },
-      token: false
-    }),
-    env
-  });
-  assert.equal(deleteWithoutToken.status, 403);
+  const reused = await reusedSlot.json();
+  assert.equal(reused.quota.used, 3);
+  assert.equal(reused.quota.remaining, 17);
+  assert.equal(reused.quota.history.used, 100);
+  assert.equal(reused.quota.history.remaining, 0);
 
   const deleteAllResponse = await deleteLinks({
     request: makeRequest('/api/paste-link/delete', {
@@ -390,12 +367,68 @@ try {
   const deleteAll = await deleteAllResponse.json();
   assert.equal(deleteAll.deleted, 100);
   assert.equal(deleteAll.failed, 0);
-  assert.equal(deleteAll.quota.remaining, 100);
-  assert.equal((await readPasteLinkQuota(database, USER_ID)).used, 0);
+  assert.equal(deleteAll.quota.remaining, 17,
+    'Delete All must never refund daily raw-link creation quota.');
+  assert.equal(deleteAll.quota.history.used, 0);
+  assert.equal(deleteAll.quota.history.remaining, 100);
+  assert.equal((await readPasteLinkQuota(database, USER_ID)).used, 3);
+  assert.equal((await readPasteLinkQuota(database, USER_ID)).history.used, 0);
   assert.equal(database.history.filter(row => row.discord_user_id === USER_ID).length, 0);
+  assert.equal(database.usage.filter(row => row.discord_user_id === USER_ID).length, 3);
   assert.ok(deletePasteCalls >= 101);
-  assert.ok(turnstileCalls >= 8);
-  process.stdout.write('PASS 100 active Pastefy links, single/all delete, capacity reuse, duplicates and Turnstile.\n');
+
+  for (let index = 0; index < PASTE_LINK_DAILY_LIMIT - 3; index += 1) {
+    const id = 'daily' + String(index).padStart(4, '0');
+    const inserted = await insertPasteLinkUsageIfBelowLimit(database, USER_ID, id, Date.now() + index);
+    assert.ok(inserted, 'Daily usage fixtures should be accepted up to the configured quota.');
+  }
+  fullQuota = await readPasteLinkQuota(database, USER_ID);
+  assert.equal(fullQuota.used, PASTE_LINK_DAILY_LIMIT);
+  assert.equal(fullQuota.remaining, 0);
+  assert.ok(fullQuota.resetAt > Date.now());
+
+  const createCallsAtDailyLimit = createPasteCalls;
+  const dailyLimited = await createRawLink('print("daily limit")', { title: 'daily.lua' });
+  assert.equal(dailyLimited.status, 429);
+  assert.equal((await dailyLimited.json()).code, 'daily_limit_reached');
+  assert.equal(createPasteCalls, createCallsAtDailyLimit,
+    'A full daily quota must be rejected before creating a Pastefy paste.');
+
+  const afterWindow = await readPasteLinkQuota(database, USER_ID, Date.now() + DAY_MS + 1000);
+  assert.equal(afterWindow.used, 0);
+  assert.equal(afterWindow.remaining, PASTE_LINK_DAILY_LIMIT);
+
+  const migrationDatabase = new FakeD1();
+  const migrationNow = Date.now();
+  migrationDatabase.history.push(
+    {
+      discord_user_id: USER_ID,
+      paste_id: 'legacy_recent',
+      raw_url: 'https://pastefy.app/legacy_recent/raw',
+      title: 'legacy_recent.lua',
+      content_sha256: 'a'.repeat(64),
+      created_at: migrationNow - 1000
+    },
+    {
+      discord_user_id: USER_ID,
+      paste_id: 'legacy_old',
+      raw_url: 'https://pastefy.app/legacy_old/raw',
+      title: 'legacy_old.lua',
+      content_sha256: 'b'.repeat(64),
+      created_at: migrationNow - DAY_MS - 1000
+    }
+  );
+  const migratedQuota = await readPasteLinkQuota(migrationDatabase, USER_ID, migrationNow);
+  assert.equal(migratedQuota.used, 1,
+    'Existing links created during the last 24 hours must be backfilled into daily usage.');
+  assert.equal(migratedQuota.history.used, 2);
+  await migrationDatabase.prepare(
+    'DELETE FROM paste_link_history WHERE discord_user_id = ?1 AND paste_id = ?2'
+  ).bind(USER_ID, 'legacy_recent').run();
+  const afterLegacyDelete = await readPasteLinkQuota(migrationDatabase, USER_ID, migrationNow);
+  assert.equal(afterLegacyDelete.used, 1,
+    'Deleting a legacy history row after migration must not refund its daily creation.');
+  process.stdout.write('PASS 20 daily creates, 100-entry history, duplicate handling, no-CAPTCHA APIs, single/bulk delete without quota refunds.\n');
 } finally {
   globalThis.fetch = originalFetch;
 }

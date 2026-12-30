@@ -36,9 +36,15 @@ function sendJson(response, status, body) {
 const rawLinkRequests = [];
 const activeRawLinks = () => rawLinkRequests.filter(item => !item.deleted);
 const rawLinkQuotaSnapshot = () => ({
-  limit: 100,
-  remaining: Math.max(0, 100 - activeRawLinks().length),
-  resetAt: null
+  limit: 20,
+  used: rawLinkRequests.length,
+  remaining: Math.max(0, 20 - rawLinkRequests.length),
+  resetAt: null,
+  history: {
+    limit: 100,
+    used: activeRawLinks().length,
+    remaining: Math.max(0, 100 - activeRawLinks().length)
+  }
 });
 
 const server = createServer(async (request, response) => {
@@ -47,10 +53,6 @@ const server = createServer(async (request, response) => {
 
   if (pathname === '/api/health') {
     sendJson(response, 200, { ok: true, maxSourceBytes: 20 * 1024 * 1024 });
-    return;
-  }
-  if (pathname === '/api/turnstile-config') {
-    sendJson(response, 200, { enabled: true, siteKey: 'playwright-test-site-key', verified: true });
     return;
   }
   if (pathname === '/auth/session') {
@@ -93,7 +95,7 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/paste-link/create' && request.method === 'POST') {
     let content = '';
     for await (const chunk of request) content += chunk;
-    assert.ok(request.headers['x-turnstile-token'], 'Raw-link creation requires a one-time Turnstile token.');
+    assert.equal(request.headers['x-turnstile-token'], undefined, 'Raw-link creation must not call Cloudflare Turnstile.');
     const hash = createHash('sha256').update(content, 'utf8').digest('hex');
     const previous = activeRawLinks().slice().reverse().find(item => item.hash === hash);
     if (previous && request.headers['x-allow-duplicate'] !== 'true') {
@@ -126,7 +128,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (pathname === '/api/paste-link/delete' && request.method === 'POST') {
-    assert.ok(request.headers['x-turnstile-token'], 'Link deletion requires a fresh Turnstile token.');
+    assert.equal(request.headers['x-turnstile-token'], undefined, 'Link deletion must not call Cloudflare Turnstile.');
     let body = '';
     for await (const chunk of request) body += chunk;
     const payload = JSON.parse(body || '{}');
@@ -138,7 +140,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (pathname === '/api/obfuscate' && request.method === 'POST') {
-    assert.ok(request.headers['x-turnstile-token'], 'Each obfuscation run requires a fresh Turnstile token.');
+    assert.equal(request.headers['x-turnstile-token'], undefined, 'Obfuscation must use backend validation without Cloudflare Turnstile.');
     let body = '';
     for await (const chunk of request) body += chunk;
     let payload = {};
@@ -418,23 +420,6 @@ async function runFallbackFlow(browser) {
       configurable: true,
       value: { writeText: async () => {} }
     });
-    let activeOptions = null;
-    let tokenSequence = 0;
-    window.turnstile = {
-      render(container, options) {
-        activeOptions = options;
-        window.__turnstileContainer = container;
-        window.__turnstileOptions = options;
-        return 'test-widget';
-      },
-      execute() {
-        const options = activeOptions;
-        const token = 'background-test-token-' + (++tokenSequence);
-        queueMicrotask(() => options?.callback?.(token));
-      },
-      remove() { activeOptions = null; },
-      reset() {}
-    };
   });
 
   const page = await context.newPage();
@@ -542,7 +527,7 @@ async function runFallbackFlow(browser) {
   await page.locator('#obfuscate-button').click();
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
-  assert.equal(await page.locator('#raw-link-count').innerText(), '100/100');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '20/20');
   await page.setViewportSize({ width: 360, height: 800 });
   const quotaLayout = await page.evaluate(() => {
     const panel = document.querySelector('.raw-link-panel').getBoundingClientRect();
@@ -640,20 +625,10 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#generate-raw-link').isDisabled(), false);
   await page.locator('#generate-raw-link').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-loader-choice-overlay')?.hidden === false);
-  assert.equal(await page.locator('#raw-link-verification-overlay').isVisible(), false,
-    'Normal users should complete background verification without a modal.');
-  const turnstileSettings = await page.evaluate(() => ({
-    action: window.__turnstileOptions?.action,
-    execution: window.__turnstileOptions?.execution,
-    appearance: window.__turnstileOptions?.appearance,
-    hasManualCheckbox: Boolean(window.__turnstileContainer?.querySelector('button'))
-  }));
-  assert.deepEqual(turnstileSettings, {
-    action: 'thodev_raw_link',
-    execution: 'execute',
-    appearance: 'interaction-only',
-    hasManualCheckbox: false
-  });
+  assert.equal(await page.locator('.verification-overlay').count(), 0,
+    'Obfuscate and raw-link dialogs must not contain CAPTCHA UI.');
+  assert.equal(await page.locator('script[src*="challenges.cloudflare.com"]').count(), 0,
+    'The editor must not load the Cloudflare Turnstile client.');
   await page.locator('#raw-link-loader-continue').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
   assert.equal(await page.locator('#raw-link-title').innerText(), 'Raw link created');
@@ -693,7 +668,7 @@ async function runFallbackFlow(browser) {
   assert.equal(openLinkDetails.chevronPath, 'm6 3 5 5-5 5');
   assert.equal(openLinkDetails.unexpectedIcons, false, 'Open raw link should use a compact chevron, not a diagonal external-link icon.');
   assert.ok(openLinkDetails.chevronBox >= 20 && openLinkDetails.chevronBox <= 24, 'The chevron should sit inside a compact 22px round button.');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '99/100');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
   assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
@@ -721,12 +696,11 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-duplicate-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
   await page.locator('#raw-link-duplicate-confirm').click();
   await page.waitForFunction(() => document.querySelector('#raw-link-url')?.value === 'https://pastefy.app/UiTestRaw002/raw');
-  assert.equal(await page.locator('#raw-link-verification-overlay').isVisible(), false);
   assert.equal(await page.locator('#raw-link-loader-choice-overlay').isVisible(), false,
     'Duplicate-output creation skips the optional loader prompt.');
   assert.equal(await page.locator('#raw-link-loader-result').isVisible(), false);
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw002/raw');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '98/100');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '18/20');
   assert.equal(rawLinkRequests.length, 2);
   assert.equal(await page.locator('#open-raw-link').getAttribute('href'), 'https://pastefy.app/UiTestRaw002/raw');
   assert.equal(await page.locator('.open-raw-link-chevron svg path').getAttribute('d'), 'm6 3 5 5-5 5');
@@ -749,7 +723,7 @@ async function runFallbackFlow(browser) {
   await page.locator('#raw-link-delete-confirm').click();
   await page.waitForFunction(() => document.querySelector('.raw-link-history-empty')?.textContent.includes('will appear here'));
   assert.equal(await page.locator('#raw-link-history-count').innerText(), 'No saved links yet');
-  assert.equal(await page.locator('#raw-link-count').innerText(), '100/100');
+  assert.equal(await page.locator('#raw-link-count').innerText(), '18/20', 'Deleting raw links must not refund daily creation quota.');
   await page.locator('#raw-link-history-close').click();
 
   await page.locator('#compiler-output').click();

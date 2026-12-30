@@ -1,14 +1,12 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
 import { ensurePasteLinkHistorySchema, readPasteLinkQuota } from '../../_lib/paste-link-quota.js';
-import {
-  TURNSTILE_RAW_LINK_ACTION,
-  isTurnstileConfigured,
-  verifyTurnstileToken
-} from '../../_lib/turnstile.js';
 
 const PASTEFY_DELETE_BASE = 'https://pastefy.app/api/v2/paste/';
 const MAX_BODY_BYTES = 4096;
-const DELETE_BATCH_SIZE = 20;
+const DELETE_BATCH_SIZE = 40;
+const RATE_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_PER_USER = 8;
+const rateBuckets = new Map();
 
 export async function onRequestPost({ request, env = {} }) {
   const url = new URL(request.url);
@@ -20,25 +18,8 @@ export async function onRequestPost({ request, env = {} }) {
   const apiKey = String(env.KEY_PASTEFY || '').trim();
   if (!apiKey) return json({ error: 'Pastefy API is not configured on the server.', code: 'pastefy_not_configured' }, 503);
   if (!env.PASTE_QUOTA_DB) return json({ error: 'Raw link history storage is not configured.', code: 'quota_storage_unavailable' }, 503);
-  if (!isTurnstileConfigured(env)) return json({ error: 'Security verification is not configured on the server.' }, 503);
-
-  const token = String(request.headers.get('X-Turnstile-Token') || '');
-  if (!token || token.length > 2048) {
-    return json({ error: 'A fresh Cloudflare verification token is required.', code: 'verification_required' }, 403);
-  }
-  try {
-    const verification = await verifyTurnstileToken({
-      token,
-      secret: env.TURNSTILE_SECRET_KEY,
-      hostname: url.hostname,
-      remoteIp: request.headers.get('CF-Connecting-IP') || '',
-      action: TURNSTILE_RAW_LINK_ACTION
-    });
-    if (!verification.ok) {
-      return json({ error: 'Cloudflare verification was rejected. Please retry.', code: 'verification_failed' }, 403);
-    }
-  } catch {
-    return json({ error: 'Cloudflare verification is temporarily unavailable.', code: 'verification_unavailable' }, 502);
+  if (!consumeUserRateLimit(session.user.id)) {
+    return json({ error: 'Too many delete requests. Please wait a moment and try again.', code: 'rate_limited' }, 429, { 'Retry-After': '60' });
   }
 
   if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -96,8 +77,9 @@ export async function onRequestPost({ request, env = {} }) {
         return false;
       }
     }));
-    deleted += outcomes.filter(Boolean).length;
-    failed += outcomes.length - outcomes.filter(Boolean).length;
+    const successful = outcomes.filter(Boolean).length;
+    deleted += successful;
+    failed += outcomes.length - successful;
   }
 
   const quota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id).catch(() => null);
@@ -105,14 +87,46 @@ export async function onRequestPost({ request, env = {} }) {
     ok: failed === 0,
     deleted,
     failed,
-    quota: quota ? { limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt } : null
+    quota: quota ? publicQuota(quota) : null
   }, failed && !deleted ? 502 : 200);
+}
+
+function consumeUserRateLimit(userId) {
+  const now = Date.now();
+  if (rateBuckets.size > 3000) {
+    for (const [key, bucket] of rateBuckets) {
+      if (now - bucket.startedAt >= RATE_WINDOW_MS) rateBuckets.delete(key);
+    }
+  }
+  const key = String(userId);
+  const current = rateBuckets.get(key);
+  if (!current || now - current.startedAt >= RATE_WINDOW_MS || now < current.startedAt) {
+    rateBuckets.set(key, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (current.count >= RATE_LIMIT_PER_USER) return false;
+  current.count += 1;
+  return true;
+}
+
+function publicQuota(quota) {
+  return {
+    limit: quota.limit,
+    used: quota.used,
+    remaining: quota.remaining,
+    resetAt: quota.resetAt,
+    history: {
+      limit: quota.history.limit,
+      used: quota.history.used,
+      remaining: quota.history.remaining
+    }
+  };
 }
 
 async function deletePaste(apiKey, pasteId) {
   if (!/^[A-Za-z0-9_-]{4,80}$/.test(String(pasteId || ''))) return false;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
+  const timeout = setTimeout(() => controller.abort(), 12000);
   try {
     const response = await fetch(PASTEFY_DELETE_BASE + encodeURIComponent(pasteId), {
       method: 'DELETE',
@@ -158,12 +172,12 @@ async function readBoundedText(request, maximumBytes) {
   let offset = 0;
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
-    offset += chunk.byteLength;
+    offset += chunk.length;
   }
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-function json(data, status) {
+function json(data, status, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -171,7 +185,8 @@ function json(data, status) {
       'Cache-Control': 'no-store, no-cache, must-revalidate',
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'same-origin'
+      'Referrer-Policy': 'same-origin',
+      ...extraHeaders
     }
   });
 }

@@ -1,7 +1,6 @@
 import acceleratorWasm from '../_lib/backend/accelerator.wasm';
 import { getMaxSourceBytes } from '../_lib/web-limits.js';
 import { obfuscateLua } from '../_lib/backend/obfuscator.js';
-import { TURNSTILE_ACTION, isTurnstileConfigured, verifyTurnstileToken } from '../_lib/turnstile.js';
 import { createObfuscationGate, createRateLimiter } from '../_lib/obfuscate-gate.js';
 import { getDiscordSession } from '../_lib/discord-auth.js';
 
@@ -9,7 +8,6 @@ const encoder = new TextEncoder();
 const HARD_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const MAX_REQUEST_BYTES = HARD_MAX_SOURCE_BYTES * 6 + 8192;
 const MAX_JOBS_PER_MINUTE_PER_USER = 12;
-const MAX_JOBS_PER_MINUTE_PER_IP = 36;
 const MAX_QUEUED_JOBS = 3;
 const rateLimiter = createRateLimiter();
 const jobGate = createObfuscationGate({ maxActive: 1, maxQueued: MAX_QUEUED_JOBS });
@@ -24,35 +22,8 @@ export async function onRequestPost({ request, env = {} }) {
   if (!session || !session.user || !session.user.id) {
     return json({ error: 'Sign in with Discord to use the editor.', code: 'login_required' }, 401);
   }
-  if (!isTurnstileConfigured(env)) {
-    return json({ error: 'Security verification is not configured on the server.', code: 'verification_unavailable' }, 503);
-  }
-
-  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-  if (!rateLimiter.consume('ip:' + clientIp, MAX_JOBS_PER_MINUTE_PER_IP)) {
-    return json({ error: 'Too many requests from this network. Please try again shortly.', code: 'rate_limited' }, 429, { 'Retry-After': '60' });
-  }
   if (!rateLimiter.consume('user:' + session.user.id, MAX_JOBS_PER_MINUTE_PER_USER)) {
     return json({ error: 'You have started too many obfuscation jobs. Please slow down for a moment.', code: 'rate_limited' }, 429, { 'Retry-After': '60' });
-  }
-
-  const verificationToken = String(request.headers.get('X-Turnstile-Token') || '');
-  if (!verificationToken || verificationToken.length > 2048) {
-    return json({ error: 'A fresh Cloudflare verification token is required.', code: 'verification_required' }, 403);
-  }
-  try {
-    const verification = await verifyTurnstileToken({
-      token: verificationToken,
-      secret: env.TURNSTILE_SECRET_KEY,
-      hostname: new URL(request.url).hostname,
-      remoteIp: clientIp === 'unknown' ? '' : clientIp,
-      action: TURNSTILE_ACTION
-    });
-    if (!verification.ok) {
-      return json({ error: 'Cloudflare verification was rejected. Please retry.', code: 'verification_failed' }, 403);
-    }
-  } catch {
-    return json({ error: 'Cloudflare verification is temporarily unavailable.', code: 'verification_unavailable' }, 502);
   }
 
   if ((request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json') {

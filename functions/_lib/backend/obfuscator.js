@@ -2742,10 +2742,16 @@ function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
-function luaDecimalByteString(value) {
+function luaMaskedByteString(value) {
   const bytes = Array.from(value || [], byte => Number(byte) & 255);
-  if (!bytes.length) return '""';
-  return '"' + bytes.map(byte => '\\' + String(byte).padStart(3, '0')).join('') + '"';
+  if (!bytes.length) return '__sealStringChar()';
+  const seed = randomInteger(19, 241);
+  const step = randomInteger(31, 251);
+  const encoded = bytes.map((byte, index) =>
+    encodeOpaqueInteger((byte + seed + (index + 1) * step) % 256)
+  );
+  return '__sealDecodeBytes(__sealStringChar(' + encoded.join(',') + '),' +
+    encodeOpaqueInteger(seed) + ',' + encodeOpaqueInteger(step) + ')';
 }
 
 function encodeOpaqueInteger(value) {
@@ -4299,12 +4305,12 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
   const sealPrefix = [
-    'local __SEAL_GETENV=getfenv;local __SEAL_ENV=(__SEAL_GETENV and __SEAL_GETENV(1)) or _ENV or _G;local __sealStringChar=(__SEAL_ENV' + luaFragmentedKey('string') + ')' + luaFragmentedKey('char'),
+    'local __SEAL_GETENV=getfenv;local __SEAL_ENV=(__SEAL_GETENV and __SEAL_GETENV(1)) or _ENV or _G;local __sealString=(__SEAL_ENV' + luaFragmentedKey('string') + ');local __sealStringChar=__sealString' + luaFragmentedKey('char') + ';local __sealStringByte=__sealString' + luaFragmentedKey('byte') + ';local __sealTable=(__SEAL_ENV' + luaFragmentedKey('table') + ');local __sealTableConcat=__sealTable' + luaFragmentedKey('concat') + ';local function __sealDecodeBytes(__s,__seed,__step)local __out={};for __i=1,#__s do __out[__i]=__sealStringChar((__sealStringByte(__s,__i)-__seed-__i*__step)%256)end;return __sealTableConcat(__out)end',
     'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
-    'local __sealOrderBytes=' + luaDecimalByteString(sealOrderBytes),
-    'local __sealVectorBytes=' + luaDecimalByteString(sealVectorBytes),
-    'local __sealWeightBytes=' + luaDecimalByteString(sealWeightBytes),
-    'local __sealTextBytes=' + luaDecimalByteString(sealTextBytes),
+    'local __sealOrderBytes=' + luaMaskedByteString(sealOrderBytes),
+    'local __sealVectorBytes=' + luaMaskedByteString(sealVectorBytes),
+    'local __sealWeightBytes=' + luaMaskedByteString(sealWeightBytes),
+    'local __sealTextBytes=' + luaMaskedByteString(sealTextBytes),
     'local __sealSalt=' + encodeOpaqueInteger(sealSalt)
   ].join(';');
   const sealDecodeRuntime = [

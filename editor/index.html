@@ -124,7 +124,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 11a8.8 8.8 0 1 1 .8 4.2"/><path d="M3 4.5v6h6"/><circle cx="13" cy="12" r="4.2"/><path d="M13 9.7v2.5l1.7 1.1"/></svg>
                 </button>
               </div>
-              <p class="raw-link-description">Publish this output as a Pastefy raw URL. Keep up to 100 active links; delete older links to free space.</p>
+              <p class="raw-link-description">Create up to 20 links every 24 hours. Keep up to 100 saved links in history; deleting a link does not restore your daily creation quota.</p>
             </div>
           </div>
           <div class="sidebar-bottom">
@@ -290,18 +290,6 @@
         <div class="raw-link-dialog-actions"><button class="raw-link-cancel" id="raw-link-duplicate-cancel" type="button">Cancel</button><button class="raw-link-confirm" id="raw-link-duplicate-confirm" type="button">Create another</button></div>
       </section>
     </div>
-    <div class="verification-overlay" id="raw-link-verification-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-verification-title">
-      <div class="verification-card">
-        <div class="verification-symbol" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v5c0 5-3.5 8.4-8 10-4.5-1.6-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg>
-        </div>
-        <strong id="raw-link-verification-title">Verify before creating a raw link</strong>
-        <p id="raw-link-verification-message">Complete this Cloudflare check to publish your raw link. You will verify again for the next link.</p>
-        <div id="raw-link-turnstile-widget"></div>
-        <button class="verification-retry" id="raw-link-verification-retry" type="button" hidden>Retry verification</button>
-        <button class="raw-link-verification-cancel" id="raw-link-verification-cancel" type="button">Cancel</button>
-      </div>
-    </div>
     <div class="raw-link-overlay" id="raw-link-loader-choice-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-loader-choice-title">
       <section class="raw-link-dialog raw-link-choice-dialog">
         <div class="raw-link-modal-mark" aria-hidden="true">
@@ -369,20 +357,6 @@
           Runs in an isolated browser Worker. Roblox APIs such as game, workspace and Instance are not provided. Long-running scripts are stopped automatically.
         </p>
       </section>
-    </div>
-    <div class="verification-overlay" id="verification-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="verification-title">
-      <div class="verification-card">
-        <div class="verification-symbol" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v5c0 5-3.5 8.4-8 10-4.5-1.6-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg>
-        </div>
-        <strong id="verification-title">Security verification</strong>
-        <p id="verification-message">
-          Verifying...
-        </p>
-        <div id="turnstile-widget">
-        </div>
-        <button class="verification-retry" id="verification-retry" type="button" hidden>Retry verification</button><span class="verification-note">Complete verification to continue.</span>
-      </div>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>

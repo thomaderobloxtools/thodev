@@ -31,7 +31,7 @@ The web API imports the existing Lua/Luau obfuscator directly into a Pages Funct
 
 Cloudflare Workers Free allows 10 ms CPU time per HTTP request. Workers Paid defaults to 30 seconds and can be configured up to 5 minutes. Pages Function requests count against the Workers plan's CPU limits. The current Thodev compiler took about 208–219 ms to obfuscate the 1.1 KB default regression sample in local Node tests, before accounting for Cloudflare's runtime differences. Therefore the Free CPU limit is not sufficient for reliable obfuscation. The static website can still deploy on Free, but actual obfuscation needs Workers Paid (or a substantially lighter compiler). After upgrading, set the Pages Function CPU limit to at least 30,000 ms in Workers & Pages → the Thodev Pages project → Settings → Functions/CPU limits, then redeploy.
 
-Pages Functions use a single isolate for each active execution and do not support the Node `worker_threads` or native `child_process` execution model. The Pages API processes one obfuscation job at a time per isolate and rejects another concurrent job with HTTP 429. The in-isolate rate limiter is a basic per-isolate safeguard, not a globally shared quota. For a public production service, add a Cloudflare WAF rate-limiting rule or Turnstile before opening the endpoint broadly.
+Pages Functions use a single isolate for each active execution and do not support the Node `worker_threads` or native `child_process` execution model. The Pages API processes one obfuscation job at a time per isolate and rejects another concurrent job with HTTP 429. Obfuscation requests require a valid Discord session and same-origin request, then pass a backend per-account rate limiter and bounded job queue. The per-isolate limiter is not a globally shared network quota; keep account authorization and any future shared limits in server-side storage.
 
 ## Routes
 
@@ -53,21 +53,17 @@ Run `npm run check` to validate JavaScript syntax. The Lua regression workflows 
 
 ## Pastefy raw links, history and account quota
 
-The editor publishes the exact obfuscated output as an unlisted Pastefy raw URL. Each Discord-authenticated web account can create up to 10 raw links per rolling 24-hour period. The editor stores each successful link in D1 together with its title, creation time and SHA-256 output fingerprint; it does not store the script body in the history table.
+The editor publishes the exact obfuscated output as an unlisted Pastefy raw URL. Each Discord-authenticated account can successfully create up to **20 raw links in a rolling 24-hour window**. Deleting a link does not restore a creation. Separately, the account can retain up to **100 active links in its history**; deleting a link frees only one history slot. These two counters are intentionally independent.
 
-### Required Cloudflare setup
+### Required setup
 
-1. Keep the existing D1 database binding named `PASTE_QUOTA_DB`. It was already used for the 10-link quota table.
-2. No D1 Console SQL command is needed for this update. On first use of duplicate detection, history, or raw-link creation, the Pages Function automatically creates `paste_link_history` and its indexes with idempotent `CREATE ... IF NOT EXISTS` statements. The initialization runs once per active Pages isolate and can safely retry after transient D1 errors.
-3. Ensure `KEY_PASTEFY` is configured as a server-side Secret in the Pages project's **Settings → Variables and Secrets**.
-4. Ensure the existing `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. Raw-link creation uses a dedicated Turnstile action, `thodev_raw_link`, and sends each token to Cloudflare Siteverify. The raw-link token is not the 2-hour obfuscation verification cookie and is checked again for every creation.
-5. Future GitHub-connected deployments do not require a manual SQL rerun for this history table. Only a new schema feature that explicitly adds new tables/columns will need its own migration or automatic initializer.
+1. Keep the existing D1 binding named \`PASTE_QUOTA_DB\`.
+2. Keep \`KEY_PASTEFY\` configured as a server-side Secret in the Pages project's **Settings → Variables and Secrets**.
+3. No CAPTCHA, Turnstile site key, Turnstile secret, or manual SQL migration is required. Pages Functions automatically create the \`paste_link_history\` and \`paste_link_usage\` tables and their indexes on first use.
 
-The history and duplicate-check APIs are authenticated with the current Discord web session and only return the signed-in user's records. Duplicate detection compares a SHA-256 fingerprint of the current output. If the same output was published before, the user is shown the previous raw URL and can cancel or choose to create another; a new Turnstile check is required before the new paste is sent to Pastefy.
+The history table stores the Pastefy ID, raw URL, title, creation time and SHA-256 output fingerprint, but not the script body. The usage table records each successful link creation and is deliberately not cleared when a user deletes one link or uses Delete All Links. The rolling daily count expires naturally as each successful creation becomes older than 24 hours.
 
-The quota endpoint only returns the limit, remaining count and reset timestamp required by the UI. Browser requests and their responses remain visible in DevTools by design; hiding them is not a security boundary. Authorization, Turnstile validation, duplicate checks, Pastefy API credentials, history writes and atomic quota enforcement are handled by Pages Functions and D1. The Pastefy API key is never sent to the browser.
-
-Pastefy or database failures do not intentionally charge a quota use. Each account's successful links are limited to 10 in its rolling 24-hour window.
+The endpoints require the signed-in Discord session and same-origin requests. The backend enforces the daily limit atomically in D1, separately enforces the 100-entry history capacity, checks duplicate output fingerprints, and applies per-account request limits. The Pastefy API key never reaches the browser. Pastefy failures before a link is successfully created do not consume a daily creation.
 
 ### 404 routing
 

@@ -72,13 +72,8 @@ print(finalResult)`;
     rawLinkCreating: false,
     rawLinkUrl: '',
     rawLinkPending: null,
-    rawLinkVerificationWidget: null,
     rawLinkCopyTimer: 0,
     rawLinkLoaderCopyTimer: 0,
-    verificationResolve: null,
-    verificationSiteKey: '',
-    turnstileWidget: null,
-    turnstileScriptPromise: null,
     maxSourceBytes: 20 * 1024 * 1024,
     syntaxMode: 'auto',
     warningPoints: true,
@@ -98,10 +93,6 @@ print(finalResult)`;
     menuBar: $('menu-bar'),
     openFileInput: $('open-file-input'),
     editorStage: $('editor-stage'),
-    verificationOverlay: $('verification-overlay'),
-    verificationMessage: $('verification-message'),
-    verificationWidget: $('turnstile-widget'),
-    verificationRetry: $('verification-retry'),
     obfuscate: $('obfuscate-button'),
     inputTab: $('input-tab'),
     outputTab: $('output-tab'),
@@ -144,11 +135,6 @@ print(finalResult)`;
     rawLinkDuplicateDate: $('raw-link-duplicate-date'),
     rawLinkDuplicateCancel: $('raw-link-duplicate-cancel'),
     rawLinkDuplicateConfirm: $('raw-link-duplicate-confirm'),
-    rawLinkVerificationOverlay: $('raw-link-verification-overlay'),
-    rawLinkVerificationMessage: $('raw-link-verification-message'),
-    rawLinkTurnstileWidget: $('raw-link-turnstile-widget'),
-    rawLinkVerificationRetry: $('raw-link-verification-retry'),
-    rawLinkVerificationCancel: $('raw-link-verification-cancel'),
     rawLinkLoaderChoiceOverlay: $('raw-link-loader-choice-overlay'),
     rawLinkLoaderSkip: $('raw-link-loader-skip'),
     rawLinkLoaderContinue: $('raw-link-loader-continue'),
@@ -1008,142 +994,6 @@ print(finalResult)`;
     }
   }
 
-  async function loadTurnstileScript() {
-    if (window.turnstile) return;
-    if (state.turnstileScriptPromise) return state.turnstileScriptPromise;
-    state.turnstileScriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.defer = true;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error('Could not load the verification service. Please try again.'));
-      document.head.appendChild(script);
-    }).catch(error => {
-      state.turnstileScriptPromise = null;
-      throw error;
-    });
-    return state.turnstileScriptPromise;
-  }
-
-  async function mountTurnstileChallenge() {
-    elements.verificationMessage.textContent = 'Verifying...';
-    elements.verificationRetry.hidden = true;
-    try {
-      await loadTurnstileScript();
-      if (state.turnstileWidget !== null && window.turnstile) {
-        window.turnstile.remove(state.turnstileWidget);
-        state.turnstileWidget = null;
-      }
-      elements.verificationWidget.replaceChildren();
-      state.turnstileWidget = window.turnstile.render(elements.verificationWidget, {
-        sitekey: state.verificationSiteKey,
-        action: 'thodev_obfuscate',
-        theme: 'dark',
-        callback: async token => {
-          elements.verificationMessage.textContent = 'Verifying...';
-          try {
-            const response = await fetch('/api/turnstile-verify', {
-              method: 'POST',
-              credentials: 'same-origin',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token })
-            });
-            let result = {};
-            try { result = await response.json(); } catch {}
-            if (!response.ok || !result.ok) throw new Error(result.error || 'Verification was unsuccessful.');
-            elements.verificationOverlay.hidden = true;
-            elements.verificationWidget.replaceChildren();
-            if (state.turnstileWidget !== null) window.turnstile.remove(state.turnstileWidget);
-            state.turnstileWidget = null;
-            const resolve = state.verificationResolve;
-            state.verificationResolve = null;
-            if (resolve) resolve();
-          } catch (error) {
-            elements.verificationMessage.textContent = 'Verification failed. Please try again.';
-            showToast(error?.message || 'Verification failed.', true);
-            if (state.turnstileWidget !== null) window.turnstile.reset(state.turnstileWidget);
-          }
-        },
-        'expired-callback': () => {
-          elements.verificationMessage.textContent = 'Verification expired. Please try again.';
-        },
-        'error-callback': () => {
-          elements.verificationMessage.textContent = 'Verification could not be completed. Retry the check.';
-          elements.verificationRetry.hidden = false;
-          return true;
-        }
-      });
-    } catch (error) {
-      elements.verificationMessage.textContent = error?.message || 'Verification is temporarily unavailable.';
-      elements.verificationRetry.hidden = false;
-    }
-  }
-
-  async function requestInvisibleTurnstileToken(action) {
-    const response = await fetch('/api/turnstile-config', {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store'
-    });
-    let config = {};
-    try { config = await response.json(); } catch {}
-    if (!response.ok || !config.enabled || !config.siteKey) {
-      throw new Error(config.error || 'Cloudflare verification is not configured.');
-    }
-
-    await loadTurnstileScript();
-    const host = document.createElement('div');
-    host.setAttribute('aria-hidden', 'true');
-    host.style.cssText = 'position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483000;pointer-events:auto;background:transparent;border:0;';
-    document.body.appendChild(host);
-    let widgetId = null;
-    let timeoutId = 0;
-
-    try {
-      return await new Promise((resolve, reject) => {
-        let settled = false;
-        const finish = (error, token) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timeoutId);
-          if (error) reject(error);
-          else if (token) resolve(token);
-          else reject(new Error('Cloudflare did not return a verification token.'));
-        };
-        timeoutId = window.setTimeout(
-          () => finish(new Error('Cloudflare verification timed out. Please retry.')),
-          25000
-        );
-        try {
-          widgetId = window.turnstile.render(host, {
-            sitekey: config.siteKey,
-            action,
-            theme: 'auto',
-            execution: 'execute',
-            appearance: 'interaction-only',
-            callback: token => finish(null, token),
-            'expired-callback': () => finish(new Error('Cloudflare verification expired. Please retry.')),
-            'error-callback': () => finish(new Error('Cloudflare verification could not be completed.'))
-          });
-          window.turnstile.execute(widgetId);
-        } catch (error) {
-          finish(error instanceof Error ? error : new Error('Cloudflare verification could not start.'));
-        }
-      });
-    } finally {
-      window.clearTimeout(timeoutId);
-      if (widgetId !== null && window.turnstile) {
-        try { window.turnstile.remove(widgetId); } catch {}
-      }
-      host.remove();
-    }
-  }
-
-  async function ensureHumanVerification() {
-    return requestInvisibleTurnstileToken('thodev_obfuscate');
-  }
-
   async function runObfuscation() {
     const file = activeFile();
     if (!file || !file.source.trim() || state.busy) {
@@ -1164,35 +1014,18 @@ print(finalResult)`;
     let completed = false;
 
     try {
-      let verificationToken = await ensureHumanVerification();
       showProgress();
       const startedAt = performance.now();
       const requestBody = JSON.stringify({
         source: file.source,
         language: file.name.toLowerCase().endsWith('.luau') ? 'luau' : 'auto'
       });
-      const sendRequest = token => fetch('/api/obfuscate', {
+      const response = await fetch('/api/obfuscate', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Turnstile-Token': token
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: requestBody
       });
-      let response = await sendRequest(verificationToken);
-
-      if (!response.ok) {
-        let payload = {};
-        try { payload = await response.json(); } catch {}
-        if (response.status === 403 &&
-            ['verification_required', 'verification_failed'].includes(payload.code)) {
-          verificationToken = await ensureHumanVerification();
-          response = await sendRequest(verificationToken);
-        } else {
-          throw new Error(payload.error || 'Request failed (' + response.status + ').');
-        }
-      }
       if (!response.ok) {
         let payload = {};
         try { payload = await response.json(); } catch {}
@@ -1283,8 +1116,8 @@ print(finalResult)`;
     }
     if (elements.rawLinkCount) {
       elements.rawLinkCount.textContent = quota
-        ? String(quota.remaining) + '/' + String(quota.limit || 100)
-        : (state.rawLinkQuotaLoading ? '…/100' : '—/100');
+        ? String(quota.remaining) + '/' + String(quota.limit || 20)
+        : (state.rawLinkQuotaLoading ? '…/20' : '—/20');
     }
   }
 
@@ -1362,8 +1195,9 @@ print(finalResult)`;
       return;
     }
     if (Number(state.rawLinkQuota.remaining) <= 0) {
-      showToast('Your raw-link history is full (100/100). Delete saved links before creating another.', true);
-      openRawLinkHistory();
+      const resetAt = Number(state.rawLinkQuota.resetAt);
+      const resetText = resetAt > Date.now() ? ' Try again after ' + new Date(resetAt).toLocaleString() + '.' : ' Try again after the 24-hour quota window resets.';
+      showToast('Your daily raw-link limit is full (20/20).' + resetText, true);
       return;
     }
 
@@ -1394,7 +1228,7 @@ print(finalResult)`;
         showRawLinkDuplicate(payload.duplicate);
         return;
       }
-      await beginRawLinkVerification(false);
+      await beginRawLinkCreation(false);
     } catch (error) {
       state.rawLinkCreating = false;
       state.rawLinkPending = null;
@@ -1428,52 +1262,28 @@ print(finalResult)`;
     state.rawLinkPending = null;
   }
 
-  async function beginRawLinkVerification(allowDuplicate) {
-    if (!state.rawLinkPending) return;
-    state.rawLinkPending.allowDuplicate = allowDuplicate === true;
+  function beginRawLinkCreation(allowDuplicate) {
+    const pending = state.rawLinkPending;
+    if (!pending) return;
+    pending.allowDuplicate = allowDuplicate === true;
     state.rawLinkCreating = true;
     updateRawLinkControls();
-
-    try {
-      const token = await requestInvisibleTurnstileToken('thodev_raw_link');
-      const pending = state.rawLinkPending;
-      if (!pending) return;
-      pending.turnstileToken = token;
-      closeRawLinkVerification(false);
-      if (pending.allowDuplicate) {
-        void submitRawLink(pending, token, false);
-        return;
-      }
-      elements.rawLinkLoaderChoiceOverlay.hidden = false;
-      elements.rawLinkLoaderSkip.focus();
-    } catch (error) {
-      closeRawLinkVerification(true);
-      showToast(error?.message || 'Cloudflare verification is temporarily unavailable.', true);
+    if (pending.allowDuplicate) {
+      void submitRawLink(pending, false);
+      return;
     }
-  }
-
-  function closeRawLinkVerification(cancel = false) {
-    if (state.rawLinkVerificationWidget !== null && window.turnstile) {
-      try { window.turnstile.remove(state.rawLinkVerificationWidget); } catch {}
-    }
-    state.rawLinkVerificationWidget = null;
-    elements.rawLinkTurnstileWidget.replaceChildren();
-    elements.rawLinkVerificationOverlay.hidden = true;
-    if (cancel) {
-      state.rawLinkCreating = false;
-      state.rawLinkPending = null;
-      updateRawLinkControls();
-    }
+    elements.rawLinkLoaderChoiceOverlay.hidden = false;
+    elements.rawLinkLoaderSkip.focus();
   }
 
   function resolveRawLinkLoaderChoice(includeLoader) {
     const pending = state.rawLinkPending;
-    const token = pending?.turnstileToken;
     elements.rawLinkLoaderChoiceOverlay.hidden = true;
-    if (!pending || !token) { state.rawLinkCreating = false; state.rawLinkPending = null; updateRawLinkControls(); return; }
-    void submitRawLink(pending, token, includeLoader === true);
+    if (!pending) { state.rawLinkCreating = false; updateRawLinkControls(); return; }
+    void submitRawLink(pending, includeLoader === true);
   }
-  async function submitRawLink(pending, token, includeLoader = false) {
+
+  async function submitRawLink(pending, includeLoader = false) {
     pending.includeLoader = includeLoader === true;
     showRawLinkModal('loading');
     elements.rawLinkClose.hidden = true;
@@ -1485,7 +1295,6 @@ print(finalResult)`;
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
           'X-Paste-Title': encodeURIComponent(pending.title),
-          'X-Turnstile-Token': token,
           'X-Allow-Duplicate': pending.allowDuplicate ? 'true' : 'false'
         },
         body: pending.output
@@ -1717,14 +1526,10 @@ print(finalResult)`;
     elements.rawLinkDeleteConfirm.disabled = true;
     elements.rawLinkDeleteConfirm.textContent = 'Deleting...';
     try {
-      const token = await requestInvisibleTurnstileToken('thodev_raw_link');
       const response = await fetch('/api/paste-link/delete', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Turnstile-Token': token
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(deleteAll ? { all: true } : { pasteId: targetId })
       });
       let payload = {};
@@ -2142,17 +1947,10 @@ print(finalResult)`;
   elements.rawLinkDuplicateCancel.addEventListener('click', closeRawLinkDuplicate);
   elements.rawLinkDuplicateConfirm.addEventListener('click', () => {
     elements.rawLinkDuplicateOverlay.hidden = true;
-    void beginRawLinkVerification(true);
+    void beginRawLinkCreation(true);
   });
   elements.rawLinkDuplicateOverlay.addEventListener('click', event => {
     if (event.target === elements.rawLinkDuplicateOverlay) closeRawLinkDuplicate();
-  });
-  elements.rawLinkVerificationRetry.addEventListener('click', () => {
-    void beginRawLinkVerification(state.rawLinkPending?.allowDuplicate === true);
-  });
-  elements.rawLinkVerificationCancel.addEventListener('click', () => closeRawLinkVerification(true));
-  elements.rawLinkVerificationOverlay.addEventListener('click', event => {
-    if (event.target === elements.rawLinkVerificationOverlay) closeRawLinkVerification(true);
   });
   elements.rawLinkClose.addEventListener('click', closeRawLinkModal);
   elements.copyRawLink.addEventListener('click', copyRawLink);
@@ -2162,16 +1960,6 @@ print(finalResult)`;
   elements.rawLinkLoaderChoiceOverlay.addEventListener('click', event => { if (event.target === elements.rawLinkLoaderChoiceOverlay) resolveRawLinkLoaderChoice(false); });
   elements.rawLinkOverlay.addEventListener('click', event => {
     if (event.target === elements.rawLinkOverlay) closeRawLinkModal();
-  });
-  elements.verificationRetry.addEventListener('click', () => {
-    if (state.turnstileWidget !== null && window.turnstile) {
-      elements.verificationRetry.hidden = true;
-      elements.verificationMessage.textContent = 'Verifying...';
-      window.turnstile.reset(state.turnstileWidget);
-    } else {
-      state.turnstileScriptPromise = null;
-      void mountTurnstileChallenge();
-    }
   });
   elements.addFile.addEventListener('click', createFile);
   $('empty-create-button').addEventListener('click', createFile);
@@ -2212,14 +2000,6 @@ print(finalResult)`;
     }
   });
   document.addEventListener('keydown', event => {
-    if (!elements.verificationOverlay.hidden) {
-      if (event.key === 'Escape') event.preventDefault();
-      return;
-    }
-    if (!elements.rawLinkVerificationOverlay.hidden) {
-      if (event.key === 'Escape') { event.preventDefault(); closeRawLinkVerification(true); }
-      return;
-    }
     if (!elements.rawLinkLoaderChoiceOverlay.hidden) {
       if (event.key === 'Escape') { event.preventDefault(); resolveRawLinkLoaderChoice(false); }
       return;
