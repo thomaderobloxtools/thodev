@@ -1,7 +1,7 @@
 import { getDiscordSession } from '../../_lib/discord-auth.js';
 import {
-  PASTE_LINK_DAILY_LIMIT,
-  consumePasteLinkQuota,
+  PASTE_LINK_HISTORY_LIMIT,
+  insertPasteLinkHistoryIfBelowLimit,
   quotaSnapshot,
   readPasteLinkQuota,
   ensurePasteLinkHistorySchema
@@ -18,7 +18,8 @@ const PASTEFY_BASE_URL = 'https://pastefy.app';
 const MAX_TITLE_LENGTH = 100;
 const MAX_CONTENT_BYTES = 24 * 1024 * 1024;
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_PER_USER = 20;
+const RATE_LIMIT_PER_USER = 12;
+const RATE_LIMIT_PER_IP = 30;
 const rateBuckets = new Map();
 
 export async function onRequestPost({ request, env = {} }) {
@@ -75,8 +76,10 @@ export async function onRequestPost({ request, env = {} }) {
   }
   const title = normalizeTitle(requestedTitle);
 
-  if (!consumeUserRateLimit(session.user.id)) {
-    return json({ error: 'Too many raw link requests. Please try again in one minute.', code: 'rate_limited' }, 429);
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (!consumeUserRateLimit('ip:' + clientIp, RATE_LIMIT_PER_IP) ||
+      !consumeUserRateLimit('user:' + session.user.id, RATE_LIMIT_PER_USER)) {
+    return json({ error: 'Too many raw-link requests. Please slow down and try again shortly.', code: 'rate_limited' }, 429);
   }
 
   let contentHash;
@@ -112,10 +115,10 @@ export async function onRequestPost({ request, env = {} }) {
 
   if (!currentQuota.canGenerate) {
     return json({
-      error: `You have used all ${PASTE_LINK_DAILY_LIMIT} raw links for today. The quota resets at 00:00 Vietnam time.`,
-      code: 'quota_exhausted',
+      error: `Your raw-link history is full (${PASTE_LINK_HISTORY_LIMIT}/${PASTE_LINK_HISTORY_LIMIT}). Delete one or more saved links before creating another.`,
+      code: 'history_limit_reached',
       quota: publicQuota(currentQuota)
-    }, 429);
+    }, 409);
   }
 
   let pastePayload;
@@ -161,54 +164,53 @@ export async function onRequestPost({ request, env = {} }) {
     }, 502);
   }
 
-  // Store the history record before charging quota. If either database write fails,
-  // remove the external paste and do not charge the user.
+  // Reserve one of the 100 active-history slots atomically. If a racing
+  // request fills the last slot, remove this Pastefy paste rather than orphan it.
+  let inserted;
   try {
-    await env.PASTE_QUOTA_DB.prepare(
-      'INSERT INTO paste_link_history (discord_user_id, paste_id, raw_url, title, content_sha256, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
-    ).bind(session.user.id, pasteId, rawUrl, title, contentHash, Date.now()).run();
+    inserted = await insertPasteLinkHistoryIfBelowLimit(
+      env.PASTE_QUOTA_DB,
+      session.user.id,
+      pasteId,
+      rawUrl,
+      title,
+      contentHash,
+      Date.now()
+    );
   } catch {
     const removed = await deletePaste(apiKey, pasteId);
     return json({
       error: removed
-        ? 'Could not save raw-link history. The new paste was removed and your quota was not charged.'
-        : 'Could not save raw-link history. The paste may still exist; your quota was not charged.',
+        ? 'Could not save raw-link history. The new paste was removed.'
+        : 'Could not save raw-link history. The paste may still exist; no history slot was used.',
       code: 'history_write_failed'
     }, 503);
   }
 
-  let consumed;
-  try {
-    consumed = await consumePasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
-  } catch {
-    await removeHistoryRecord(env.PASTE_QUOTA_DB, session.user.id, pasteId);
-    const removed = await deletePaste(apiKey, pasteId);
-    return json({
-      error: removed
-        ? 'Could not save your quota usage. The new paste was removed and your quota was not charged.'
-        : 'Could not save your quota usage. The paste may still exist, but your quota was not charged.',
-      code: 'quota_write_failed'
-    }, 503);
-  }
-
-  if (!consumed) {
-    await removeHistoryRecord(env.PASTE_QUOTA_DB, session.user.id, pasteId);
+  if (!inserted) {
     const removed = await deletePaste(apiKey, pasteId);
     const refreshed = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id).catch(() => currentQuota);
     return json({
       error: removed
-        ? 'Your raw link quota was used by another request. The extra paste was removed and no quota was charged.'
-        : 'Your raw link quota was used by another request. The extra paste may still exist and no quota was charged.',
-      code: 'quota_exhausted',
+        ? 'Your raw-link history reached 100 active links. The extra paste was removed; delete saved links before retrying.'
+        : 'Your raw-link history reached 100 active links. The extra paste may still exist but was not added to history.',
+      code: 'history_limit_reached',
       quota: publicQuota(refreshed)
-    }, 429);
+    }, 409);
+  }
+
+  let updatedQuota;
+  try {
+    updatedQuota = await readPasteLinkQuota(env.PASTE_QUOTA_DB, session.user.id);
+  } catch {
+    updatedQuota = quotaSnapshot(Math.min(PASTE_LINK_HISTORY_LIMIT, currentQuota.used + 1));
   }
 
   return json({
     ok: true,
     url: rawUrl,
     pasteId,
-    quota: publicQuota(quotaSnapshot(consumed))
+    quota: publicQuota(updatedQuota)
   }, 201);
 }
 
@@ -233,7 +235,7 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function consumeUserRateLimit(userId) {
+function consumeUserRateLimit(userId, limit = RATE_LIMIT_PER_USER) {
   const now = Date.now();
   if (rateBuckets.size > 3000) {
     for (const [key, bucket] of rateBuckets) {
@@ -246,7 +248,7 @@ function consumeUserRateLimit(userId) {
     rateBuckets.set(key, { startedAt: now, count: 1 });
     return true;
   }
-  if (current.count >= RATE_LIMIT_PER_USER) return false;
+  if (current.count >= limit) return false;
   current.count += 1;
   return true;
 }
@@ -282,7 +284,7 @@ async function deletePaste(apiKey, pasteId) {
       { method: 'DELETE', headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' } },
       8000
     );
-    return response.ok;
+    return response.ok || response.status === 404 || response.status === 410;
   } catch {
     return false;
   }
