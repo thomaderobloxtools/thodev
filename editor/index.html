@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/editor/styles.20261228-output-scroll.css">
+    <link rel="stylesheet" href="/assets/css/editor/styles.20261230-203.css">
   </head>
   <body>
     <div class="app-shell">
@@ -124,7 +124,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 11a8.8 8.8 0 1 1 .8 4.2"/><path d="M3 4.5v6h6"/><circle cx="13" cy="12" r="4.2"/><path d="M13 9.7v2.5l1.7 1.1"/></svg>
                 </button>
               </div>
-              <p class="raw-link-description">Publish this output as a Pastefy raw URL. Up to 20 links per day, reset at 00:00 Vietnam time.</p>
+              <p class="raw-link-description">Publish this output as a Pastefy raw URL. Keep up to 100 active links; delete older links to free space.</p>
             </div>
           </div>
           <div class="sidebar-bottom">
@@ -259,9 +259,22 @@
         </div>
         <strong id="raw-link-history-title">Raw link history</strong>
         <p>Your previously created Pastefy raw links. Select a link to open it again.</p>
-        <div class="raw-link-history-toolbar"><span id="raw-link-history-count">Loading history…</span><button id="raw-link-history-refresh" type="button">Refresh</button></div>
+        <div class="raw-link-history-toolbar"><span id="raw-link-history-count">Loading history…</span><div class="raw-link-history-toolbar-actions"><button id="raw-link-history-refresh" type="button">Refresh</button><button id="raw-link-history-delete-all" class="raw-link-history-delete-all" type="button" disabled>Delete all links</button></div></div>
         <div class="raw-link-history-list" id="raw-link-history-list" aria-live="polite"></div>
         <button class="raw-link-close" id="raw-link-history-close" type="button">Done</button>
+      </section>
+    </div>
+    <div class="raw-link-overlay" id="raw-link-delete-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-delete-title">
+      <section class="raw-link-dialog raw-link-delete-dialog">
+        <div class="raw-link-modal-mark raw-link-delete-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg>
+        </div>
+        <strong id="raw-link-delete-title">Delete raw link?</strong>
+        <p id="raw-link-delete-message">This action cannot be undone.</p>
+        <div class="raw-link-dialog-actions">
+          <button class="raw-link-cancel" id="raw-link-delete-cancel" type="button">Cancel</button>
+          <button class="raw-link-confirm raw-link-delete-confirm" id="raw-link-delete-confirm" type="button">Delete link</button>
+        </div>
       </section>
     </div>
     <div class="raw-link-overlay" id="raw-link-duplicate-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="raw-link-duplicate-title">
@@ -373,7 +386,7 @@
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">
     </div>
-    <script src="/assets/js/editor/editor.20261228-rawlink-ui2.js" defer></script>
+    <script src="/assets/js/editor/editor.20261230-203.js" defer></script>
     <script src="/assets/js/auth.20261226-ui.js?v=20261229" defer></script>
     <script src="/assets/js/editor/compiler.7ed6bb8af470.js?v=20261229" defer></script>
     <script src="/assets/js/editor/editor-enhancements.20261227.js?v=20261229" defer></script>
