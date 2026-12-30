@@ -115,6 +115,21 @@ class FakeD1 {
       this.schemaStatements.push(sql.trim());
       return { success: true, meta: { changes: 0 } };
     }
+    if (sql.includes('INSERT OR IGNORE INTO paste_link_usage')) {
+      const cutoff = Number(values[0]);
+      for (const row of this.history) {
+        if (row.created_at <= cutoff) continue;
+        const exists = this.usage.some(item =>
+          item.discord_user_id === row.discord_user_id && item.paste_id === row.paste_id
+        );
+        if (!exists) this.usage.push({
+          discord_user_id: row.discord_user_id,
+          paste_id: row.paste_id,
+          created_at: row.created_at
+        });
+      }
+      return { success: true, meta: { changes: this.usage.length } };
+    }
     if (sql.includes('DELETE FROM paste_link_history')) {
       const [userId, pasteId] = values;
       const before = this.history.length;
@@ -382,6 +397,37 @@ try {
   const afterWindow = await readPasteLinkQuota(database, USER_ID, Date.now() + DAY_MS + 1000);
   assert.equal(afterWindow.used, 0);
   assert.equal(afterWindow.remaining, PASTE_LINK_DAILY_LIMIT);
+
+  const migrationDatabase = new FakeD1();
+  const migrationNow = Date.now();
+  migrationDatabase.history.push(
+    {
+      discord_user_id: USER_ID,
+      paste_id: 'legacy_recent',
+      raw_url: 'https://pastefy.app/legacy_recent/raw',
+      title: 'legacy_recent.lua',
+      content_sha256: 'a'.repeat(64),
+      created_at: migrationNow - 1000
+    },
+    {
+      discord_user_id: USER_ID,
+      paste_id: 'legacy_old',
+      raw_url: 'https://pastefy.app/legacy_old/raw',
+      title: 'legacy_old.lua',
+      content_sha256: 'b'.repeat(64),
+      created_at: migrationNow - DAY_MS - 1000
+    }
+  );
+  const migratedQuota = await readPasteLinkQuota(migrationDatabase, USER_ID, migrationNow);
+  assert.equal(migratedQuota.used, 1,
+    'Existing links created during the last 24 hours must be backfilled into daily usage.');
+  assert.equal(migratedQuota.history.used, 2);
+  await migrationDatabase.prepare(
+    'DELETE FROM paste_link_history WHERE discord_user_id = ?1 AND paste_id = ?2'
+  ).bind(USER_ID, 'legacy_recent').run();
+  const afterLegacyDelete = await readPasteLinkQuota(migrationDatabase, USER_ID, migrationNow);
+  assert.equal(afterLegacyDelete.used, 1,
+    'Deleting a legacy history row after migration must not refund its daily creation.');
   process.stdout.write('PASS 20 daily creates, 100-entry history, duplicate handling, no-CAPTCHA APIs, single/bulk delete without quota refunds.\n');
 } finally {
   globalThis.fetch = originalFetch;
