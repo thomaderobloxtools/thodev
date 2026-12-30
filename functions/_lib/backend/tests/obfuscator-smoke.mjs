@@ -222,7 +222,7 @@ assert.ok(obfuscatorSource.includes('local function __instructionGuard(op,a,b,c,
 assert.ok(obfuscatorSource.includes('__regionEnsureByteLuts'), 'region authentication must fall back to a lazily built byte-pair LUT instead of per-call nibble decomposition');
 assert.ok(obfuscatorSource.includes('encodeDispatchOpcode') && obfuscatorSource.includes('dispatchRoundKeys') && obfuscatorSource.includes('feistelDispatchByte') && obfuscatorSource.includes('__permuteDispatch(p[6][i])'), 'VM bytecode must be remapped once through a randomized Feistel permutation before dispatch');
 assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
-assert.ok(obfuscatorSource.includes('luaDecimalByteString(sealVectorBytes)'), 'prefix seal number arrays must be serialized as Lua 5.1-compatible escaped bytes');
+assert.ok(obfuscatorSource.includes('luaMaskedByteString(sealVectorBytes)') && obfuscatorSource.includes('local function __sealDecodeBytes'), 'prefix seal bytes must use the randomized Lua 5.1-compatible masked decoder');
 assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
 assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
