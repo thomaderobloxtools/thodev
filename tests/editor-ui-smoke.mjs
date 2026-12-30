@@ -720,7 +720,7 @@ async function runFallbackFlow(browser) {
   await page.waitForFunction(() => document.querySelector('#raw-link-duplicate-overlay')?.hidden === false);
   assert.equal(await page.locator('#raw-link-duplicate-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
   await page.locator('#raw-link-duplicate-confirm').click();
-  await page.waitForFunction(() => document.querySelector('#raw-link-result')?.hidden === false);
+  await page.waitForFunction(() => document.querySelector('#raw-link-url')?.value === 'https://pastefy.app/UiTestRaw002/raw');
   assert.equal(await page.locator('#raw-link-verification-overlay').isVisible(), false);
   assert.equal(await page.locator('#raw-link-loader-choice-overlay').isVisible(), false,
     'Duplicate-output creation skips the optional loader prompt.');
