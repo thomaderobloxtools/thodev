@@ -1,5 +1,5 @@
 // obfuscator.js
-// Thodev 1.1.2 - Node.js runtime adapted from the stable web core
+// Thodev 2.0.3 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -2745,33 +2745,15 @@ function luaQuotedStringLiteral(value) {
 function luaDecimalByteString(value) {
   const bytes = Array.from(value || [], byte => Number(byte) & 255);
   if (!bytes.length) return '""';
-  const parts = [];
-  let offset = 0;
-  let useHex = true;
-  while (offset < bytes.length) {
-    const remaining = bytes.length - offset;
-    if (useHex && remaining >= 2) {
-      const size = randomInteger(2, Math.min(4, remaining));
-      const values = bytes.slice(offset, offset + size).map(byte => '0x' + byte.toString(16).padStart(2, '0'));
-      parts.push('__sealStringChar(' + values.join(',') + ')');
-      offset += size;
-    } else {
-      const size = Math.min(remaining, randomInteger(1, Math.min(3, remaining)));
-      const valueBytes = bytes.slice(offset, offset + size);
-      parts.push('"' + valueBytes.map(byte => '\\' + String(byte).padStart(3, '0')).join('') + '"');
-      offset += size;
-    }
-    useHex = !useHex;
-  }
-  return parts.length === 1 ? parts[0] : '(' + parts.join('..') + ')';
+  return '"' + bytes.map(byte => '\\' + String(byte).padStart(3, '0')).join('') + '"';
 }
 
 function encodeOpaqueInteger(value) {
   if (!Number.isSafeInteger(value) || value < 0 || value > 0x7fffffff) {
     throw new RangeError('Opaque runtime integer is outside the supported range.');
   }
-  const mask = randomInteger(100000, 999999);
-  return '(' + (mask + value) + '-' + mask + ')';
+  const escapedDigits = Array.from(String(value), digit => '\\' + String(digit.charCodeAt(0)).padStart(3, '0')).join('');
+  return 'tonumber("' + escapedDigits + '")';
 }
 
 function luaFragmentedStringExpression(value) {
@@ -4657,7 +4639,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const protectedTypeLiterals = replaceRuntimeTypeLiterals(typeFixedSrc);
   const renamedRuntime = renameSymbols(protectedTypeLiterals);
-  const finalOutput = '--// Obfuscator by thodev 2.0.2 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '--// Obfuscator by thodev 2.0.3 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
