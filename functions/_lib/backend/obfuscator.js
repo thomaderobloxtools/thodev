@@ -2752,8 +2752,7 @@ function encodeOpaqueInteger(value) {
   if (!Number.isSafeInteger(value) || value < 0 || value > 0x7fffffff) {
     throw new RangeError('Opaque runtime integer is outside the supported range.');
   }
-  const escapedDigits = Array.from(String(value), digit => '\\' + String(digit.charCodeAt(0)).padStart(3, '0')).join('');
-  return 'tonumber("' + escapedDigits + '")';
+  return '0x' + value.toString(16);
 }
 
 function luaFragmentedStringExpression(value) {
