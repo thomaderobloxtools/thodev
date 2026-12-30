@@ -38,6 +38,12 @@ export async function ensurePasteLinkHistorySchema(database) {
         'CREATE INDEX IF NOT EXISTS idx_paste_link_usage_user_created ON paste_link_usage(discord_user_id, created_at DESC)'
       ];
       for (const sql of statements) await database.prepare(sql).run();
+      await database.prepare(`
+        INSERT OR IGNORE INTO paste_link_usage (discord_user_id, paste_id, created_at)
+        SELECT discord_user_id, paste_id, created_at
+        FROM paste_link_history
+        WHERE created_at > ?1
+      `).bind(Date.now() - DAY_MS).run();
       return true;
     })();
     pasteLinkHistorySchemaReady.set(database, initialization);
