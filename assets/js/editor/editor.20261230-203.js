@@ -1228,7 +1228,7 @@ print(finalResult)`;
         showRawLinkDuplicate(payload.duplicate);
         return;
       }
-      await beginRawLinkVerification(false);
+      await beginRawLinkCreation(false);
     } catch (error) {
       state.rawLinkCreating = false;
       state.rawLinkPending = null;
@@ -1933,7 +1933,7 @@ print(finalResult)`;
   elements.rawLinkDuplicateCancel.addEventListener('click', closeRawLinkDuplicate);
   elements.rawLinkDuplicateConfirm.addEventListener('click', () => {
     elements.rawLinkDuplicateOverlay.hidden = true;
-    void beginRawLinkVerification(true);
+    void beginRawLinkCreation(true);
   });
   elements.rawLinkDuplicateOverlay.addEventListener('click', event => {
     if (event.target === elements.rawLinkDuplicateOverlay) closeRawLinkDuplicate();
