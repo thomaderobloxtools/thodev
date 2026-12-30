@@ -686,7 +686,7 @@ print(finalResult)`;
     if (/[\\/<>:"|?*]/.test(name) || name === '.' || name === '..') return null;
     const extensionMatch = name.match(/(?:\.(?:lua|luau|txt))+$/i);
     if (extensionMatch) {
-      const extensions = extensionMatch[0].match(/\.(?:lua|luau|txt)/ig) || [];
+      const extensions = extensionMatch[0].match(/\.(?:luau|lua|txt)/ig) || [];
       const finalExtension = extensions[extensions.length - 1] || '.lua';
       name = name.slice(0, extensionMatch.index) + finalExtension.toLowerCase();
     } else {

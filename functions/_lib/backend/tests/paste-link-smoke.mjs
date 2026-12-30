@@ -126,7 +126,7 @@ globalThis.fetch = async (input, options = {}) => {
     const params = new URLSearchParams(options.body);
     assert.equal(params.get('secret'), TURNSTILE_SECRET);
     assert.ok(params.get('response'), 'Siteverify should receive a one-time browser token.');
-    assert.equal(params.get('action'), 'thodev_raw_link');
+    assert.equal(params.get('action'), null, 'The server validates action from the Siteverify response, not from the request body.');
     if (rejectNextTurnstile) {
       rejectNextTurnstile = false;
       return Response.json({
