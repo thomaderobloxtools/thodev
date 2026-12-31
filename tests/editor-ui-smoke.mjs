@@ -474,6 +474,7 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#rename-extension').inputValue(), '.luau');
   assert.equal(await page.locator('#rename-extension-current').innerText(), '.luau');
   await page.locator('#rename-modal .dialog-confirm').click();
+  await page.waitForFunction(() => document.querySelector('#workspace-title')?.textContent === 'Untitled.luau', null, { timeout: 5000 });
   assert.equal(await page.locator('#workspace-title').innerText(), 'Untitled.luau');
   assert.ok((await page.locator('#open-file-input').getAttribute('accept')).includes('.txt'));
 
@@ -496,8 +497,13 @@ async function runFallbackFlow(browser) {
   await page.locator('#rename-extension-trigger').click();
   await page.locator('[data-rename-extension=".lua"]').click();
   await page.locator('#rename-modal .dialog-confirm').click();
+  await page.waitForFunction(() => document.querySelector('#workspace-title')?.textContent === 'notes.lua', null, { timeout: 5000 });
   assert.equal(await page.locator('#workspace-title').innerText(), 'notes.lua',
     'Explicitly choosing .lua must replace .txt rather than create a double extension.');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#workspace-title')?.textContent === 'notes.lua', null, { timeout: 5000 });
+  assert.equal(await page.locator('#editor-fallback').inputValue(), 'print("txt input")',
+    'Renamed file name and source should both persist after refresh.');
   await page.locator('.file-tab').filter({ hasText: 'Untitled.luau' }).click();
 
 
