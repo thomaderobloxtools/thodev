@@ -808,7 +808,7 @@ async function runMonacoFlow(browser) {
   assert.match(gutterInset.transform, /matrix\(1, 0, 0, 1, 0, 0\)/, 'Gutter should not be pushed inward by the previous 4px offset.');
 
   const activeStylesheet = await page.evaluate(() => {
-    const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(item => item.href.includes('/assets/css/editor/styles.'));
+    const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(item => item.getAttribute('href')?.startsWith('/assets/css/editor/styles'));
     if (!link) return null;
     return { href: link.getAttribute('href'), ruleCount: link.sheet?.cssRules?.length || 0 };
   });
