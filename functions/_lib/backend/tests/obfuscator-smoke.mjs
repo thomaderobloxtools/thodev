@@ -251,7 +251,7 @@ assert.ok(obfuscatorSource.includes('encodeDispatchOpcode') && obfuscatorSource.
 assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
 assert.ok(obfuscatorSource.includes('luaMaskedByteString(sealVectorBytes)') && obfuscatorSource.includes('local function __sealDecodeBytes'), 'prefix seal bytes must use the randomized Lua 5.1-compatible masked decoder');
 assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
-assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
+assert.ok(obfuscatorSource.includes('flattenControlFlow(prototype, 1, 16000)'), 'control-flow flattening must use a bounded per-prototype instruction budget');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
 assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
