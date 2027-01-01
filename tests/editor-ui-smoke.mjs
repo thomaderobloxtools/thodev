@@ -281,6 +281,7 @@ async function runLandingAuthFlow(browser) {
   });
   assert.equal(page.url(), ORIGIN + '/', 'unauthenticated Started Free must keep the clean home URL');
   assert.equal(await page.locator('#login-modal').isVisible(), true, 'Started Free should open the shared Discord login modal after showing the red notice');
+  await page.locator('.login-close').click();
   await page.locator('[data-auth-login]').click();
   assert.equal(await page.locator('#login-modal').isVisible(), true, 'Login button should still open the login modal');
   await page.locator('.login-close').click();
