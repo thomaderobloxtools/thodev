@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask, calculateInstructionGuard, feistelDispatchByte } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask, calculateInstructionGuard, feistelDispatchByte, fuseSuperoperators } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -102,6 +102,33 @@ assignOperandLayouts(validIrProbe);
 assert.equal(validatePrototypeTree(validIrProbe), true, 'valid nested VM prototype graph should pass verification');
 assert.deepEqual([...validIrProbe.operandLayout].sort(), [1, 2, 3, 4], 'operand layout must be a complete lane permutation');
 assert.deepEqual([...validIrProbe.functions[0].operandLayout].sort(), [1, 2, 3, 4], 'child prototypes must receive independent lane permutations');
+assert.ok(Number.isInteger(validIrProbe.opcodeSalt) && validIrProbe.opcodeSalt >= 1 && validIrProbe.opcodeSalt <= 65535,
+  'each prototype must receive an independent bounded opcode salt');
+assert.ok(Number.isInteger(validIrProbe.functions[0].opcodeSalt) && validIrProbe.functions[0].opcodeSalt >= 1 && validIrProbe.functions[0].opcodeSalt <= 65535,
+  'nested prototypes must receive their own bounded opcode salt');
+
+const unaryFusionProbe = makePrototype(['UNM', 'MOVE', 'HALT']);
+unaryFusionProbe.soa.regA = [4, 9, 0];
+unaryFusionProbe.soa.regB = [2, 4, 0];
+assignOperandLayouts(unaryFusionProbe);
+fuseSuperoperators(unaryFusionProbe);
+assert.deepEqual(unaryFusionProbe.soa.opcodes, ['SUPER_UNARY_MOVE', 'HALT'],
+  'safe unary-operation plus MOVE sequences must fuse into a dedicated VM instruction');
+assert.equal(unaryFusionProbe.soa.regD[0], 9 * 8,
+  'unary superoperator descriptor must preserve the original destination register');
+assert.equal(validatePrototypeTree(unaryFusionProbe), true,
+  'the VM verifier must accept a correctly packed unary superoperator');
+
+const binaryFusionProbe = makePrototype(['ADD', 'MOVE', 'HALT']);
+binaryFusionProbe.soa.regA = [4, 9, 0];
+binaryFusionProbe.soa.regB = [2, 4, 0];
+binaryFusionProbe.soa.regC = [3, 0, 0];
+assignOperandLayouts(binaryFusionProbe);
+fuseSuperoperators(binaryFusionProbe);
+assert.deepEqual(binaryFusionProbe.soa.opcodes, ['SUPER_MOVE', 'HALT'],
+  'binary-operation plus MOVE sequences must retain binary fusion support');
+assert.equal(validatePrototypeTree(binaryFusionProbe), true,
+  'the VM verifier must accept a correctly packed binary superoperator');
 
 const invalidOpcodeProbe = makePrototype(['NOT_A_VM_OPCODE']);
 assert.throws(() => validatePrototypeTree(invalidOpcodeProbe), /structural validation/, 'unknown opcodes must fail closed');
@@ -213,7 +240,7 @@ assert.ok(obfuscatorSource.includes('__chunkCount>=1024') &&
   'both payload decoders must use bounded chunk concatenation');
 assert.ok(obfuscatorSource.includes('local __CT=__BDEC(__PAYL,'), 'the runtime must decode the transport envelope through the proven bootstrap ARX decoder');
 assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants must be decoded once and memoized in the constant slot');
-assert.ok(obfuscatorSource.includes('const constantPoolSlot = randomInteger(20, 31)') &&
+assert.ok(obfuscatorSource.includes('const constantPoolSlot = randomInteger(21, 31)') &&
   obfuscatorSource.includes("replaceAll('p[11]'") &&
   obfuscatorSource.includes('local __entry={__VM,__PROGRAM};return __entry[1](__entry[2],{}, {}, ...)'),
   'each build must randomize the constant-pool field and avoid the fixed return-call capture signature');
@@ -224,7 +251,7 @@ assert.ok(obfuscatorSource.includes('encodeDispatchOpcode') && obfuscatorSource.
 assert.ok(obfuscatorSource.includes('replaceRuntimeTypeLiterals') && obfuscatorSource.includes('luaFragmentedStringExpression'), 'runtime type checks must not expose whole type-name string literals');
 assert.ok(obfuscatorSource.includes('luaMaskedByteString(sealVectorBytes)') && obfuscatorSource.includes('local function __sealDecodeBytes'), 'prefix seal bytes must use the randomized Lua 5.1-compatible masked decoder');
 assert.ok(obfuscatorSource.includes('luaByteStringLiteral(Uint8Array.from(runtimeAlphabetEncoded))'), 'runtime alphabet metadata must not expose a numeric byte array');
-assert.ok(obfuscatorSource.includes('prototype.soa.opcodes.length > 12000 ? 0 : 1;'), 'large prototypes must avoid repeated control-flow flattening passes');
+assert.ok(obfuscatorSource.includes('flattenControlFlow(prototype, 1, 16000)'), 'control-flow flattening must use a bounded per-prototype instruction budget');
 assert.ok(obfuscatorSource.includes('injectJunkCode(prototype);') && obfuscatorSource.includes('n > 50000 ? 0.0002'), 'junk instructions must remain bounded to a very small budget');
 assert.ok(obfuscatorSource.includes("V['STACK_'+name] = V[name]") && obfuscatorSource.includes('V.STACK_GETTABLE = V.GETTABLE') && obfuscatorSource.includes('V.STACK_SETTABLE = V.SETTABLE'), 'stack VM variants must use direct handlers without per-op stack allocations');
 assert.ok(obfuscatorSource.includes('buildSuperoperatorTree') && !obfuscatorSource.includes('__stack[__sp]=__get(__r,__b)'), 'SUPER_MOVE must avoid temporary stack-table operations');
@@ -314,7 +341,9 @@ assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + L
 
 
 const regionProbePayload = 'R'.repeat(150000);
+const watermarkIdProbe = Uint8Array.from({ length: 16 }, (_, index) => (index * 29 + 7) % 256);
 const regionProbeKeys = {
+  watermarkId: watermarkIdProbe,
   bytecodeKey: 23, operandKey: 31, payloadFirstKey: 47, payloadSecondKey: 53,
   firstKey: 11, secondKey: 17, flowKeyA: 59, flowKeyB: 61,
   integrity: {
@@ -329,6 +358,8 @@ assert.equal(regionProbe.tags.length, Math.ceil(regionProbePayload.length / regi
   'region authentication must create a tag for every payload region');
 assert.equal(regionProbe.key.length, 32, 'region authentication key must be 256 bits');
 assert.equal(regionProbe.buildId.length, 16, 'region authentication build ID must be 128 bits');
+assert.deepEqual(regionProbe.buildId, Array.from(watermarkIdProbe),
+  'the forensic build watermark must be bound to the same authenticated payload build ID');
 assert.ok(regionProbe.domain.length > Buffer.byteLength('TDEV_REGION_AUTH_V1\0', 'ascii'),
   'region authentication domain must include per-build random bytes');
 const regionDomain = Buffer.from(regionProbe.domain);
