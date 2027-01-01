@@ -71,7 +71,7 @@ try {
   assert.ok(resultBlock, 'result event must be present');
   const resultData = JSON.parse(resultBlock.split('\n').find(line => line.startsWith('data:')).slice(5));
   assert.match(resultData.output, /return\(function/);
-  assert.match(resultData.output, /Obfuscator by thodev 2\.0\.3/);
+  assert.match(resultData.output, /^-- This file TDev Obfuscator v2\.0\.4 \[https:\/\/thodev\.site\]/);
   assert.ok(resultData.outputBytes > 0);
   assert.ok(resultData.processingMs >= 0);
 
