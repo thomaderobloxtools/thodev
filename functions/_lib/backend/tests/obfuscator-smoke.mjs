@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask, calculateInstructionGuard, feistelDispatchByte } from '../obfuscator.js';
+import { obfuscateLua, createPayloadRegionAuthentication, assignOperandLayouts, validatePrototypeTree, randomizeConstantPool, encodePayloadBase94, decodePayloadBase94, transportPositionMask, calculateInstructionGuard, feistelDispatchByte, fuseSuperoperators } from '../obfuscator.js';
 import { chacha20Xor } from '../payload-cipher.js';
 import { createDownloadRequestSignal } from '../download-signal.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -102,6 +102,33 @@ assignOperandLayouts(validIrProbe);
 assert.equal(validatePrototypeTree(validIrProbe), true, 'valid nested VM prototype graph should pass verification');
 assert.deepEqual([...validIrProbe.operandLayout].sort(), [1, 2, 3, 4], 'operand layout must be a complete lane permutation');
 assert.deepEqual([...validIrProbe.functions[0].operandLayout].sort(), [1, 2, 3, 4], 'child prototypes must receive independent lane permutations');
+assert.ok(Number.isInteger(validIrProbe.opcodeSalt) && validIrProbe.opcodeSalt >= 1 && validIrProbe.opcodeSalt <= 65535,
+  'each prototype must receive an independent bounded opcode salt');
+assert.ok(Number.isInteger(validIrProbe.functions[0].opcodeSalt) && validIrProbe.functions[0].opcodeSalt >= 1 && validIrProbe.functions[0].opcodeSalt <= 65535,
+  'nested prototypes must receive their own bounded opcode salt');
+
+const unaryFusionProbe = makePrototype(['UNM', 'MOVE', 'HALT']);
+unaryFusionProbe.soa.regA = [4, 9, 0];
+unaryFusionProbe.soa.regB = [2, 4, 0];
+assignOperandLayouts(unaryFusionProbe);
+fuseSuperoperators(unaryFusionProbe);
+assert.deepEqual(unaryFusionProbe.soa.opcodes, ['SUPER_UNARY_MOVE', 'HALT'],
+  'safe unary-operation plus MOVE sequences must fuse into a dedicated VM instruction');
+assert.equal(unaryFusionProbe.soa.regD[0], 9 * 8,
+  'unary superoperator descriptor must preserve the original destination register');
+assert.equal(validatePrototypeTree(unaryFusionProbe), true,
+  'the VM verifier must accept a correctly packed unary superoperator');
+
+const binaryFusionProbe = makePrototype(['ADD', 'MOVE', 'HALT']);
+binaryFusionProbe.soa.regA = [4, 9, 0];
+binaryFusionProbe.soa.regB = [2, 4, 0];
+binaryFusionProbe.soa.regC = [3, 0, 0];
+assignOperandLayouts(binaryFusionProbe);
+fuseSuperoperators(binaryFusionProbe);
+assert.deepEqual(binaryFusionProbe.soa.opcodes, ['SUPER_MOVE', 'HALT'],
+  'binary-operation plus MOVE sequences must retain binary fusion support');
+assert.equal(validatePrototypeTree(binaryFusionProbe), true,
+  'the VM verifier must accept a correctly packed binary superoperator');
 
 const invalidOpcodeProbe = makePrototype(['NOT_A_VM_OPCODE']);
 assert.throws(() => validatePrototypeTree(invalidOpcodeProbe), /structural validation/, 'unknown opcodes must fail closed');
@@ -314,7 +341,9 @@ assert.equal(normalizeInputCode(fence + 'lua' + CR + LF + 'print("ok")' + CR + L
 
 
 const regionProbePayload = 'R'.repeat(150000);
+const watermarkIdProbe = Uint8Array.from({ length: 16 }, (_, index) => (index * 29 + 7) % 256);
 const regionProbeKeys = {
+  watermarkId: watermarkIdProbe,
   bytecodeKey: 23, operandKey: 31, payloadFirstKey: 47, payloadSecondKey: 53,
   firstKey: 11, secondKey: 17, flowKeyA: 59, flowKeyB: 61,
   integrity: {
@@ -329,6 +358,8 @@ assert.equal(regionProbe.tags.length, Math.ceil(regionProbePayload.length / regi
   'region authentication must create a tag for every payload region');
 assert.equal(regionProbe.key.length, 32, 'region authentication key must be 256 bits');
 assert.equal(regionProbe.buildId.length, 16, 'region authentication build ID must be 128 bits');
+assert.deepEqual(regionProbe.buildId, Array.from(watermarkIdProbe),
+  'the forensic build watermark must be bound to the same authenticated payload build ID');
 assert.ok(regionProbe.domain.length > Buffer.byteLength('TDEV_REGION_AUTH_V1\0', 'ascii'),
   'region authentication domain must include per-build random bytes');
 const regionDomain = Buffer.from(regionProbe.domain);
