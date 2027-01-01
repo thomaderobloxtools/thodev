@@ -834,8 +834,31 @@ async function runAutoSaveFlow(browser) {
 
   await fallback.fill('print("disabled auto save")');
   await page.waitForTimeout(1300);
+  const afterDisableRecord = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('thodev-obf-workspace', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('sessions', 'readonly');
+      const read = transaction.objectStore('sessions').get('current');
+      read.onsuccess = () => {
+        const result = read.result;
+        db.close();
+        resolve(result);
+      };
+      read.onerror = () => reject(read.error);
+    };
+  }));
+  const afterDisableFile = afterDisableRecord.files.find(file => file.name === 'Untitled.lua');
+  assert.equal(afterDisableRecord.autoSaveEnabled, false, 'Auto Save File must remain disabled in IndexedDB.');
+  assert.equal(afterDisableFile?.source, invalidSource, 'Turning Auto Save off must stop subsequent one-second source writes.');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelector('#editor-fallback')?.value === 'local = invalid syntax');
+  await page.waitForFunction(() => document.querySelector('#auth-controls')?.dataset.authReady === 'true');
+  await page.waitForFunction(() => {
+    const editor = document.querySelector('#editor-fallback');
+    return editor && !editor.hidden;
+  });
+  assert.equal(await fallback.inputValue(), invalidSource, 'The unsaved edit must not replace the last saved source after refresh.');
   await page.locator('[data-menu-trigger="file"]').click();
   assert.equal(await page.locator('#auto-save-check').getAttribute('class'), 'menu-check',
     'Disabled Auto Save preference must remain disabled after refresh.');
