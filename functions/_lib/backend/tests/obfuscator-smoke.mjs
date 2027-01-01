@@ -240,7 +240,7 @@ assert.ok(obfuscatorSource.includes('__chunkCount>=1024') &&
   'both payload decoders must use bounded chunk concatenation');
 assert.ok(obfuscatorSource.includes('local __CT=__BDEC(__PAYL,'), 'the runtime must decode the transport envelope through the proven bootstrap ARX decoder');
 assert.ok(obfuscatorSource.includes("it[1]=4;it[2]=v"), 'VM string constants must be decoded once and memoized in the constant slot');
-assert.ok(obfuscatorSource.includes('const constantPoolSlot = randomInteger(20, 31)') &&
+assert.ok(obfuscatorSource.includes('const constantPoolSlot = randomInteger(21, 31)') &&
   obfuscatorSource.includes("replaceAll('p[11]'") &&
   obfuscatorSource.includes('local __entry={__VM,__PROGRAM};return __entry[1](__entry[2],{}, {}, ...)'),
   'each build must randomize the constant-pool field and avoid the fixed return-call capture signature');
