@@ -7,10 +7,14 @@ const marker = 'THODEV_OMNILUA_COMPILER_SMOKE';
 const source = [
   'local total = 0',
   'for i = 1, 50 do total = total + i end',
-  'print("' + marker + '", total)',
+  'local values = { "a", "b", "c" }',
+  'local length = #values',
+  'local negative = -total',
+  'local logical = not (length == 0)',
+  'print("' + marker + '", total, length, negative, logical)',
   'return total'
 ].join('\n');
-const expected = 1275;
+const expected = '1275\t3\t-1275\ttrue';
 const output = await obfuscateLua(source, {
   language: 'auto',
   runtimeProtection: true
@@ -42,7 +46,7 @@ for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   assert.equal(result.ok, true, version + ': ' + (result.error || lua.lastTrip() || 'execution failed'));
   const text = stdout.join('');
   assert.ok(text.includes(marker), version + ': output marker missing');
-  assert.ok(text.includes(String(expected)), version + ': output value mismatch');
+  assert.ok(text.includes(expected), version + ': output value mismatch (unary/length fusion)');
 
   lua.setLimits({
     maxInstructions: 5000000,
@@ -91,7 +95,7 @@ try {
 }
 const luauText = luauStdout.join('');
 assert.ok(luauText.includes(marker), 'Luau output marker missing');
-assert.ok(luauText.includes(String(expected)), 'Luau output value mismatch');
+assert.ok(luauText.includes(expected), 'Luau output value mismatch (unary/length fusion)');
 process.stdout.write('PASS in-browser compiler runtime Luau\n');
 
 process.stdout.write('PASS obfuscated output executes in sandboxed Lua 5.1-5.5 WebAssembly runtime\n');
