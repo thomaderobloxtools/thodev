@@ -2814,15 +2814,20 @@ function luaQuotedStringLiteral(value) {
   return "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
-function luaMaskedByteString(value) {
+function luaMaskedByteString(value, runtimeSlots) {
   const bytes = Array.from(value || [], byte => Number(byte) & 255);
-  if (!bytes.length) return '__sealStringChar()';
+  if (!runtimeSlots || !Number.isSafeInteger(runtimeSlots.char) ||
+      !Number.isSafeInteger(runtimeSlots.byte) || !Number.isSafeInteger(runtimeSlots.concat)) {
+    throw new TypeError('Masked seal byte strings require a valid runtime primitive map.');
+  }
+  const charAccessor = '__sealRuntimePool[' + encodeOpaqueInteger(runtimeSlots.char) + ']';
+  if (!bytes.length) return '__sealDecodeBytes(' + charAccessor + '())';
   const seed = randomInteger(19, 241);
   const step = randomInteger(31, 251);
   const encoded = bytes.map((byte, index) =>
     encodeOpaqueInteger((byte + seed + (index + 1) * step) % 256)
   );
-  return '__sealDecodeBytes(__sealStringChar(' + encoded.join(',') + '),' +
+  return '__sealDecodeBytes(' + charAccessor + '(' + encoded.join(',') + '),' +
     encodeOpaqueInteger(seed) + ',' + encodeOpaqueInteger(step) + ')';
 }
 
@@ -4384,13 +4389,25 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   }
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
+  const sealRuntimeSlotValues = new Set();
+  const createSealRuntimeSlot = () => {
+    let slot;
+    do { slot = randomInteger(160, 255); } while (sealRuntimeSlotValues.has(slot));
+    sealRuntimeSlotValues.add(slot);
+    return slot;
+  };
+  const sealRuntimeSlots = {
+    char: createSealRuntimeSlot(),
+    byte: createSealRuntimeSlot(),
+    concat: createSealRuntimeSlot()
+  };
   const sealPrefix = [
-    'local __SEAL_GETENV=getfenv;local __SEAL_ENV=(__SEAL_GETENV and __SEAL_GETENV(1)) or _ENV or _G;local __sealString=(__SEAL_ENV' + luaFragmentedKey('string') + ');local __sealStringChar=__sealString' + luaFragmentedKey('char') + ';local __sealStringByte=__sealString' + luaFragmentedKey('byte') + ';local __sealTable=(__SEAL_ENV' + luaFragmentedKey('table') + ');local __sealTableConcat=__sealTable' + luaFragmentedKey('concat') + ';local function __sealDecodeBytes(__s,__seed,__step)local __out={};for __i=1,#__s do __out[__i]=__sealStringChar((__sealStringByte(__s,__i)-__seed-__i*__step)%256)end;return __sealTableConcat(__out)end',
+    'local __SEAL_GETENV=getfenv;local __SEAL_ENV=(__SEAL_GETENV and __SEAL_GETENV(1)) or _ENV or _G;local __sealString=(__SEAL_ENV' + luaFragmentedKey('string') + ');local __sealTable=(__SEAL_ENV' + luaFragmentedKey('table') + ');local __sealRuntimePool={};__sealRuntimePool[' + encodeOpaqueInteger(sealRuntimeSlots.char) + ']=__sealString' + luaFragmentedKey('char') + ';__sealRuntimePool[' + encodeOpaqueInteger(sealRuntimeSlots.byte) + ']=__sealString' + luaFragmentedKey('byte') + ';__sealRuntimePool[' + encodeOpaqueInteger(sealRuntimeSlots.concat) + ']=__sealTable' + luaFragmentedKey('concat') + ';local function __sealDecodeBytes(__s,__seed,__step)local __out={};local __char=__sealRuntimePool[' + encodeOpaqueInteger(sealRuntimeSlots.char) + '];local __byte=__sealRuntimePool[' + encodeOpaqueInteger(sealRuntimeSlots.byte) + '];for __i=1,#__s do __out[__i]=__char((__byte(__s,__i)-__seed-__i*__step)%256)end;return __sealRuntimePool[' + encodeOpaqueInteger(sealRuntimeSlots.concat) + '](__out)end',
     'local __sealOrder,__sealVector,__sealWeights,__sealText,__sealBase',
-    'local __sealOrderBytes=' + luaMaskedByteString(sealOrderBytes),
-    'local __sealVectorBytes=' + luaMaskedByteString(sealVectorBytes),
-    'local __sealWeightBytes=' + luaMaskedByteString(sealWeightBytes),
-    'local __sealTextBytes=' + luaMaskedByteString(sealTextBytes),
+    'local __sealOrderBytes=' + luaMaskedByteString(sealOrderBytes, sealRuntimeSlots),
+    'local __sealVectorBytes=' + luaMaskedByteString(sealVectorBytes, sealRuntimeSlots),
+    'local __sealWeightBytes=' + luaMaskedByteString(sealWeightBytes, sealRuntimeSlots),
+    'local __sealTextBytes=' + luaMaskedByteString(sealTextBytes, sealRuntimeSlots),
     'local __sealSalt=' + encodeOpaqueInteger(sealSalt)
   ].join(';');
   const sealDecodeRuntime = [
@@ -4399,7 +4416,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__sealVector=__sealDecode(__sealVectorBytes,' + encodeOpaqueInteger(sealCount) + ',3)',
     '__sealWeights=__sealDecode(__sealWeightBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
     '__sealText=__sealTextBytes;__sealBase=__sealSalt;for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end',
-    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil'
+    '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil;__sealRuntimePool=nil;__sealDecodeBytes=nil'
   ].join(';');
 
   const chainsOPAL = buildDispatchBodies(prototype.maxRegister, keys.buckets.OPAL, opcodeMaps.OPAL, keys.flowGuard.modulus, dispatchIdMap);
@@ -4725,7 +4742,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const protectedTypeLiterals = replaceRuntimeTypeLiterals(typeFixedSrc);
   const renamedRuntime = renameSymbols(protectedTypeLiterals);
-  const finalOutput = '--// Obfuscator by thodev 2.0.3 [thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
+  const finalOutput = '-- This file TDev Obfuscator v2.0.4 [https://thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -4869,7 +4886,7 @@ function replaceRuntimeTypeLiterals(source) {
 
 function renameSymbols(src) {
   const kw = new Set(['and','break','do','else','elseif','end','false','for','function','if','in','local','nil','not','or','repeat','return','then','true','until','while','continue']);
-  const gl = new Set(['loadstring', 'load', 'getfenv', '__sealStringChar', '_ENV', '_G']);
+  const gl = new Set(['loadstring', 'load', 'getfenv', '_ENV', '_G']);
   const renamed = new Map();
   const used = new Set([...kw, ...gl]);
   function newName() {
