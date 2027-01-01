@@ -548,7 +548,7 @@ async function runFallbackFlow(browser) {
   const outputDownloadPromise = page.waitForEvent('download');
   await page.locator('#download-output').click();
   const outputDownload = await outputDownloadPromise;
-  assert.equal(outputDownload.suggestedFilename(), 'Untitled.lua', 'Obfuscated output download must keep the original filename and extension.');
+  assert.equal(outputDownload.suggestedFilename(), 'Untitled.luau', 'Obfuscated output download must keep the original filename and extension.');
   assert.equal(await page.locator('#raw-link-count').innerText(), '20/20');
   await page.setViewportSize({ width: 360, height: 800 });
   const quotaLayout = await page.evaluate(() => {
@@ -693,7 +693,7 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
-  assert.equal(rawLinkRequests[0].title, 'Untitled.lua');
+  assert.equal(rawLinkRequests[0].title, 'Untitled.luau');
   await page.locator('#copy-raw-link').click();
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
   await page.waitForFunction(() => {
