@@ -4636,7 +4636,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   // Vị trí constant pool thay đổi theo từng build; p[11] chỉ còn là bảng mồi rỗng.
   // Điểm khởi chạy VM dùng truy cập bảng gián tiếp để tránh mẫu hook return VM cố định.
-  const constantPoolSlot = randomInteger(20, 31);
+  const constantPoolSlot = randomInteger(21, 31);
   for (let index = 0; index < layer2.length; index++) {
     if (typeof layer2[index] === 'string') {
       layer2[index] = layer2[index].replaceAll('p[11]', `p[${constantPoolSlot}]`);
