@@ -20,6 +20,8 @@ const output = await obfuscateLua(source, {
   runtimeProtection: true
 });
 assert.ok(output.length > source.length);
+assert.ok(output.startsWith('-- This file TDev Obfuscator v2.0.4 [https://thodev.site]\\n\\n'), 'Compiler output must include the v2.0.4 branded header.');
+assert.doesNotMatch(output, /__sealStringChar/, 'Compiler output must not expose the stable seal string.char symbol.');
 
 for (const version of ['5.1', '5.2', '5.3', '5.4', '5.5']) {
   const stdout = [];
