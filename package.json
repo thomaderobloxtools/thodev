@@ -1,6 +1,6 @@
 {
   "name": "thodev-obfuscator-platform",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "type": "module",
   "description": "Thodev OBF website gateway and private Lua/Luau obfuscation backend",
