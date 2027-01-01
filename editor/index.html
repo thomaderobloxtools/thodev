@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/assets/css/editor/stylesKQFNVX48217.css">
   </head>
-  <body>
+  <body data-auth-required="true">
     <div class="app-shell">
       <header class="topbar">
         <a class="brand" href="/" aria-label="Back to thodev OBF home"><svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="10" width="16" height="11"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>thodev <strong>OBF</strong></span></a>
@@ -20,6 +20,7 @@
           Lua / Luau Editor
         </div>
         <div class="editor-auth auth-controls" id="auth-controls" data-auth-ready="false">
+          <button class="auth-login-button editor-login-button" type="button" data-auth-login><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="7.5" r="3.4"/><path d="M5.2 20c.4-3.7 3.1-5.8 6.8-5.8s6.4 2.1 6.8 5.8"/></svg><span>Login</span></button>
           <div class="auth-user editor-auth-userbox" data-auth-user hidden>
             <img class="editor-discord-avatar" data-auth-avatar alt="Discord avatar" hidden>
             <span class="editor-auth-user" data-auth-name></span>
@@ -36,7 +37,7 @@
             </div>
             <div class="menu-divider">
             </div>
-            <button class="menu-command" type="button" data-action="save-file"><span>Save File</span><kbd>Ctrl</kbd><kbd>S</kbd></button><button class="menu-command" type="button" data-action="download-file"><span>Download File</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd></button>
+            <button class="menu-command" type="button" data-action="save-file"><span>Save File</span><kbd>Ctrl</kbd><kbd>S</kbd></button><button class="menu-command" type="button" data-action="toggle-auto-save" aria-pressed="false"><span>Auto Save File</span><span class="menu-check" id="auto-save-check"></span></button><button class="menu-command" type="button" data-action="download-file"><span>Download File</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd></button>
           </div>
         </div>
         <div class="menu-item">
@@ -356,6 +357,22 @@
         <p class="compiler-disclaimer">
           Runs in an isolated browser Worker. Roblox APIs such as game, workspace and Instance are not provided. Long-running scripts are stopped automatically.
         </p>
+      </section>
+    </div>
+    <div class="login-modal" id="login-modal" hidden>
+      <button class="login-backdrop" type="button" data-login-close aria-label="Close login"></button>
+      <section class="login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
+        <button class="login-close" type="button" data-login-close aria-label="Close">×</button>
+        <h2 id="login-title">Login</h2>
+        <p class="login-description">Sign in with Discord to access the Lua / Luau editor.</p>
+        <button class="discord-login-button" type="button" data-login-discord>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M19.27 5.33A18.6 18.6 0 0 0 14.7 3.9l-.56 1.15a17.2 17.2 0 0 0-4.28 0L9.3 3.9a18.5 18.5 0 0 0-4.58 1.43C1.83 9.6 1.05 13.85 1.44 18.04a18.7 18.7 0 0 0 5.6 2.85l1.2-1.96c-.66-.24-1.28-.55-1.87-.91l.46-.36c3.6 1.67 7.5 1.67 11.05 0l.47.36c-.59.36-1.22.67-1.88.91l1.2 1.96a18.6 18.6 0 0 0 5.6-2.85c.46-4.86-.79-9.07-4-12.71ZM8.4 14.98c-1.08 0-1.97-.99-1.97-2.2 0-1.2.87-2.2 1.97-2.2 1.11 0 1.99 1 1.97 2.2 0 1.21-.87 2.2-1.97 2.2Zm7.2 0c-1.09 0-1.97-.99-1.97-2.2 0-1.2.87-2.2 1.97-2.2 1.1 0 1.98 1 1.97 2.2 0 1.21-.87 2.2-1.97 2.2Z"/>
+          </svg>
+          <span>Login With Discord</span>
+        </button>
+        <p class="login-error" id="login-error" role="status" aria-live="polite"></p>
+        <p class="login-footnote">Discord authorization only requests your basic profile.</p>
       </section>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite">

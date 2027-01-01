@@ -280,6 +280,8 @@ async function runLandingAuthFlow(browser) {
     return notice && !notice.hidden && notice.textContent.includes('Sign in with Discord');
   });
   assert.equal(page.url(), ORIGIN + '/', 'unauthenticated Started Free must keep the clean home URL');
+  assert.equal(await page.locator('#login-modal').isVisible(), true, 'Started Free should open the shared Discord login modal after showing the red notice');
+  await page.locator('.login-close').click();
   await page.locator('[data-auth-login]').click();
   assert.equal(await page.locator('#login-modal').isVisible(), true, 'Login button should still open the login modal');
   await page.locator('.login-close').click();
@@ -287,7 +289,15 @@ async function runLandingAuthFlow(browser) {
   await page.goto(ORIGIN + '/privacy', { waitUntil: 'domcontentloaded' });
   assert.match(await page.locator('h1').innerText(), /Privacy Policy/);
   assert.ok((await page.locator('body').innerText()).includes('Storage in your browser'));
-  assert.deepEqual(errors, [], 'home and privacy routes must not produce page errors');
+  await page.goto(ORIGIN + '/editor/', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#auth-controls')?.dataset.authReady === 'true');
+  assert.equal(page.url(), ORIGIN + '/editor/', 'Unauthenticated editor navigation must retain the requested URL');
+  assert.equal(await page.locator('#login-modal').isVisible(), true, 'Direct editor navigation should open the same login modal');
+  await page.locator('.login-close').click();
+  await page.locator('[data-auth-login]').click();
+  assert.equal(await page.locator('#login-modal').isVisible(), true, 'The editor header login button should reopen the shared modal');
+  await page.locator('.login-close').click();
+  assert.deepEqual(errors, [], 'home, privacy and unauthenticated editor routes must not produce page errors');
   await context.close();
 }
 
@@ -442,6 +452,8 @@ async function runFallbackFlow(browser) {
   assert.equal(fallbackState.hidden, false, 'Fallback textarea is not visible.');
   assert.equal(fallbackState.readOnly, false, 'Fallback textarea should be editable in Input mode.');
   await fallback.fill('');
+  assert.equal(await page.locator('#obfuscate-button').isDisabled(), true, 'Obfuscate should stay disabled for an empty source.');
+  assert.equal(await page.locator('#obfuscate-button').evaluate(element => getComputedStyle(element).cursor), 'default', 'Disabled Obfuscate must not show the operating-system wait cursor.');
   await fallback.focus();
   await page.keyboard.type('(');
   const pairedValue = await fallback.inputValue();
@@ -533,6 +545,10 @@ async function runFallbackFlow(browser) {
   await page.locator('#obfuscate-button').click();
   await page.waitForFunction(() => document.querySelector('#output-actions')?.hidden === false);
   assert.match(await fallback.inputValue(), /UI smoke-test output/);
+  const outputDownloadPromise = page.waitForEvent('download');
+  await page.locator('#download-output').click();
+  const outputDownload = await outputDownloadPromise;
+  assert.equal(outputDownload.suggestedFilename(), 'Untitled.luau', 'Obfuscated output download must keep the original filename and extension.');
   assert.equal(await page.locator('#raw-link-count').innerText(), '20/20');
   await page.setViewportSize({ width: 360, height: 800 });
   const quotaLayout = await page.evaluate(() => {
@@ -677,7 +693,7 @@ async function runFallbackFlow(browser) {
   assert.equal(await page.locator('#raw-link-count').innerText(), '19/20');
   assert.equal(rawLinkRequests.length, 1);
   assert.equal(rawLinkRequests[0].content, '-- UI smoke-test output\nprint("obfuscation flow works")');
-  assert.equal(rawLinkRequests[0].title, 'Untitled.obfuscated.lua');
+  assert.equal(rawLinkRequests[0].title, 'Untitled.luau');
   await page.locator('#copy-raw-link').click();
   assert.equal(await page.locator('#raw-link-url').inputValue(), 'https://pastefy.app/UiTestRaw001/raw');
   await page.waitForFunction(() => {
@@ -765,6 +781,90 @@ async function runFallbackFlow(browser) {
   expectNoPageErrors(pageErrors, 'fallback flow and saved preferences');
   await context.close();
 }
+
+async function runAutoSaveFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await context.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/**', route => route.abort());
+  const page = await context.newPage();
+  await page.goto(ORIGIN + '/editor/', { waitUntil: 'networkidle' });
+  const fallback = page.locator('#editor-fallback');
+  await page.waitForFunction(() => {
+    const editor = document.querySelector('#editor-fallback');
+    return editor && !editor.hidden && editor.value.includes('Basic example for testing');
+  });
+  await page.locator('[data-menu-trigger="file"]').click();
+  await page.locator('[data-action="toggle-auto-save"]').click();
+  assert.equal(await page.locator('#auto-save-check').getAttribute('class'), 'menu-check active',
+    'Auto Save File should show the enabled check mark.');
+  assert.equal(await page.locator('[data-action="toggle-auto-save"]').getAttribute('aria-pressed'), 'true');
+
+  const invalidSource = 'local = invalid syntax';
+  await fallback.fill(invalidSource);
+  await page.waitForTimeout(1500);
+  const savedRecord = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('thodev-obf-workspace', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('sessions', 'readonly');
+      const read = transaction.objectStore('sessions').get('current');
+      read.onsuccess = () => {
+        const result = read.result;
+        db.close();
+        resolve(result);
+      };
+      read.onerror = () => reject(read.error);
+    };
+  }));
+  assert.equal(savedRecord.autoSaveEnabled, true, 'Auto Save File preference must persist in IndexedDB.');
+  const savedFile = savedRecord.files.find(file => file.name === 'Untitled.lua');
+  assert.equal(savedFile?.source, invalidSource, 'Auto Save must persist source even when syntax is invalid.');
+  assert.equal(Object.prototype.hasOwnProperty.call(savedFile || {}, 'output'), false,
+    'Auto Save must store input source only, never generated output.');
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#editor-fallback')?.value === 'local = invalid syntax');
+  await page.locator('[data-menu-trigger="file"]').click();
+  assert.equal(await page.locator('#auto-save-check').getAttribute('class'), 'menu-check active',
+    'Auto Save File should remain enabled after refresh.');
+  await page.locator('[data-action="toggle-auto-save"]').click();
+  assert.equal(await page.locator('#auto-save-check').getAttribute('class'), 'menu-check',
+    'Auto Save File should clear its check mark when disabled.');
+  assert.equal(await page.locator('[data-action="toggle-auto-save"]').getAttribute('aria-pressed'), 'false');
+
+  await fallback.fill('print("disabled auto save")');
+  await page.waitForTimeout(1300);
+  const afterDisableRecord = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('thodev-obf-workspace', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('sessions', 'readonly');
+      const read = transaction.objectStore('sessions').get('current');
+      read.onsuccess = () => {
+        const result = read.result;
+        db.close();
+        resolve(result);
+      };
+      read.onerror = () => reject(read.error);
+    };
+  }));
+  const afterDisableFile = afterDisableRecord.files.find(file => file.name === 'Untitled.lua');
+  assert.equal(afterDisableRecord.autoSaveEnabled, false, 'Auto Save File must remain disabled in IndexedDB.');
+  assert.equal(afterDisableFile?.source, invalidSource, 'Turning Auto Save off must stop subsequent one-second source writes.');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#auth-controls')?.dataset.authReady === 'true');
+  await page.waitForFunction(() => {
+    const editor = document.querySelector('#editor-fallback');
+    return editor && !editor.hidden;
+  });
+  assert.equal(await fallback.inputValue(), invalidSource, 'The unsaved edit must not replace the last saved source after refresh.');
+  await page.locator('[data-menu-trigger="file"]').click();
+  assert.equal(await page.locator('#auto-save-check').getAttribute('class'), 'menu-check',
+    'Disabled Auto Save preference must remain disabled after refresh.');
+  await context.close();
+}
+
 
 async function runMonacoFlow(browser) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
@@ -890,8 +990,9 @@ try {
   await runEmptyWorkspacePersistenceFlow(browser);
   await runDeletePersistsFlow(browser);
   await runFallbackFlow(browser);
+  await runAutoSaveFlow(browser);
   await runMonacoFlow(browser);
-  process.stdout.write('Editor UI smoke tests passed: custom 404, landing auth, privacy page, Pastefy raw links, filename extension picker, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
+  process.stdout.write('Editor UI smoke tests passed: custom 404, shared landing/editor auth modal, preserved editor URL, auto save, original download filenames, privacy page, Pastefy raw links, filename extension picker, saved preferences, compiler picker, fallback, Monaco syntax highlighting and live diagnostics.\n');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
