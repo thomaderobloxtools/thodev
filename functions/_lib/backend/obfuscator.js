@@ -1,5 +1,5 @@
 // obfuscator.js
-// Thodev 2.0.3 - Node.js runtime adapted from the stable web core
+// Thodev 2.0.4 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
