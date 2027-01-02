@@ -33,14 +33,13 @@ class FakeD1 {
   }
 
   async executeFirst(sql, values) {
-    if (sql.includes('FROM paste_link_usage') && sql.includes('MIN(created_at)')) {
-      const [userId, cutoff] = values;
-      const rows = this.usage.filter(row =>
-        row.discord_user_id === String(userId) && row.created_at > Number(cutoff)
-      );
+    if (sql.includes('SELECT COUNT(*) AS used_count FROM paste_link_usage')) {
+      const [userId, startAt, resetAt] = values;
       return {
-        used_count: rows.length,
-        oldest_at: rows.length ? Math.min(...rows.map(row => row.created_at)) : null
+        used_count: this.usage.filter(row =>
+          row.discord_user_id === String(userId) &&
+          row.created_at >= Number(startAt) && row.created_at < Number(resetAt)
+        ).length
       };
     }
     if (sql.includes('SELECT COUNT(*) AS used_count FROM paste_link_history')) {
@@ -79,9 +78,10 @@ class FakeD1 {
       return { ...row };
     }
     if (sql.includes('INSERT INTO paste_link_usage')) {
-      const [userId, pasteId, createdAt, cutoff, limit] = values;
+      const [userId, pasteId, createdAt, startAt, resetAt, limit] = values;
       const used = this.usage.filter(row =>
-        row.discord_user_id === String(userId) && row.created_at > Number(cutoff)
+        row.discord_user_id === String(userId) &&
+        row.created_at >= Number(startAt) && row.created_at < Number(resetAt)
       ).length;
       if (used >= Number(limit)) return null;
       const row = {
@@ -249,7 +249,7 @@ try {
   assert.equal(initial.history.limit, PASTE_LINK_HISTORY_LIMIT);
   assert.equal(initial.history.used, 0);
   assert.equal(initial.history.remaining, PASTE_LINK_HISTORY_LIMIT);
-  assert.equal(initial.resetAt, null);
+  assert.ok(initial.resetAt > Date.now(), 'The next Vietnam midnight must be exposed even before the quota is full.');
 
   const firstResponse = await createRawLink('print("first")', { title: 'first.obfuscated.lua' });
   assert.equal(firstResponse.status, 201, 'Discord-authenticated link creation must work without any CAPTCHA token.');
@@ -398,6 +398,35 @@ try {
   assert.equal(afterWindow.used, 0);
   assert.equal(afterWindow.remaining, PASTE_LINK_DAILY_LIMIT);
 
+  const midnightDatabase = new FakeD1();
+  const vietnamMidnightUtc = Date.UTC(2027, 0, 1, 17, 0, 0, 0);
+  const beforeMidnightUtc = vietnamMidnightUtc - 1;
+  for (let index = 0; index < 18; index += 1) {
+    const inserted = await insertPasteLinkUsageIfBelowLimit(
+      midnightDatabase, USER_ID, 'prevday' + String(index).padStart(3, '0'),
+      beforeMidnightUtc - (17 - index)
+    );
+    assert.ok(inserted, 'Previous-day fixtures should fit under the 20-create quota.');
+  }
+  const beforeVietnamMidnight = await readPasteLinkQuota(midnightDatabase, USER_ID, beforeMidnightUtc);
+  assert.equal(beforeVietnamMidnight.used, 18);
+  assert.equal(beforeVietnamMidnight.remaining, 2);
+  const afterVietnamMidnight = await readPasteLinkQuota(midnightDatabase, USER_ID, vietnamMidnightUtc);
+  assert.equal(afterVietnamMidnight.used, 0,
+    'The quota must renew exactly at 00:00 Asia/Ho_Chi_Minh, regardless of when yesterday\'s links were created.');
+  assert.equal(afterVietnamMidnight.remaining, PASTE_LINK_DAILY_LIMIT);
+  assert.equal(afterVietnamMidnight.resetAt, vietnamMidnightUtc + DAY_MS);
+  for (let index = 0; index < PASTE_LINK_DAILY_LIMIT; index += 1) {
+    const inserted = await insertPasteLinkUsageIfBelowLimit(
+      midnightDatabase, USER_ID, 'newday' + String(index).padStart(3, '0'), vietnamMidnightUtc + index
+    );
+    assert.ok(inserted, 'A fresh Vietnam calendar day must grant all 20 creates again.');
+  }
+  const twentyFirst = await insertPasteLinkUsageIfBelowLimit(
+    midnightDatabase, USER_ID, 'newday_over_limit', vietnamMidnightUtc + 50
+  );
+  assert.equal(twentyFirst, null, 'The renewed quota must still enforce the 20-create daily cap.');
+
   const migrationDatabase = new FakeD1();
   const migrationNow = Date.now();
   migrationDatabase.history.push(
@@ -420,7 +449,7 @@ try {
   );
   const migratedQuota = await readPasteLinkQuota(migrationDatabase, USER_ID, migrationNow);
   assert.equal(migratedQuota.used, 1,
-    'Existing links created during the last 24 hours must be backfilled into daily usage.');
+    'Existing links created during the current Vietnam calendar day must be backfilled into daily usage.');
   assert.equal(migratedQuota.history.used, 2);
   await migrationDatabase.prepare(
     'DELETE FROM paste_link_history WHERE discord_user_id = ?1 AND paste_id = ?2'

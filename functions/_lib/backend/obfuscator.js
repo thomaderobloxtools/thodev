@@ -1,5 +1,5 @@
 // obfuscator.js
-// Thodev 2.0.4 - Node.js runtime adapted from the stable web core
+// Toobf 2.0.5 - Node.js runtime adapted from the stable web core
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -3514,17 +3514,15 @@ function injectJunkCode(p) {
 function injectJunkPrototype(p) {
   const n = p.soa.opcodes.length;
   const junkRatio = n > 50000 ? 0.0002 : n > 12000 ? 0.0005 : n > 2000 ? 0.001 : 0.002;
-  const maxJunk = Math.min(Math.floor(n * junkRatio), 64);
+  const maxJunk = Math.min(Math.max(Math.floor(n * junkRatio), n >= 8 ? 6 : n >= 4 ? 3 : 0), 64);
   if (maxJunk === 0) {
     for (const child of p.functions || []) injectJunkPrototype(child);
     return;
   }
-  const junkChance = Math.max(1, Math.min(2, Math.ceil(maxJunk / n * 100)));
+
   const rj1 = p.maxRegister + 1;
   const rj2 = p.maxRegister + 2;
   p.maxRegister += 2;
-
-  // Hằng số rác cho LOADK (index 1-based trong constants)
   const junkConstIdx = [];
   const junkConstCount = Math.min(16, Math.max(3, Math.floor(n / 32)) + 3);
   for (let k = 0; k < junkConstCount; k++) {
@@ -3546,49 +3544,90 @@ function injectJunkPrototype(p) {
         : { name: 'SUB', a: rj2, b: rj2, c: rj1, d: 0 };
     }
   };
+
+  const makeEdgeJunk = () => {
+    switch (randomInteger(0, 4)) {
+      case 0: return { name: 'NOP', a: 0, b: 0, c: 0, d: 0 };
+      case 1: return { name: 'LOADNIL', a: rj1, b: 0, c: 0, d: 0 };
+      case 2: return { name: 'MOVE', a: rj2, b: rj1, c: 0, d: 0 };
+      case 3: return { name: 'LOADK', a: rj1, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 };
+      default: return { name: 'MOVE', a: rj1, b: rj2, c: 0, d: 0 };
+    }
+  };
+
   const opcodes = [], regA = [], regB = [], regC = [], regD = [];
+  const append = inst => {
+    opcodes.push(inst.name);
+    regA.push(inst.a);
+    regB.push(inst.b);
+    regC.push(inst.c);
+    regD.push(inst.d);
+  };
+  const edgeBudget = Math.min(5, Math.max(1, Math.floor(maxJunk * 0.12)));
+  const leadingJunk = randomInteger(1, edgeBudget);
+  const trailingJunk = randomInteger(1, Math.min(edgeBudget, maxJunk - leadingJunk));
+  let inserted = 0;
+  for (let i = 0; i < leadingJunk; i++) {
+    append(makeEdgeJunk());
+    inserted++;
+  }
+
+  const middleBudget = maxJunk - leadingJunk - trailingJunk;
+  const insertionCount = Math.min(middleBudget, n, Math.max(1, Math.floor(n / 1000)));
+  const insertionPoints = new Set();
+  for (let slot = 0; slot < insertionCount; slot++) {
+    const start = Math.floor(slot * n / insertionCount);
+    const end = Math.max(start, Math.floor((slot + 1) * n / insertionCount) - 1);
+    insertionPoints.add(randomInteger(start, end));
+  }
+
   const junkBefore = new Array(n + 1).fill(0);
-  const leadingJunk = 0;
-  const trailingJunk = 0;
-  let inserted = leadingJunk;
-  for (let i = 0; i < leadingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
   for (let i = 0; i < n; i++) {
-    if (inserted < maxJunk && randomInteger(0, 99) < junkChance) {
-      const j = makeJunk();
-      // Nhóm arithmetic rác phải khởi tạo junk regs bằng LOADK trước khi đọc,
-      // tránh nil arithmetic khi register chưa từng được ghi
-      const group = (j.name === 'ADD' || j.name === 'SUB') ? [
-        { name: 'LOADK', a: j.b, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 },
-        { name: 'LOADK', a: j.c, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 },
-        j
-      ] : [j];
-      for (const inst of group) {
-        opcodes.push(inst.name); regA.push(inst.a); regB.push(inst.b); regC.push(inst.c); regD.push(inst.d);
+    if (insertionPoints.has(i) && inserted + trailingJunk < maxJunk) {
+      const inst = makeJunk();
+      const group = (inst.name === 'ADD' || inst.name === 'SUB') ? [
+        { name: 'LOADK', a: inst.b, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 },
+        { name: 'LOADK', a: inst.c, b: junkConstIdx[randomInteger(0, junkConstIdx.length - 1)], c: 0, d: 0 },
+        inst
+      ] : [inst];
+      const available = maxJunk - inserted - trailingJunk;
+      const safeGroup = group.length <= available
+        ? group
+        : [{ name: 'NOP', a: 0, b: 0, c: 0, d: 0 }];
+      for (const junk of safeGroup) {
+        append(junk);
         inserted++;
       }
     }
     junkBefore[i] = inserted;
-    opcodes.push(p.soa.opcodes[i]);
-    regA.push(p.soa.regA[i]); regB.push(p.soa.regB[i]); regC.push(p.soa.regC[i]); regD.push(p.soa.regD[i]);
+    append({
+      name: p.soa.opcodes[i],
+      a: p.soa.regA[i],
+      b: p.soa.regB[i],
+      c: p.soa.regC[i],
+      d: p.soa.regD[i]
+    });
   }
   junkBefore[n] = inserted;
-  for (let i = 0; i < trailingJunk; i++) { opcodes.push('NOP'); regA.push(0); regB.push(0); regC.push(0); regD.push(0); }
-
+  for (let i = 0; i < trailingJunk; i++) append(makeEdgeJunk());
   p.soa = { opcodes, regA, regB, regC, regD };
 
-  // Remap jump target: target t cũ (1-based trên dòng lệnh thật) sang đánh số mới.
-  // Lệnh thật thứ i (0-based) giờ nằm tại pc = i + 1 + junkBefore[i].
   for (let i = 0; i < n; i++) {
     const newIdx = i + junkBefore[i];
-    const name2 = p.soa.opcodes[newIdx];
-    const field = name2 === 'JMP' ? 'regA' : name2 === 'JMPIF' || name2 === 'JMPIFNOT' ? 'regB' : name2 === 'FORLOOP' ? 'regD' : name2 === 'TFORLOOP' ? 'regC' : null;
+    const name = p.soa.opcodes[newIdx];
+    const field = name === 'JMP' ? 'regA' :
+      name === 'JMPIF' || name === 'JMPIFNOT' ? 'regB' :
+      name === 'FORLOOP' ? 'regD' :
+      name === 'TFORLOOP' ? 'regC' : null;
     if (!field) continue;
-    const t = p.soa[field][newIdx];
-    if (t === undefined || t === 0) continue;
-    p.soa[field][newIdx] = (t <= n) ? t + junkBefore[t - 1] : n + inserted + trailingJunk + 1;
+    const target = p.soa[field][newIdx];
+    if (target === undefined || target === 0) continue;
+    p.soa[field][newIdx] = target <= n
+      ? target + junkBefore[target - 1]
+      : n + inserted + trailingJunk + 1;
   }
 
-  for (const child of p.functions) injectJunkPrototype(child);
+  for (const child of p.functions || []) injectJunkPrototype(child);
 }
 
 // ============================================================
@@ -4389,6 +4428,44 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   }
   const sealKeyMix = (keys.firstKey * 113 + keys.secondKey * 127 + keys.bytecodeKey * 139 + keys.operandKey * 151) % sealModulus;
   const sealExpected = ((sealNumberMix % sealModulus) + sealCharacterMix + sealKeyMix) % sealModulus;
+  const sealMathSlotSet = new Set();
+  const createSealMathSlot = () => {
+    let value;
+    do { value = randomInteger(12000, 0x7fffffff); } while (sealMathSlotSet.has(value));
+    sealMathSlotSet.add(value);
+    return value;
+  };
+  const sealMathSlots = {
+    addProduct: createSealMathSlot(),
+    sumProductAddMod: createSealMathSlot(),
+    weightedFourMod: createSealMathSlot(),
+    sumThreeMod: createSealMathSlot()
+  };
+  const sealMathName = '__' + Array.from({ length: 9 }, () =>
+    'abcdefghijklmnopqrstuvwxyz'[randomInteger(0, 25)]
+  ).join('');
+  const sealMathEntries = [
+    '[' + encodeOpaqueInteger(sealMathSlots.addProduct) + ']=function(a,b,c)return a+b*c end',
+    '[' + encodeOpaqueInteger(sealMathSlots.sumProductAddMod) + ']=function(a,b,c,d,e,f)return (a+b*c+d*e)%f end',
+    '[' + encodeOpaqueInteger(sealMathSlots.weightedFourMod) + ']=function(a,b,c,d,m)return (a*113+b*127+c*139+d*151)%m end',
+    '[' + encodeOpaqueInteger(sealMathSlots.sumThreeMod) + ']=function(a,b,c,m)return (a+b+c)%m end'
+  ];
+  const sealMathDecoySlots = new Set(sealMathSlotSet);
+  for (const body of [
+    'function(...)return nil end',
+    'function(a,b)return a end',
+    'function(a,b,c)return b end'
+  ]) {
+    let slot;
+    do { slot = randomInteger(12000, 0x7fffffff); } while (sealMathDecoySlots.has(slot));
+    sealMathDecoySlots.add(slot);
+    sealMathEntries.push('[' + encodeOpaqueInteger(slot) + ']=' + body);
+  }
+  for (let index = sealMathEntries.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [sealMathEntries[index], sealMathEntries[other]] = [sealMathEntries[other], sealMathEntries[index]];
+  }
+  const sealMathRuntime = 'local ' + sealMathName + '={' + sealMathEntries.join(',') + '};';
   const sealRuntimeSlotValues = new Set();
   const createSealRuntimeSlot = () => {
     let slot;
@@ -4415,7 +4492,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     '__sealOrder=__sealDecode(__sealOrderBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
     '__sealVector=__sealDecode(__sealVectorBytes,' + encodeOpaqueInteger(sealCount) + ',3)',
     '__sealWeights=__sealDecode(__sealWeightBytes,' + encodeOpaqueInteger(sealCount) + ',1)',
-    '__sealText=__sealTextBytes;__sealBase=__sealSalt;for __sealFrontIndex=1,' + encodeOpaqueInteger(sealCount) + ' do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=__sealBase+__sealVector[__sealSlot]*__sealWeights[__sealSlot] end',
+    '__sealText=__sealTextBytes;__sealBase=__sealSalt',
     '__sealOrderBytes=nil;__sealVectorBytes=nil;__sealWeightBytes=nil;__sealTextBytes=nil;__sealSalt=nil;__sealRuntimePool=nil;__sealDecodeBytes=nil'
   ].join(';');
 
@@ -4545,7 +4622,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   ];
   const flowGuardSetup = 'local __FG={' + keys.flowGuard.table.map(value => encodeNumberExpression(value, runtimeProtection)).join(',') + '}';
   const integritySetup = 'local __IP={' + Object.values(keys.integrity).map(value => encodeNumberExpression(value, runtimeProtection)).join(',') + '}';
-  layer1.splice(layer1.length - 1, 0, flowGuardSetup, integritySetup);
+  layer1.splice(layer1.length - 1, 0, sealMathRuntime, flowGuardSetup, integritySetup);
   const flowGuardSlots = keys.flowGuard.slots;
   // 1.0.1: biểu thức flow-guard tham chiếu các slot __FG đã hoist thành local
   // (__fg0..__fg8, được gắn trong __selfGuard) — bỏ 9 lần tra bảng mỗi lệnh.
@@ -4557,6 +4634,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
 
   const layer2 = [
     '__K=nil;__ALPHA=nil;__AE=nil;__AC=nil',
+    `for __sealFrontIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealFrontIndex];__sealBase=${sealMathName}[${encodeOpaqueInteger(sealMathSlots.addProduct)}](__sealBase,__sealVector[__sealSlot],__sealWeights[__sealSlot]) end`,
     `local __typeTable=${luaEncodedIdentifierLiteral('table')};local type=__typer`,
     'local __pack=function(...)return {["n"]=__select(\'#\',...),...} end',
     'local __VARARG_TAG={}',
@@ -4647,7 +4725,7 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
     'local __bk=__route[__op]',
     `if __p[14]==1 then if __bk==1 then ${chainsOPAL[1]} else if __bk==2 then ${chainsOPAL[2]} else ${chainsOPAL[3]} end end else if __bk==1 then ${chainsONYX[1]} else if __bk==2 then ${chainsONYX[2]} else ${chainsONYX[3]} end end end`,
     'end end',
-    `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=(__sealCharMix+__byte(__sealText,__sealTailIndex)*__sealWeights[__sealSlot]+__sealTailIndex*__sealRotation)%__sealMod end;local __sealKeyMix=(__K1*113+__K2*127+__K3*139+__K4*151)%__sealMod;if #__sealText~=${sealCount} or (__sealBase+__sealCharMix+__sealKeyMix)%__sealMod~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end`,
+    `local __sealMod=${encodeNumberExpression(sealModulus, runtimeProtection)};local __sealExpected=${encodeNumberExpression(sealExpected, runtimeProtection)};local __sealRotation=${encodeNumberExpression(sealRotation, runtimeProtection)};local __sealCharMix=0;for __sealTailIndex=1,${encodeOpaqueInteger(sealCount)} do local __sealSlot=__sealOrder[__sealTailIndex];__sealCharMix=${sealMathName}[${encodeOpaqueInteger(sealMathSlots.sumProductAddMod)}](__sealCharMix,__byte(__sealText,__sealTailIndex),__sealWeights[__sealSlot],__sealTailIndex,__sealRotation,__sealMod) end;local __sealKeyMix=${sealMathName}[${encodeOpaqueInteger(sealMathSlots.weightedFourMod)}](__K1,__K2,__K3,__K4,__sealMod);if #__sealText~=${sealCount} or ${sealMathName}[${encodeOpaqueInteger(sealMathSlots.sumThreeMod)}](__sealBase,__sealCharMix,__sealKeyMix,__sealMod)~=__sealExpected then ${luaErrBytes('Runtime build seal mismatch')} end;${sealMathName}=nil`,
     `local __entry={__VM,__PROGRAM};return __entry[1](__entry[2],{}, {}, ...)`
   ];
 
@@ -4742,7 +4820,28 @@ async function generateLuaRuntime(prototype, opcodeMaps, keys, runtimeOptions = 
   const typeFixedSrc = replaceTypeCalls(sealPrefix + ' ' + runtimeWithAliases);
   const protectedTypeLiterals = replaceRuntimeTypeLiterals(typeFixedSrc);
   const renamedRuntime = renameSymbols(protectedTypeLiterals);
-  const finalOutput = '-- This file TDev Obfuscator v2.0.4 [https://thodev.site]\n\nreturn(function(...) ' + renamedRuntime + ' end)(...)';
+  const tailRouteName = '__' + Array.from({ length: 11 }, () =>
+    'abcdefghijklmnopqrstuvwxyz'[randomInteger(0, 25)]
+  ).join('');
+  const tailRouteKeys = new Set();
+  const createTailRouteKey = () => {
+    let value;
+    do { value = randomInteger(10000, 0x7fffffff); } while (tailRouteKeys.has(value));
+    tailRouteKeys.add(value);
+    return value;
+  };
+  const tailRouteKey = createTailRouteKey();
+  const tailRouteEntries = [
+    '[' + encodeOpaqueInteger(tailRouteKey) + ']=function(...)return(function(...) ' + renamedRuntime + ' end)(...) end'
+  ];
+  for (let index = 0, count = randomInteger(4, 7); index < count; index++) {
+    tailRouteEntries.push('[' + encodeOpaqueInteger(createTailRouteKey()) + ']=function(...)return nil end');
+  }
+  for (let index = tailRouteEntries.length - 1; index > 0; index--) {
+    const other = randomInteger(0, index);
+    [tailRouteEntries[index], tailRouteEntries[other]] = [tailRouteEntries[other], tailRouteEntries[index]];
+  }
+  const finalOutput = '-- Protected by Toobf Obfuscator\n\nreturn(function(...) local ' + tailRouteName + '={' + tailRouteEntries.join(',') + '};return ' + tailRouteName + '[' + encodeOpaqueInteger(tailRouteKey) + '](...) end)(...)';
   reportProgress(100);
   return finalOutput;
   } finally {
@@ -5028,7 +5127,7 @@ export async function obfuscateLua(source, options = {}) {
   const reportProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const watermarkId = new Uint8Array(16);
   randomFillSync(watermarkId);
-  const watermarkText = 'TDEVWM1:' + Buffer.from(watermarkId).toString('hex');
+  const watermarkText = 'TOOBFWM1:' + Buffer.from(watermarkId).toString('hex');
   let tokens;
   try {
     tokens = tokenizeLua(source, { language: options && options.language });

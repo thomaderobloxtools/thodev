@@ -2,6 +2,19 @@ export const PASTE_LINK_HISTORY_LIMIT = 100;
 export const PASTE_LINK_DAILY_LIMIT = 20;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const VIETNAM_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function getVietnamQuotaDayWindow(now = Date.now()) {
+  const timestamp = Number(now);
+  const safeTimestamp = Number.isFinite(timestamp) ? timestamp : Date.now();
+  const localDate = new Date(safeTimestamp + VIETNAM_UTC_OFFSET_MS);
+  const startAt = Date.UTC(
+    localDate.getUTCFullYear(),
+    localDate.getUTCMonth(),
+    localDate.getUTCDate()
+  ) - VIETNAM_UTC_OFFSET_MS;
+  return { startAt, resetAt: startAt + DAY_MS };
+}
 const pasteLinkHistorySchemaReady = new WeakMap();
 
 export function isDiscordUserId(value) {
@@ -38,12 +51,13 @@ export async function ensurePasteLinkHistorySchema(database) {
         'CREATE INDEX IF NOT EXISTS idx_paste_link_usage_user_created ON paste_link_usage(discord_user_id, created_at DESC)'
       ];
       for (const sql of statements) await database.prepare(sql).run();
+      const quotaWindow = getVietnamQuotaDayWindow();
       await database.prepare(`
         INSERT OR IGNORE INTO paste_link_usage (discord_user_id, paste_id, created_at)
         SELECT discord_user_id, paste_id, created_at
         FROM paste_link_history
-        WHERE created_at > ?1
-      `).bind(Date.now() - DAY_MS).run();
+        WHERE created_at >= ?1
+      `).bind(quotaWindow.startAt).run();
       return true;
     })();
     pasteLinkHistorySchemaReady.set(database, initialization);
@@ -56,17 +70,17 @@ export async function ensurePasteLinkHistorySchema(database) {
   }
 }
 
-export function quotaSnapshot(dailyUsedCount, historyUsedCount = 0, oldestUsageAt = 0) {
+export function quotaSnapshot(dailyUsedCount, historyUsedCount = 0, resetAt = 0) {
   const used = Math.max(0, Math.min(PASTE_LINK_DAILY_LIMIT, Number(dailyUsedCount) || 0));
   const remaining = Math.max(0, PASTE_LINK_DAILY_LIMIT - used);
   const historyUsed = Math.max(0, Math.min(PASTE_LINK_HISTORY_LIMIT, Number(historyUsedCount) || 0));
   const historyRemaining = Math.max(0, PASTE_LINK_HISTORY_LIMIT - historyUsed);
-  const oldest = Number(oldestUsageAt) || 0;
+  const nextResetAt = Number(resetAt) || 0;
   return {
     limit: PASTE_LINK_DAILY_LIMIT,
     used,
     remaining,
-    resetAt: used >= PASTE_LINK_DAILY_LIMIT && oldest > 0 ? oldest + DAY_MS : null,
+    resetAt: nextResetAt > 0 ? nextResetAt : null,
     canGenerate: remaining > 0,
     history: {
       limit: PASTE_LINK_HISTORY_LIMIT,
@@ -83,11 +97,11 @@ export async function readPasteLinkQuota(database, discordUserId, now = Date.now
   }
   await ensurePasteLinkHistorySchema(database);
   const userId = String(discordUserId);
-  const cutoff = Number(now) - DAY_MS;
+  const quotaWindow = getVietnamQuotaDayWindow(now);
   const [usage, history] = await Promise.all([
     database.prepare(
-      'SELECT COUNT(*) AS used_count, MIN(created_at) AS oldest_at FROM paste_link_usage WHERE discord_user_id = ?1 AND created_at > ?2'
-    ).bind(userId, cutoff).first(),
+      'SELECT COUNT(*) AS used_count FROM paste_link_usage WHERE discord_user_id = ?1 AND created_at >= ?2 AND created_at < ?3'
+    ).bind(userId, quotaWindow.startAt, quotaWindow.resetAt).first(),
     database.prepare(
       'SELECT COUNT(*) AS used_count FROM paste_link_history WHERE discord_user_id = ?1'
     ).bind(userId).first()
@@ -95,7 +109,7 @@ export async function readPasteLinkQuota(database, discordUserId, now = Date.now
   return quotaSnapshot(
     Number(usage && usage.used_count) || 0,
     Number(history && history.used_count) || 0,
-    Number(usage && usage.oldest_at) || 0
+    quotaWindow.resetAt
   );
 }
 
@@ -108,19 +122,21 @@ export async function insertPasteLinkUsageIfBelowLimit(database, discordUserId, 
   }
   await ensurePasteLinkHistorySchema(database);
   const timestamp = Number(now);
+  const quotaWindow = getVietnamQuotaDayWindow(timestamp);
   return database.prepare(`
     INSERT INTO paste_link_usage (discord_user_id, paste_id, created_at)
     SELECT ?1, ?2, ?3
     WHERE (
       SELECT COUNT(*) FROM paste_link_usage
-      WHERE discord_user_id = ?1 AND created_at > ?4
-    ) < ?5
+      WHERE discord_user_id = ?1 AND created_at >= ?4 AND created_at < ?5
+    ) < ?6
     RETURNING discord_user_id, paste_id, created_at
   `).bind(
     String(discordUserId),
     String(pasteId),
     timestamp,
-    timestamp - DAY_MS,
+    quotaWindow.startAt,
+    quotaWindow.resetAt,
     PASTE_LINK_DAILY_LIMIT
   ).first();
 }
