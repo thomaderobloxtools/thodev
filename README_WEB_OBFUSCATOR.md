@@ -1,4 +1,4 @@
-# Thodev OBF
+# Toobf
 
 ## Source and deployment
 - Source of truth: GitHub repository `thomaderobloxtools/thodev`, production branch `main`.
@@ -10,7 +10,7 @@
 - The browser receives only the interface, editor, styles and normal static assets. The compiler, VM, transforms, cipher and build-key logic stay server-side in `functions/_lib/backend/`.
 - The editor calls the same-origin `/api/obfuscate` endpoint. Never move backend compiler code, authorization rules, API keys or secrets into public HTML, CSS or JavaScript.
 - Keep Discord session validation, same-origin checks, per-account limits and D1 quota enforcement on the server. The Pastefy API key must remain a server-side Secret; keep the `PASTE_QUOTA_DB` binding.
-- Raw-link quotas are independent: 20 successful creations per rolling 24 hours and up to 100 saved history entries. Deleting links frees history capacity but does not refund the daily creation quota.
+- Raw-link quotas are independent: 20 successful creations per Vietnam calendar day, resetting at 00:00 Asia/Ho_Chi_Minh (UTC+7), and up to 100 saved history entries. Deleting links frees history capacity but does not refund the daily creation quota.
 - Obfuscated Lua must run on the user's device and can ultimately be inspected. Obfuscation is a deterrent, not encryption for secrets.
 - Pages Free can host the static site, but its 10 ms CPU allowance is not enough for the current compiler. Actual obfuscation requires a suitable paid Workers/Pages CPU limit (the current deployment guidance is at least 30 seconds).
 - Cloudflare Pages does not run the long-lived Discord Gateway bot. Keep bot hosting separate from the website.

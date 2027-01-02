@@ -85,7 +85,7 @@ export async function onRequestPost({ request, env = {} }) {
 
   if (!currentQuota.canGenerate) {
     return json({
-      error: `You have reached the daily raw-link limit (${PASTE_LINK_DAILY_LIMIT}/${PASTE_LINK_DAILY_LIMIT}). It resets after 24 hours from your oldest creation.`,
+      error: `You have reached the daily raw-link limit (${PASTE_LINK_DAILY_LIMIT}/${PASTE_LINK_DAILY_LIMIT}). It resets at midnight Vietnam time (UTC+7).`,
       code: 'daily_limit_reached',
       quota: publicQuota(currentQuota)
     }, 429);
@@ -227,7 +227,7 @@ function quotaAfterCreate(quota) {
   return quotaSnapshot(
     Math.min(PASTE_LINK_DAILY_LIMIT, Number(quota.used) + 1),
     Math.min(PASTE_LINK_HISTORY_LIMIT, Number(quota.history && quota.history.used) + 1),
-    quota.resetAt ? Number(quota.resetAt) - 24 * 60 * 60 * 1000 : Date.now()
+    Number(quota.resetAt) || 0
   );
 }
 
