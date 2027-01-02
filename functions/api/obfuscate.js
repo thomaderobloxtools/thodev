@@ -77,7 +77,7 @@ export async function onRequestPost({ request, env = {} }) {
       const run = async () => {
         try {
           if (!(acceleratorWasm instanceof WebAssembly.Module)) {
-            throw new Error('Could not load the Thodev WebAssembly accelerator.');
+            throw new Error('Could not load the Toobf WebAssembly accelerator.');
           }
 
           send('queued', { position: reservation.position, maximumQueue: MAX_QUEUED_JOBS });
